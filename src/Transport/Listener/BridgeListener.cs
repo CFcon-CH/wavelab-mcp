@@ -26,7 +26,8 @@ public sealed class BridgeListener : IDisposable
     }
 
     public static async Task<ErrorCode?> ServeAsync(ISessionOwnership ownership,
-        Func<Guid, BridgeMessage, CancellationToken, ValueTask<BridgeMessage>> dispatch, TimeProvider clock, CancellationToken cancellationToken)
+        Func<Guid, BridgeMessage, CancellationToken, ValueTask<BridgeMessage>> dispatch, ConnectionReports reports,
+        TimeProvider clock, CancellationToken cancellationToken)
     {
         (BridgeListener? reserved, ErrorCode? failure) = Reserve(ownership);
         using var owned = reserved;
@@ -37,13 +38,13 @@ public sealed class BridgeListener : IDisposable
         {
             var identity = new WindowsIdentityChannel();
             using var certificate = BridgeCertificate.CreateWindows(identity.User, clock);
-            await owned.ServeCoreAsync(identity, certificate.Certificate, dispatch, clock, cancellationToken).ConfigureAwait(false);
+            await owned.ServeCoreAsync(identity, certificate.Certificate, dispatch, reports, clock, cancellationToken).ConfigureAwait(false);
             return null;
         }
         if (OperatingSystem.IsMacOS())
         {
             using var certificate = BridgeCertificate.CreateMac(clock);
-            await owned.ServeCoreAsync(new MacIdentityChannel(), certificate.Certificate, dispatch, clock, cancellationToken).ConfigureAwait(false);
+            await owned.ServeCoreAsync(new MacIdentityChannel(), certificate.Certificate, dispatch, reports, clock, cancellationToken).ConfigureAwait(false);
             return null;
         }
         return ErrorCode.InstallationUnproven;
@@ -51,19 +52,20 @@ public sealed class BridgeListener : IDisposable
 
     internal static async Task<ErrorCode?> ServeWithLocalIdentityAsync(ISessionOwnership ownership, LocalIdentityChannel local,
         Func<X509Certificate2> createCertificate, Func<Guid, BridgeMessage, CancellationToken, ValueTask<BridgeMessage>> dispatch,
-        TimeProvider clock, CancellationToken cancellationToken)
+        ConnectionReports reports, TimeProvider clock, CancellationToken cancellationToken)
     {
         (BridgeListener? reserved, ErrorCode? failure) = Reserve(ownership);
         using var owned = reserved;
         if (owned is null)
             return failure;
         using var certificate = createCertificate();
-        await owned.ServeCoreAsync(local, certificate, dispatch, clock, cancellationToken).ConfigureAwait(false);
+        await owned.ServeCoreAsync(local, certificate, dispatch, reports, clock, cancellationToken).ConfigureAwait(false);
         return null;
     }
 
     private async Task ServeCoreAsync(LocalIdentityChannel local, X509Certificate2 certificate,
-        Func<Guid, BridgeMessage, CancellationToken, ValueTask<BridgeMessage>> dispatch, TimeProvider clock, CancellationToken token)
+        Func<Guid, BridgeMessage, CancellationToken, ValueTask<BridgeMessage>> dispatch, ConnectionReports reports,
+        TimeProvider clock, CancellationToken token)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
         using var tickets = new TicketStore(clock);
@@ -81,7 +83,7 @@ public sealed class BridgeListener : IDisposable
                     await done.ConfigureAwait(false);
                 }
                 Socket peer = await AcceptPeerAsync(listener.AcceptAsync, stop.Token).ConfigureAwait(false);
-                active.Add(HandleAsync(peer, certificate, tickets, dispatch, clock, stop.Token));
+                active.Add(HandleAsync(peer, certificate, tickets, dispatch, reports, clock, stop.Token));
                 for (int i = active.Count - 1; i >= 0; i--)
                 {
                     if (active[i].IsCompleted)
@@ -118,7 +120,8 @@ public sealed class BridgeListener : IDisposable
     }
 
     private static async Task HandleAsync(Socket peer, X509Certificate2 certificate, TicketStore tickets,
-        Func<Guid, BridgeMessage, CancellationToken, ValueTask<BridgeMessage>> dispatch, TimeProvider clock, CancellationToken token)
+        Func<Guid, BridgeMessage, CancellationToken, ValueTask<BridgeMessage>> dispatch, ConnectionReports reports,
+        TimeProvider clock, CancellationToken token)
     {
         using (peer)
         using (var deadline = new CancellationTokenSource(ReconnectPolicy.AttemptLimit, clock))
@@ -130,7 +133,7 @@ public sealed class BridgeListener : IDisposable
                 using SslStream tls = await PinnedTls.AcceptAsync(network, certificate, handshake.Token).ConfigureAwait(false);
                 Guid? id = await TransportHandshake.AcceptAsync(tls, tickets, handshake.Token).ConfigureAwait(false);
                 if (id is { } admitted)
-                    await BridgeConnection.ServeAsync(tls, admitted, dispatch, token).ConfigureAwait(false);
+                    await BridgeConnection.ServeAsync(tls, admitted, dispatch, reports, token).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or AuthenticationException or OperationCanceledException)
             {
