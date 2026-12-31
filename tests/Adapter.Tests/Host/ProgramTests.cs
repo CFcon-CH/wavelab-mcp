@@ -2,16 +2,18 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Client;
 using WaveLab.Mcp.Contracts.Errors;
 using WaveLab.Mcp.Contracts.Messages;
 using WaveLab.Mcp.Contracts.Ports;
 using WaveLab.Mcp.Transport.Listener;
+using Xunit.Abstractions;
 
 namespace WaveLab.Mcp.Adapter.Tests.Host;
 
 /// <summary>The adapter as its own process, at the real port. The tests of one class never run at the same time.</summary>
-public sealed class ProgramTests
+public sealed class ProgramTests(ITestOutputHelper report)
 {
     private const string Secret = "geheim-4711";
 
@@ -19,12 +21,13 @@ public sealed class ProgramTests
     public async Task ARealClientStartsTheAdapterAndGetsBothAnswersWithoutABridge()
     {
         var errors = new ConcurrentQueue<string>();
+        using var log = new ClientLog();
         var transport = new StdioClientTransport(new StdioClientTransportOptions
         {
             Command = "dotnet",
             Arguments = [Path.Combine(AppContext.BaseDirectory, "Adapter.dll")],
             StandardErrorLines = errors.Enqueue,
-        });
+        }, log);
         await using (var client = await McpClient.CreateAsync(transport))
         {
             var tools = await client.ListToolsAsync();
@@ -36,6 +39,8 @@ public sealed class ProgramTests
                 Assert.Equal("bridge_not_running", result.StructuredContent!.Value.GetProperty("connection").GetProperty("code").GetString());
             }
         }
+        report.WriteLine($"== Dialog des MCP-Clients\n{string.Join('\n', log.Messages)}\n== STDERR\n{string.Join('\n', errors)}\n== Ende");
+        Assert.Contains(log.Messages, line => line.Contains("\"bridge_not_running\"", StringComparison.Ordinal));
         Assert.All(errors, line => Assert.StartsWith("wavelab-mcp: ", line, StringComparison.Ordinal));
     }
 
@@ -44,11 +49,14 @@ public sealed class ProgramTests
     {
         await using var client = TestClient.StartProcess();
         await client.NegotiateAsync("2025-11-25");
+        await client.RequestAsync("tools/list");
+        await client.CallAsync("wavelab_status");
         await client.SendAsync(Secret);
         await client.CallAsync("diagnostics");
         await client.CallAsync("diagnostics", new JsonObject { [Secret] = Secret });
         await client.CallAsync(Secret);
         await client.EndAsync();
+        client.Record(report);
         string errors = client.Errors.ToString();
         Assert.All(errors.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries),
             line => Assert.Equal("wavelab-mcp: bridge_not_running (NoListener)", line));
@@ -83,6 +91,11 @@ public sealed class ProgramTests
                 Assert.Equal(TestBridge.Status.Generation, status.GetProperty("session_generation").GetProperty("value").GetInt64());
                 Assert.False((await client.CallAsync("diagnostics")).GetProperty("result").GetProperty("isError").GetBoolean());
             }
+            foreach (var client in new[] { first, second })
+            {
+                await client.EndAsync();
+                client.Record(report);
+            }
         }
         await stop.CancelAsync();
         Assert.Null(await serving.WaitAsync(TimeSpan.FromSeconds(5)));
@@ -101,6 +114,29 @@ public sealed class ProgramTests
             Assert.True(waited.Elapsed < TimeSpan.FromSeconds(15), result.ToString());
             await Task.Delay(200);
         }
+    }
+
+    /// <summary>Keeps the messages that the MCP client of the SDK reports as sent or received.</summary>
+    private sealed class ClientLog : ILoggerFactory, ILogger
+    {
+        public ConcurrentQueue<string> Messages { get; } = new();
+
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public void AddProvider(ILoggerProvider provider) => throw new NotSupportedException();
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            string line = formatter(state, exception);
+            if (line.Contains(" message. Message: '", StringComparison.Ordinal))
+                Messages.Enqueue(line);
+        }
+
+        public void Dispose() => Messages.Clear();
     }
 
     private sealed class Ownership : ISessionOwnership

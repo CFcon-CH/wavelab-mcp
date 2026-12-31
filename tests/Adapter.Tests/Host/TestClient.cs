@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using ModelContextProtocol.Server;
 using WaveLab.Mcp.Adapter.Host;
 using WaveLab.Mcp.Transport.Client;
+using Xunit.Abstractions;
 
 namespace WaveLab.Mcp.Adapter.Tests.Host;
 
@@ -17,6 +18,7 @@ internal sealed class TestClient : IAsyncDisposable
     private readonly StreamWriter input;
     private readonly StreamReader output;
     private readonly Func<Task> end;
+    private readonly List<string> dialog = [];
     private readonly CancellationTokenSource limit = new(TimeSpan.FromSeconds(60));
     private string? version;
     private int lastId;
@@ -113,13 +115,24 @@ internal sealed class TestClient : IAsyncDisposable
         return reply;
     }
 
-    public Task SendAsync(string line) => input.WriteLineAsync(line.AsMemory(), limit.Token);
+    public Task SendAsync(string line)
+    {
+        dialog.Add($"STDIN  {line}");
+        return input.WriteLineAsync(line.AsMemory(), limit.Token);
+    }
+
+    /// <summary>Puts the dialog and each output channel on its own into the test report. Call it after the end of the adapter.</summary>
+    public void Record(ITestOutputHelper report)
+    {
+        report.WriteLine($"== Dialog\n{string.Join('\n', dialog)}\n== STDOUT\n{string.Join('\n', Output)}\n== STDERR\n{Errors}== Ende");
+    }
 
     /// <summary>Next line. Fails if it is anything but a valid MCP message.</summary>
     public async Task<JsonElement> ReadAsync()
     {
         string line = Assert.IsType<string>(await output.ReadLineAsync(limit.Token));
         Output.Add(line);
+        dialog.Add($"STDOUT {line}");
         var message = JsonSerializer.Deserialize<JsonElement>(line);
         Assert.Equal("2.0", message.GetProperty("jsonrpc").GetString());
         Assert.True(message.TryGetProperty("result", out _) ^ message.TryGetProperty("error", out _));

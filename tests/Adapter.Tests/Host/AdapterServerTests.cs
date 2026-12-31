@@ -12,6 +12,8 @@ namespace WaveLab.Mcp.Adapter.Tests.Host;
 public sealed class AdapterServerTests
 {
     private const string Secret = "geheim-4711";
+    private const string UnknownTool = "Unbekanntes Werkzeug.";
+    private const string MalformedCall = "Ungültiger Werkzeugaufruf.";
 
     public static TheoryData<string> Versions => [.. TestClient.Versions];
 
@@ -47,16 +49,34 @@ public sealed class AdapterServerTests
     [MemberData(nameof(Versions))]
     public async Task UnknownToolsAndMalformedCallsAreProtocolErrors(string version)
     {
-        await using var client = TestClient.Start(TestBridge.CreateLonelyClient());
+        await using var bridge = new TestBridge();
+        await using var client = TestClient.Start(bridge.CreateClient());
         await client.NegotiateAsync(version);
-        var unknown = await client.CallAsync(Secret);
-        Assert.Equal(-32602, unknown.GetProperty("error").GetProperty("code").GetInt32());
-        Assert.True((await client.CallAsync("Diagnostics")).TryGetProperty("error", out _));
-        Assert.True((await client.CallAsync("diagnostics", new JsonArray(Secret))).TryGetProperty("error", out _));
-        Assert.True((await client.CallAsync("diagnostics", Secret)).TryGetProperty("error", out _));
-        Assert.True((await client.RequestAsync("tools/call", new JsonObject { ["name"] = 5, ["arguments"] = Secret })).TryGetProperty("error", out _));
-        Assert.True((await client.RequestAsync("tools/call")).TryGetProperty("error", out _));
+        AssertInvalidParams(await client.CallAsync(Secret), UnknownTool);
+        AssertInvalidParams(await client.CallAsync("Diagnostics"), UnknownTool);
+        foreach (JsonNode? arguments in new JsonNode?[] { null, new JsonArray(), new JsonArray(Secret), Secret, 5, true })
+            AssertInvalidParams(await client.RequestAsync("tools/call", new JsonObject { ["name"] = "diagnostics", ["arguments"] = arguments }), MalformedCall);
+        AssertInvalidParams(await client.RequestAsync("tools/call", new JsonObject { ["name"] = 5 }), MalformedCall);
+        AssertInvalidParams(await client.RequestAsync("tools/call", new JsonObject { ["arguments"] = new JsonObject() }), MalformedCall);
         Assert.DoesNotContain(client.Output, line => line.Contains(Secret, StringComparison.Ordinal));
+        Assert.Empty(bridge.Received);
+
+        var reply = await client.CallAsync("diagnostics", new JsonObject());
+        Assert.False(reply.GetProperty("result").GetProperty("isError").GetBoolean());
+        Assert.Single(bridge.Received);
+    }
+
+    [Fact]
+    public async Task ParametersOfAWrongTypeAreProtocolErrors()
+    {
+        await using var client = TestClient.Start(TestBridge.CreateLonelyClient());
+        await client.NegotiateAsync("2025-11-25");
+        AssertInvalidParams(await client.RequestAsync("tools/call"), UnknownTool);
+        foreach (string parameters in new[] { "[]", """{"name":"diagnostics","_meta":5}""" })
+        {
+            await client.SendAsync($$"""{"jsonrpc":"2.0","id":900,"method":"tools/call","params":{{parameters}}}""");
+            AssertInvalidParams(await client.ReadAsync(), MalformedCall);
+        }
     }
 
     [Fact]
@@ -114,6 +134,13 @@ public sealed class AdapterServerTests
         await toAdapter.Writer.CompleteAsync();
         await running.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Collection(bridge.Received, first => Assert.IsType<StatusRequest>(first), second => Assert.IsType<DiagnosticsRequest>(second));
+    }
+
+    private static void AssertInvalidParams(JsonElement reply, string message)
+    {
+        var error = reply.GetProperty("error");
+        Assert.Equal(-32602, error.GetProperty("code").GetInt32());
+        Assert.Equal(message, error.GetProperty("message").GetString());
     }
 
     private static void AssertRefusal(JsonElement reply, string version)

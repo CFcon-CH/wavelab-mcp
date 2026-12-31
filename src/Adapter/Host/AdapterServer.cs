@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
@@ -25,6 +26,7 @@ internal static class AdapterServer
         options.Filters.Message.IncomingFilters.Add(next => (context, token) =>
         {
             OfferCheckedVersion(context.JsonRpcMessage);
+            RefuseMalformedCall(context.JsonRpcMessage);
             return next(context, token);
         });
         // No logger: the SDK would write client data to the error channel.
@@ -41,6 +43,29 @@ internal static class AdapterServer
         if (message is JsonRpcRequest { Method: RequestMethods.Initialize, Params: JsonObject handshake }
             && handshake["protocolVersion"]?.ToString() is "2024-11-05" or "2025-03-26")
             handshake["protocolVersion"] = NewestHandshake;
+    }
+
+    /// <summary>
+    /// The SDK would report a wrong type as an internal error and take <c>"arguments": null</c> for a call without arguments.
+    /// Both are malformed requests, which are protocol errors in every version of <see cref="McpErrorLayer"/>.
+    /// </summary>
+    private static void RefuseMalformedCall(JsonRpcMessage message)
+    {
+        if (message is JsonRpcRequest { Method: RequestMethods.ToolsCall, Params: { } call } && !IsWellFormed(call))
+            throw new McpProtocolException("Ungültiger Werkzeugaufruf.", McpErrorCode.InvalidParams);
+    }
+
+    private static bool IsWellFormed(JsonNode call)
+    {
+        try
+        {
+            call.Deserialize<CallToolRequestParams>(McpJsonUtilities.DefaultOptions);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+        return !call.AsObject().TryGetPropertyValue("arguments", out JsonNode? arguments) || arguments is not null;
     }
 
     private static async ValueTask<CallToolResult> CallAsync(RequestContext<CallToolRequestParams> request, BridgeLink link)
