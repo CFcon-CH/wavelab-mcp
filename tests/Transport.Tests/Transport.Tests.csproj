@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../src/Transport/Transport.csproj" />
+  </ItemGroup>
+</Project>
