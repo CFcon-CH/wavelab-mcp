@@ -10,18 +10,21 @@ public sealed record ConnectionReports(Action<Guid> Began, Action<Guid> Ended);
 
 public static class BridgeConnection
 {
-    // Start value, not measured. Counts from the stop of the bridge, or from the start of a later answer.
+    // Start value, not measured. Counts from the stop of the bridge and covers waiting for the answer and writing it.
     private static readonly TimeSpan LastAnswerLimit = TimeSpan.FromSeconds(1);
 
     /// <summary>
     /// Processes strictly typed application messages on an already admitted connection, one at a time. It keeps reading while
     /// a request is dispatched: the client sends nothing before its answer, so whatever arrives then ends the connection.
-    /// When the bridge stops, the answer to a dispatched request is still sent. Without it the client must assume an unknown outcome.
+    /// When the bridge stops, the answer to a dispatched request is still sent if it is ready in time. Without it the client must
+    /// assume an unknown outcome. A request that takes longer is left running, not aborted.
     /// </summary>
     public static async Task ServeAsync(Stream stream, Guid connection,
         Func<Guid, BridgeMessage, CancellationToken, ValueTask<BridgeMessage>> dispatch, ConnectionReports reports,
         CancellationToken cancellationToken)
     {
+        using var limit = new CancellationTokenSource();
+        using var stopping = cancellationToken.Register(() => limit.CancelAfter(LastAnswerLimit));
         Task unanswered = Task.CompletedTask;
         reports.Began(connection);
         try
@@ -30,27 +33,26 @@ public static class BridgeConnection
             while (await next.ConfigureAwait(false) is { } message and (StatusRequest or DiagnosticsRequest or OrderRequest))
             {
                 Task<BridgeMessage> reply = dispatch(connection, message, cancellationToken).AsTask();
+                // Nobody awaits an abandoned request any more, its late failure still counts as observed.
+                _ = reply.ContinueWith(static late => late.Exception, CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
                 next = ReadAsync(stream, cancellationToken);
-                if (await Task.WhenAny(reply, (Task)next).ConfigureAwait(false) == next && !cancellationToken.IsCancellationRequested)
+                bool readFirst = await Task.WhenAny(reply, (Task)next).ConfigureAwait(false) == next;
+                if ((readFirst && !cancellationToken.IsCancellationRequested)
+                    || (next.IsCompletedSuccessfully && await next.ConfigureAwait(false) is not null))
                 {
                     unanswered = reply;
                     break;
                 }
-                await AnswerAsync(stream, await reply.ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+                BridgeMessage answer = await reply.WaitAsync(limit.Token).ConfigureAwait(false);
+                await TransportHandshake.WriteMessageAsync(stream, answer, limit.Token).ConfigureAwait(false);
             }
         }
         finally
         {
             reports.Ended(connection);
         }
-        await unanswered.ConfigureAwait(false);
-    }
-
-    private static async Task AnswerAsync(Stream stream, BridgeMessage reply, CancellationToken stop)
-    {
-        using var limit = new CancellationTokenSource();
-        using var stopping = stop.Register(() => limit.CancelAfter(LastAnswerLimit));
-        await TransportHandshake.WriteMessageAsync(stream, reply, limit.Token).ConfigureAwait(false);
+        await unanswered.WaitAsync(limit.Token).ConfigureAwait(false);
     }
 
     /// <summary>Null when the stream has ended or carries no valid message.</summary>

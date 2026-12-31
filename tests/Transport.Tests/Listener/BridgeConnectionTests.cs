@@ -122,6 +122,79 @@ public sealed class BridgeConnectionTests
             (_, _, _) => ValueTask.FromResult<BridgeMessage>(new Hello()), stop: stop.Token).WaitAsync(TimeSpan.FromSeconds(10)));
     }
 
+    [Fact]
+    public async Task ASecondRequestSentTooEarlyIsNotDispatchedAfterAnImmediateAnswer()
+    {
+        using var duplex = new Transcript(await RequestsAsync(2));
+        Guid connection = Guid.NewGuid();
+        var ended = new List<Guid>();
+        int dispatches = 0;
+        await ServeAsync(duplex, connection, (_, _, _) =>
+        {
+            dispatches++;
+            return ValueTask.FromResult<BridgeMessage>(new Hello());
+        }, ended.Add);
+        Assert.Equal(1, dispatches);
+        Assert.Equal([connection], ended);
+        Assert.Empty(duplex.Written);
+    }
+
+    [Fact]
+    public async Task ALateFailureOfAnAbandonedRequestIsObserved()
+    {
+        string marker = Guid.NewGuid().ToString();
+        int unobserved = 0;
+        void Note(object? sender, UnobservedTaskExceptionEventArgs late)
+        {
+            if (late.Exception.ToString().Contains(marker, StringComparison.Ordinal))
+                Interlocked.Increment(ref unobserved);
+        }
+        TaskScheduler.UnobservedTaskException += Note;
+        try
+        {
+            WeakReference request = await AbandonRequestAsync(marker);
+            // Ordinary allocations bring the collection that reports unobserved failures.
+            var waited = System.Diagnostics.Stopwatch.StartNew();
+            while (request.IsAlive && waited.Elapsed < TimeSpan.FromSeconds(10))
+            {
+                GC.KeepAlive(new byte[1 << 20]);
+                await Task.Yield();
+            }
+            GC.WaitForPendingFinalizers();
+            Assert.False(request.IsAlive);
+            Assert.Equal(0, unobserved);
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= Note;
+        }
+    }
+
+    private static async Task<WeakReference> AbandonRequestAsync(string marker)
+    {
+        using var duplex = new Transcript(await RequestsAsync(1));
+        using var stop = new CancellationTokenSource();
+        var answer = new TaskCompletionSource<BridgeMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task serving = ServeAsync(duplex, Guid.NewGuid(), (_, _, _) => new ValueTask<BridgeMessage>(answer.Task), stop: stop.Token);
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => serving.WaitAsync(TimeSpan.FromSeconds(5)));
+        // WaitAsync ends its waiter before it detaches from the task. A failure in between would be observed by it.
+        await Task.Delay(TimeSpan.FromMilliseconds(200));
+        answer.SetException(new InvalidOperationException(marker));
+        return new WeakReference(answer.Task);
+    }
+
+    private static async Task<byte[]> RequestsAsync(int count)
+    {
+        using var encoded = new MemoryStream();
+        for (int i = 0; i < count; i++)
+        {
+            Assert.True(BridgeMessageCodec.TryEncode(new StatusRequest(Guid.NewGuid()), out byte[] payload));
+            await TransportFrame.WriteAsync(encoded, payload, CancellationToken.None);
+        }
+        return encoded.ToArray();
+    }
+
     private sealed class StuckStream(byte[] bytes, Action onWrite) : MemoryStream(bytes)
     {
         public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)

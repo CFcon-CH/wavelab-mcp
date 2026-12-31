@@ -321,6 +321,48 @@ public sealed class BridgeListenerTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARequestThatNeverFinishesCannotHoldUpTheStop(bool clientVanished)
+    {
+        using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(budget.Token);
+        using var slot = new SemaphoreSlim(1);
+        var fixture = new TransportFixture();
+        var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var never = new TaskCompletionSource<BridgeMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gone = new TaskCompletionSource<Guid>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ValueTask<BridgeMessage> Dispatch(Guid connection, BridgeMessage message, CancellationToken token)
+        {
+            running.SetResult();
+            return new ValueTask<BridgeMessage>(never.Task);
+        }
+        var serving = StartSynthetic(new FakeSessionOwnership(slot), fixture, Dispatch, stop.Token, reports: new(_ => { }, gone.SetResult));
+        try
+        {
+            await fixture.Ready.WaitAsync(budget.Token);
+            var (connection, _) = await new BridgeClient(fixture, TimeProvider.System).ConnectOnceAsync(budget.Token);
+            using var client = Assert.IsType<ClientConnection>(connection);
+            var sent = client.SendOrderAsync(new OrderRequest(Guid.NewGuid(), Guid.NewGuid(), "synthetic",
+                JsonSerializer.SerializeToElement(1)), budget.Token);
+            await running.Task.WaitAsync(budget.Token);
+            if (clientVanished)
+            {
+                client.Dispose();
+                await gone.Task.WaitAsync(budget.Token);
+            }
+            await stop.CancelAsync();
+            Assert.Null(await serving.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Equal(client.Id, await gone.Task.WaitAsync(budget.Token));
+            Assert.Equal(ErrorCode.OutcomeUnknown, Assert.IsType<OrderFailed>(await sent).Code);
+        }
+        finally
+        {
+            never.TrySetResult(new Hello());
+        }
+    }
+
+    [Theory]
     [InlineData(SocketError.ConnectionReset)]
 
 
