@@ -85,7 +85,7 @@ public static class CoverageReports
             Add(point, "", files, lengths, result);
         foreach (var point in branches)
         {
-            var method = point.Parent?.Parent?.Element("Name")?.Value
+            var method = point.Ancestors("Method").FirstOrDefault()?.Element("Name")?.Value
                 ?? throw new InvalidDataException("coverage report incomplete: branch without method");
             string slot = $"{method}:{Required(point, "offset")}:{Required(point, "path")}:{Required(point, "ordinal")}";
             Add(point, slot, files, lengths, result);

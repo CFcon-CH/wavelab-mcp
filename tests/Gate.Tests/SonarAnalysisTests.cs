@@ -83,9 +83,12 @@ public sealed class SonarAnalysisTests
     [Theory]
     [InlineData("", "")]
     [InlineData("7", "")]
+    [InlineData("7", "measured")]
     [InlineData("7", "duplication")]
     [InlineData("7", "missing")]
     [InlineData("7", "fraction")]
+    [InlineData("7", "negative")]
+    [InlineData("7", "not-ready")]
     [InlineData("7", "gate")]
     [InlineData("7", "issues")]
     [InlineData("7", "revision")]
@@ -130,7 +133,7 @@ public sealed class SonarAnalysisTests
                         return Measures(isPr, fault);
                     case "/api/qualitygates/project_status":
                         Assert.Equal("?analysisId=analysis", query);
-                        return JsonSerializer.Serialize(new { projectStatus = new { status = fault == "gate" ? "ERROR" : "OK" } });
+                        return JsonSerializer.Serialize(new { projectStatus = new { status = fault == "not-ready" ? null : fault == "gate" ? "ERROR" : "OK" } });
                     case "/api/qualitygates/get_by_project":
                         return """{"qualityGate":{"id":"gate"}}""";
                     case "/api/issues/search":
@@ -143,17 +146,18 @@ public sealed class SonarAnalysisTests
             using var client = new HttpClient(new Api(Response, fault == "not-found" ? "/api/measures/component" : ""));
             const string name = "analysis.json";
             string evidence = Path.Combine(directory.FullName, name);
+            Counts? newCode = isPr ? fault == "measured" ? new Counts(3, 0, 2, 0) : new Counts(0, 0, 0, 0) : null;
             void Read() => SonarAnalysis.ReadEvidence(client, "fixture", new SonarScope(Revision, pr, "", "", ""),
-                new ScannerResult(directory.FullName, "task", new Counts(3, 0, 2, 0), isPr ? new Counts(0, 0, 0, 0) : null),
+                new ScannerResult(directory.FullName, "task", new Counts(3, 0, 2, 0), newCode),
                 _ => throw new InvalidOperationException());
-            if (fault.Length == 0)
+            if (fault.Length == 0 || fault == "measured")
             {
                 Read();
                 using var output = JsonDocument.Parse(File.ReadAllText(evidence));
                 Assert.Equal("analysis", output.RootElement.GetProperty("analysisId").GetString());
                 Assert.Equal(3, output.RootElement.GetProperty("overall").GetProperty("imported").GetProperty("Lines").GetInt32());
                 if (isPr)
-                    Assert.True(output.RootElement.GetProperty("newCode").GetProperty("noMeasurableConditions").GetBoolean());
+                    Assert.Equal(fault != "measured", output.RootElement.GetProperty("newCode").GetProperty("noMeasurableConditions").GetBoolean());
             }
             else
             {
@@ -161,7 +165,8 @@ public sealed class SonarAnalysisTests
                 {
                     "duplication" => "duplicated_lines outside acceptance",
                     "missing" => "did not return coverage metric conditions_to_cover",
-                    "fraction" => "did not return an integer counter",
+                    "fraction" or "negative" => "did not return an integer counter",
+                    "not-ready" => "Sonar did not return status",
                     "gate" or "issues" => "quality gate not OK or unresolved issues",
                     "revision" or "analysis" => "differs from checkout",
                     "changed" => "scope changed",
@@ -178,10 +183,15 @@ public sealed class SonarAnalysisTests
         var metrics = new List<object>();
         void Add(string metric, string value) => metrics.Add(new { metric, value });
         Add("lines_to_cover", fault == "fraction" ? "3.5" : "3");
-        Add("uncovered_lines", "0");
+        Add("uncovered_lines", fault == "negative" ? "-1" : "0");
         if (fault != "missing")
             Add("conditions_to_cover", "2");
         Add("uncovered_conditions", "0");
+        if (fault == "measured")
+        {
+            metrics.Add(new { metric = "new_lines_to_cover", period = new { index = 1, value = "3" } });
+            metrics.Add(new { metric = "new_conditions_to_cover", period = new { index = 1, value = "2" } });
+        }
         foreach (string name in new[] { "bugs", "vulnerabilities", "code_smells", "security_hotspots", "duplicated_lines",
             "reliability_rating", "security_rating", "security_review_rating", "sqale_rating" })
         {
@@ -195,6 +205,17 @@ public sealed class SonarAnalysisTests
         }
         return JsonSerializer.Serialize(new { component = new { measures = metrics } });
     }
+
+    internal static HttpMessageHandler MainAnalysisApi(string revision) => new Api(message => message.RequestUri!.AbsolutePath switch
+    {
+        "/api/ce/task" => """{"task":{"status":"SUCCESS","id":"task","componentKey":"CFcon-CH_wavelab-mcp","pullRequest":null,"analysisId":"analysis"}}""",
+        "/api/project_analyses/search" => JsonSerializer.Serialize(new { analyses = new[] { new { key = "analysis", revision } } }),
+        "/api/measures/component" => Measures(false, ""),
+        "/api/qualitygates/project_status" => """{"projectStatus":{"status":"OK"}}""",
+        "/api/qualitygates/get_by_project" => """{"qualityGate":{"id":"gate"}}""",
+        "/api/issues/search" => """{"total":0}""",
+        _ => throw new InvalidOperationException(),
+    });
 
     private sealed class Api(Func<HttpRequestMessage, string> read, string notFound = "") : HttpMessageHandler
     {

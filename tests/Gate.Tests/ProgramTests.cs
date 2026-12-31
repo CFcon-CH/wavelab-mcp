@@ -1,4 +1,3 @@
-using System.Net;
 using System.Text.Json;
 using System.Xml.Linq;
 using WaveLab.Gate;
@@ -97,7 +96,7 @@ public sealed class ProgramTests
         if (fault == "no-reference")
             File.WriteAllText(Test, "<Project><ItemGroup><ProjectReference /></ItemGroup></Project>\n");
         string revision = checkout.Commit();
-        Environment.SetEnvironmentVariable("GATE_HEAD_REF", fault == "missing-report" ? "control/s0a-report-missing" : "feature");
+        Environment.SetEnvironmentVariable("GATE_HEAD_REF", fault == "missing-report" ? "control/s0a-report-missing" : null);
         foreach (string runner in Runners)
         {
             string folder = $"input/gate-raw-{runner}";
@@ -154,13 +153,12 @@ public sealed class ProgramTests
     {
         using var checkout = new Checkout();
         checkout.Commit();
-        Environment.SetEnvironmentVariable("GATE_RUNNER", "windows-2025");
         using var output = new StringWriter();
+        Assert.Equal(1, Entry.Run(["collect", "unknown"], output));
+        Assert.Contains("unknown runner", output.ToString());
+        Environment.SetEnvironmentVariable("GATE_RUNNER", "windows-2025");
         Assert.Equal(0, Entry.Run(["collect", "raw"], output));
         Assert.True(File.Exists("raw/receipt.json"));
-        Environment.SetEnvironmentVariable("GATE_RUNNER", "other");
-        Assert.Equal(1, Entry.Run(["collect", "other"], output));
-        Assert.Contains("unknown runner", output.ToString());
     }
 
     [Fact]
@@ -176,10 +174,15 @@ public sealed class ProgramTests
         string revision = checkout.Commit();
         const string dll = "src/Probe/bin/Release/net10.0/Probe.dll";
         string evidence = Directory.CreateDirectory("evidence").FullName;
-        File.WriteAllText(Path.Combine(evidence, "coverage.xml"), "<coverage version=\"1\" />");
+        File.WriteAllText(Path.Combine(evidence, "coverage.xml"), """
+            <coverage><file path="src/Probe/Probe.cs">
+              <lineToCover lineNumber="1" covered="true" branchesToCover="2" coveredBranches="2" />
+              <lineToCover lineNumber="2" covered="true" /><lineToCover lineNumber="3" covered="true" />
+            </file></coverage>
+            """);
         const string task = "evidence/scanner/report-task.txt";
-        var failure = Assert.Throws<InvalidDataException>(() => SonarAnalysis.Run(evidence,
-            new SonarScope(revision, "", "", "", ""), "fixture", new RefuseTask(), (_, args, _) =>
+        Environment.SetEnvironmentVariable("SONAR_TOKEN", "fixture");
+        SonarAnalysis.Run(evidence, revision, SonarAnalysisTests.MainAnalysisApi(revision), (_, args, _) =>
             {
                 if (args[0] == "end")
                 {
@@ -187,20 +190,18 @@ public sealed class ProgramTests
                     File.WriteAllText(task, "ceTaskId=task\n");
                 }
                 return "";
-            }));
-        Assert.Contains("api/ce/task: HTTP 404", failure.Message);
+            });
+        Assert.True(File.Exists("evidence/scanner/analysis.json"));
     }
 
-    private sealed class RefuseTask : HttpMessageHandler
+    [Fact]
+    public void OnlyTheNamedScannerInheritsTheSonarCredential()
     {
-        protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken token)
-        {
-            Assert.Equal("https://sonarcloud.io/api/ce/task?id=task", request.RequestUri?.AbsoluteUri);
-            return new HttpResponseMessage(HttpStatusCode.NotFound);
-        }
-
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
-            Task.FromResult(Send(request, token));
+        using var checkout = new Checkout();
+        Environment.SetEnvironmentVariable("SONAR_TOKEN", "fixture");
+        Assert.False(ExternalCalls.StartInfo("dotnet", ["build"], false).Environment.ContainsKey("SONAR_TOKEN"));
+        Assert.False(ExternalCalls.StartInfo("git", ["--version"], true).Environment.ContainsKey("SONAR_TOKEN"));
+        Assert.Equal("fixture", ExternalCalls.StartInfo("dotnet-sonarscanner.exe", ["begin"], true).Environment["SONAR_TOKEN"]);
     }
 
     private static void WriteTrx(string path, int total, int passed) =>
@@ -232,7 +233,7 @@ public sealed class ProgramTests
     {
         private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory();
         private readonly string prior = Directory.GetCurrentDirectory();
-        private readonly Dictionary<string, string?> env = new[] { "GATE_REVISION", "GATE_RUNNER", "GATE_HEAD_REF", "SONAR_TOKEN" }
+        private readonly Dictionary<string, string?> env = new[] { "GATE_REVISION", "GATE_RUNNER", "GATE_HEAD_REF", "GATE_PR", "SONAR_TOKEN" }
             .ToDictionary(key => key, Environment.GetEnvironmentVariable);
 
         public Checkout()
@@ -270,6 +271,8 @@ public sealed class ProgramTests
             Directory.SetCurrentDirectory(prior);
             foreach (var (key, value) in env)
                 Environment.SetEnvironmentVariable(key, value);
+            foreach (var file in directory.EnumerateFiles("*", SearchOption.AllDirectories))
+                file.IsReadOnly = false;
             directory.Delete(recursive: true);
         }
 

@@ -16,16 +16,11 @@ public static class SonarAnalysis
     private static readonly string[] ZeroMetrics = ["bugs", "vulnerabilities", "code_smells", "security_hotspots", "duplicated_lines"];
     private static readonly string[] Ratings = ["reliability_rating", "security_rating", "security_review_rating"];
 
-    public static void Run(string evidence, string revision)
+    public static void Run(string evidence, string revision,
+        HttpMessageHandler? transport = null, Func<string, string[], bool, string>? command = null)
     {
         string token = Env("SONAR_TOKEN");
         var scope = new SonarScope(revision, Env("GATE_PR"), Env("GATE_HEAD_REF"), Env("GATE_BASE_REF"), Env("GATE_BASE_SHA"));
-        Run(evidence, scope, token);
-    }
-
-    public static void Run(string evidence, SonarScope scope, string token,
-        HttpMessageHandler? transport = null, Func<string, string[], bool, string>? command = null)
-    {
         using var client = new HttpClient(transport ?? new HttpClientHandler { AllowAutoRedirect = false })
             { Timeout = TimeSpan.FromSeconds(30) };
         var scan = Scan(evidence, scope, token, "tools/gate/tool-versions.json", OperatingSystem.IsWindows(),

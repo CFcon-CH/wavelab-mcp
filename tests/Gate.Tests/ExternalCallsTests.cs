@@ -60,6 +60,7 @@ public sealed class ExternalCallsTests
     public void ExternalCommandReturnsOutput()
     {
         Assert.StartsWith("git version", ExternalCalls.Run("git", ["--version"]));
+        Assert.Empty(ExternalCalls.Run("git", ["--version"], scanner: true));
     }
 
     [Fact]

@@ -16,31 +16,30 @@ public static class ExternalCalls
         };
         foreach (string arg in args)
             info.ArgumentList.Add(arg);
-        if (!scanner)
+        // Only the scanner executable receives the token, not the build or its project targets.
+        if (!scanner || Path.GetFileNameWithoutExtension(executable) != "dotnet-sonarscanner")
             info.Environment.Remove("SONAR_TOKEN");
         return info;
     }
 
     public static string Run(string executable, string[] args, bool scanner = false)
     {
-        // Only the scanner executable receives the token, not the build or its project targets.
-        bool receivesToken = scanner && Path.GetFileNameWithoutExtension(executable) == "dotnet-sonarscanner";
-        using var child = Process.Start(StartInfo(executable, args, receivesToken))
-            ?? throw new InvalidOperationException($"Could not start {executable}.");
+        using var child = new Process { StartInfo = StartInfo(executable, args, scanner) };
+        child.Start();
         var output = child.StandardOutput.ReadToEndAsync();
         var error = child.StandardError.ReadToEndAsync();
         child.WaitForExit();
+        string[] streams = Task.WhenAll(output, error).GetAwaiter().GetResult();
         if (scanner)
         {
             // The scanner may print credentials in fault diagnostics. Do not forward its streams.
             if (child.ExitCode != 0)
                 throw new InvalidDataException($"sonar scanner {args.FirstOrDefault()} exited {child.ExitCode}");
+            return "";
         }
-        else if (child.ExitCode != 0)
-        {
-            throw new InvalidDataException($"{executable} exited {child.ExitCode}\n{output.GetAwaiter().GetResult()}\n{error.GetAwaiter().GetResult()}");
-        }
-        return output.GetAwaiter().GetResult();
+        if (child.ExitCode != 0)
+            throw new InvalidDataException($"{executable} exited {child.ExitCode}\n{streams[0]}\n{streams[1]}");
+        return streams[0];
     }
 
     public static Uri SonarUri(string endpoint, params (string Key, string Value)[] parameters)

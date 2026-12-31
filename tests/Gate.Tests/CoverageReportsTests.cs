@@ -29,9 +29,21 @@ public sealed class CoverageReportsTests
         Assert.Equal("0", (string?)line.Attribute("coveredBranches"));
     }
 
+    [Fact]
+    public void ALineWithoutBranchesRetainsItsLineCountWithoutBranchAttributes()
+    {
+        var data = new CoverageData();
+        data.Add("src/Probe/Probe.cs", 1, "", false);
+        XElement line = Assert.Single(data.ToImport().Descendants("lineToCover"));
+        Assert.Equal("false", (string?)line.Attribute("covered"));
+        Assert.Null(line.Attribute("branchesToCover"));
+        Assert.Null(line.Attribute("coveredBranches"));
+    }
+
     [Theory]
     [InlineData("empty", "empty: no modules")]
     [InlineData("shape", "empty: no modules")]
+    [InlineData("no-modules", "empty: no modules")]
     [InlineData("summary", "incomplete: missing summary")]
     [InlineData("branches", "incomplete: point counts")]
     [InlineData("visited-sequence", "incomplete: point counts")]
@@ -47,6 +59,7 @@ public sealed class CoverageReportsTests
     [InlineData("fileid", "misassigned: unknown file ID")]
     [InlineData("line-zero", "misassigned: invalid source coordinate")]
     [InlineData("line-large", "misassigned: invalid source coordinate")]
+    [InlineData("line-null", "misassigned: invalid source coordinate")]
     [InlineData("visit-negative", "incomplete: invalid visit count")]
     [InlineData("visit-null", "incomplete: invalid visit count")]
     [InlineData("outside", "misassigned: source outside checkout")]
@@ -74,6 +87,7 @@ public sealed class CoverageReportsTests
             {
                 case "empty": Element("Module").Remove(); break;
                 case "shape": xml.Name = "Other"; break;
+                case "no-modules": Element("Modules").Remove(); break;
                 case "summary": Element("Summary").Remove(); break;
                 case "branches": Attr("Summary", "numBranchPoints", 0); break;
                 case "visited-sequence": Attr("Summary", "visitedSequencePoints", 0); break;
@@ -95,6 +109,7 @@ public sealed class CoverageReportsTests
                 case "fileid": Attr("SequencePoint", "fileid", 2); break;
                 case "line-zero": Attr("SequencePoint", "sl", 0); break;
                 case "line-large": Attr("SequencePoint", "sl", 2); break;
+                case "line-null": Attr("SequencePoint", "sl", null); break;
                 case "visit-negative": Attr("SequencePoint", "vc", -1); break;
                 case "visit-null": Attr("SequencePoint", "vc", null); break;
                 case "outside": Attr("File", "fullPath", "C:/Work/Repo-backup/src/P/Code.cs"); break;
