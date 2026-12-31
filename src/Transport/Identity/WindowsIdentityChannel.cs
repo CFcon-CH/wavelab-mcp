@@ -31,14 +31,18 @@ public sealed class WindowsIdentityChannel : LocalIdentityChannel
         await returned.WaitForConnectionAsync(cancellationToken).ConfigureAwait(false);
         byte[] pin = new byte[PinBytes];
         await returned.ReadExactlyAsync(pin, cancellationToken).ConfigureAwait(false);
-        if (!WindowsNative.IsKnownPeer(returned, identity.User, identity.Logon))
-            throw new UnauthorizedAccessException("Windows local peer is not in this logon.");
+        WindowsNative.Require(WindowsNative.IsKnownPeer(returned, identity.User, identity.Logon));
         if (!requestTicket)
         {
             await outgoing.WriteAsync(new byte[] { 1 }, cancellationToken).ConfigureAwait(false);
             return new LocalIdentityProof(pin, null);
         }
 
+        return await ReadTicketProofAsync(outgoing, pin, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async ValueTask<LocalIdentityProof> ReadTicketProofAsync(Stream outgoing, byte[] pin, CancellationToken cancellationToken)
+    {
         byte[] ticket = new byte[TicketStore.TicketBytes];
         try
         {
@@ -98,7 +102,7 @@ public sealed class WindowsIdentityChannel : LocalIdentityChannel
             byte[] request = new byte[17];
             await server.ReadExactlyAsync(request, token).ConfigureAwait(false);
             bool authorized = TryAuthorizeRequest(() =>
-                WindowsNative.IsKnownPeer(server, channel.identity.User, channel.identity.Logon) && request[0] <= 1);
+                WindowsNative.IsKnownPeer(server, channel.identity.User, channel.identity.Logon), request[0]);
             using NamedPipeClientStream? callback = authorized
                 ? await WindowsNative.OpenClientAsync(channel.Callback(request), token).ConfigureAwait(false) : null;
             byte[]? ticket = callback is not null && request[0] == 1 ? tickets.Issue() : null;

@@ -190,8 +190,8 @@ public sealed class MacIdentityChannel : LocalIdentityChannel
             {
                 var before = MacNative.ReadPeer(peer);
                 RequireSamePeer(peer, uid, session, before);
-                return request[0] <= 1;
-            });
+                return true;
+            }, request[0]);
             byte[]? ticket = authorized && request[0] == 1 ? tickets.Issue() : null;
             bool provided = authorized && (request[0] == 0 || ticket is not null);
             try

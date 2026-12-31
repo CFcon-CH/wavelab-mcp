@@ -43,6 +43,18 @@ public sealed class MacIdentityChannelTests
             method.Invoke(null, [info, 501u, endpointDirectory])).InnerException);
     }
 
+    [Fact]
+    public void SocketOfAnotherAccountIsRefusedEvenWithTheCorrectNodeKind()
+    {
+        var method = IdentityPolicy("RequireOwnedSocket");
+        var info = Activator.CreateInstance(method.GetParameters()[0].ParameterType)!;
+        var type = info.GetType();
+        type.GetField("Kind")!.SetValue(info, 6u);
+        type.GetField("Owner")!.SetValue(info, 502u);
+        Assert.IsType<UnauthorizedAccessException>(Assert.Throws<TargetInvocationException>(() =>
+            method.Invoke(null, [info, 501u])).InnerException);
+    }
+
     [Theory]
     [InlineData(502u, 10u, false)]
     [InlineData(501u, 11u, false)]
@@ -88,7 +100,19 @@ public sealed class MacIdentityChannelTests
         Func<bool> identify = () => throw new UnauthorizedAccessException("Fixture peer credentials unavailable");
         var method = typeof(LocalIdentityChannel).GetMethod("TryAuthorizeRequest", BindingFlags.NonPublic | BindingFlags.Static);
         Assert.NotNull(method);
-        Assert.False(Assert.IsType<bool>(method.Invoke(null, [identify])));
+        Assert.False(Assert.IsType<bool>(method.Invoke(null, [identify, (byte)1])));
+    }
+
+    [Theory]
+    [InlineData(false, 1, false)]
+    [InlineData(true, 2, false)]
+    [InlineData(true, 0, true)]
+    [InlineData(true, 1, true)]
+    public void IssuerRequiresBothARecognizedPeerAndAValidRequest(bool verified, byte kind, bool expected)
+    {
+        var method = typeof(LocalIdentityChannel).GetMethod("TryAuthorizeRequest", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(method);
+        Assert.Equal(expected, Assert.IsType<bool>(method.Invoke(null, [(Func<bool>)(() => verified), kind])));
     }
 
     [Fact]

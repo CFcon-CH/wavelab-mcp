@@ -38,6 +38,34 @@ public sealed class WindowsIdentityChannelTests
         return Assert.IsAssignableFrom<MethodInfo>(native.GetMethod(name, BindingFlags.NonPublic | BindingFlags.Static));
     }
 
+    [Fact]
+    public async Task AnInterruptedPipeReadClearsThePartialTicketAndSendsNoAcknowledgement()
+    {
+        Type channel = typeof(TicketStore).Assembly.GetType("WaveLab.Mcp.Transport.Identity.WindowsIdentityChannel", throwOnError: true)!;
+        var read = channel.GetMethod("ReadTicketProofAsync", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(read);
+        using var truncated = new PartialTicket();
+        var pending = Assert.IsType<ValueTask<LocalIdentityProof>>(read.Invoke(null, [truncated, new byte[32], CancellationToken.None]));
+        await Assert.ThrowsAsync<EndOfStreamException>(() => pending.AsTask());
+        Assert.Equal(32, truncated.Destination.Length);
+        Assert.All(truncated.Destination.ToArray(), value => Assert.Equal(0, value));
+        Assert.Equal(0, truncated.Length);
+    }
+
+    private sealed class PartialTicket : MemoryStream
+    {
+        public Memory<byte> Destination { get; private set; }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (!Destination.IsEmpty)
+                return ValueTask.FromResult(0);
+            Destination = buffer;
+            buffer.Span[0] = 42;
+            return ValueTask.FromResult(1);
+        }
+    }
+
     [Theory]
     [InlineData(2)]
     [InlineData(0)]

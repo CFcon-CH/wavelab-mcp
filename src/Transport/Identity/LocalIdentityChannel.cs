@@ -5,11 +5,11 @@ namespace WaveLab.Mcp.Transport.Identity;
 /// <summary>Side channel for OS-proven local identity; cannot receive application messages.</summary>
 public abstract class LocalIdentityChannel
 {
-    private protected static bool TryAuthorizeRequest(Func<bool> identify)
+    private protected static bool TryAuthorizeRequest(Func<bool> identify, byte kind)
     {
         try
         {
-            return identify();
+            return identify() && kind <= 1;
         }
         catch (UnauthorizedAccessException)
         {

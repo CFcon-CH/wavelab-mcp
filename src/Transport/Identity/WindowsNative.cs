@@ -139,7 +139,7 @@ internal static class WindowsNative
         return sid.Value;
     }
 
-    private static void Require([DoesNotReturnIf(false)] bool found)
+    internal static void Require([DoesNotReturnIf(false)] bool found)
     {
         if (!found)
             throw Refusal();
