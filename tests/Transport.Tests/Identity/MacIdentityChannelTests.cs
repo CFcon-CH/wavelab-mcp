@@ -12,11 +12,7 @@ public sealed class MacIdentityChannelTests
     {
         if (!OperatingSystem.IsMacOS())
             return;
-        Type native = typeof(TicketStore).Assembly.GetType("WaveLab.Mcp.Transport.Identity.MacNative", throwOnError: true)!;
-        const BindingFlags methods = BindingFlags.NonPublic | BindingFlags.Static;
-        uint uid = (uint)native.GetMethod("EffectiveUid", methods)!.Invoke(null, null)!;
-        string home = (string)native.GetMethod("AccountHome", methods)!.Invoke(null, [uid])!;
-        string endpoint = Path.Combine(home, "Library", "Application Support", "WaveLabMCP", "b1", "identity.sock");
+        string endpoint = NativeEndpoint();
         LocalIdentityChannel channel = new MacIdentityChannel();
         using var store = new TicketStore(TimeProvider.System);
         using var stopped = new CancellationTokenSource();
@@ -41,6 +37,68 @@ public sealed class MacIdentityChannelTests
         {
             File.Delete(endpoint);
         }
+    }
+
+    [Fact]
+    public async Task IssuerReclaimsAnOwnedStaleSocket()
+    {
+        if (!OperatingSystem.IsMacOS())
+            return;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var store = new TicketStore(TimeProvider.System);
+        var channel = new MacIdentityChannel();
+        byte[] pin = new byte[32];
+        IAsyncDisposable initial = await channel.OpenIssuerAsync(pin, store, deadline.Token);
+        await initial.DisposeAsync();
+        string endpoint = NativeEndpoint();
+        string oldName = Path.Combine(Path.GetDirectoryName(endpoint)!, $"s{Guid.NewGuid().ToString("N")[..8]}");
+        using (var old = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified))
+        {
+            old.Bind(new UnixDomainSocketEndPoint(oldName));
+            File.Move(oldName, endpoint);
+        }
+        try
+        {
+            await using var replacement = await channel.OpenIssuerAsync(pin, store, deadline.Token);
+            using var proof = await channel.ReadAsync(false, deadline.Token);
+            Assert.NotNull(proof);
+            Assert.Equal(pin, proof.Pin);
+        }
+        finally
+        {
+            File.Delete(endpoint);
+        }
+    }
+
+    [Fact]
+    public async Task IssuerContinuesAfterAnIncompleteLocalRequest()
+    {
+        if (!OperatingSystem.IsMacOS())
+            return;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var store = new TicketStore(TimeProvider.System);
+        var channel = new MacIdentityChannel();
+        byte[] pin = Enumerable.Repeat((byte)17, 32).ToArray();
+        await using var issuer = await channel.OpenIssuerAsync(pin, store, deadline.Token);
+        using (var incomplete = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified))
+        {
+            await incomplete.ConnectAsync(new UnixDomainSocketEndPoint(NativeEndpoint()), deadline.Token);
+            incomplete.Shutdown(SocketShutdown.Send);
+            Assert.Equal(0, await incomplete.ReceiveAsync(new byte[1], SocketFlags.None, deadline.Token));
+        }
+        using var proof = await channel.ReadAsync(false, deadline.Token);
+        Assert.NotNull(proof);
+        Assert.Equal(pin, proof.Pin);
+        Assert.Null(proof.Ticket);
+    }
+
+    private static string NativeEndpoint()
+    {
+        Type native = typeof(TicketStore).Assembly.GetType("WaveLab.Mcp.Transport.Identity.MacNative", throwOnError: true)!;
+        const BindingFlags methods = BindingFlags.NonPublic | BindingFlags.Static;
+        uint uid = (uint)native.GetMethod("EffectiveUid", methods)!.Invoke(null, null)!;
+        string home = (string)native.GetMethod("AccountHome", methods)!.Invoke(null, [uid])!;
+        return Path.Combine(home, "Library", "Application Support", "WaveLabMCP", "b1", "identity.sock");
     }
 
     [Fact]

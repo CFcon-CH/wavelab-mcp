@@ -53,6 +53,19 @@ public sealed class BridgeListenerTests
     }
 
     [Fact]
+    public async Task CancelledStartupReleasesItsReservationWithoutWaitingForPeer()
+    {
+        using var slot = new SemaphoreSlim(1);
+        using var stop = new CancellationTokenSource();
+        var ownership = new FakeSessionOwnership(slot);
+        var fixture = new TransportFixture(stop.Cancel);
+        var result = await StartSynthetic(ownership, fixture,
+            (_, _, _) => throw new InvalidOperationException("Unexpected dispatch"), stop.Token).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Null(result);
+        Assert.False(ownership.IsHeld);
+    }
+
+    [Fact]
     public async Task IncompleteHandshakeDoesNotStopTheListener()
     {
         using var slot = new SemaphoreSlim(1);

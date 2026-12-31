@@ -4,7 +4,7 @@ using WaveLab.Mcp.Transport.Identity;
 
 namespace WaveLab.Mcp.Transport.Tests.Client;
 
-internal sealed class TransportFixture : LocalIdentityChannel
+internal sealed class TransportFixture(Action? onOpen = null) : LocalIdentityChannel
 {
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private byte[]? pin;
@@ -33,6 +33,7 @@ internal sealed class TransportFixture : LocalIdentityChannel
     {
         this.pin = pin;
         store = tickets;
+        onOpen?.Invoke();
         ready.TrySetResult();
         return ValueTask.FromResult<IAsyncDisposable>(new Resources());
     }
