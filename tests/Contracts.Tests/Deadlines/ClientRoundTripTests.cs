@@ -115,6 +115,6 @@ public sealed class ClientRoundTripTests
     private static T Transfer<T>(T message) where T : BridgeMessage
     {
         Assert.True(BridgeMessageCodec.TryEncode(message, out byte[] payload));
-        return Assert.IsAssignableFrom<T>(BridgeMessageCodec.Decode(payload).Message);
+        return Assert.IsType<T>(BridgeMessageCodec.Decode(payload).Message, exactMatch: false);
     }
 }

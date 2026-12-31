@@ -12,6 +12,7 @@ public sealed class PlatformErrorsTests
     private const int ServerFault = unchecked((int)0x80010105);
     private const int AccessDenied = unchecked((int)0x80070005);
     private const int ClassNotRegistered = unchecked((int)0x80040154);
+    private static readonly bool[] NotProvenAndProven = [false, true];
 
     [Fact]
     public void ConstantsMatchTheDocumentedValues() => Assert.Equal(
@@ -69,7 +70,7 @@ public sealed class PlatformErrorsTests
 
     private static IEnumerable<PlatformCallEvidence> AllEvidence() =>
         from stage in Enum.GetValues<CallStage>()
-        from notExecuted in new[] { false, true }
-        from noEarlierEffect in new[] { false, true }
+        from notExecuted in NotProvenAndProven
+        from noEarlierEffect in NotProvenAndProven
         select new PlatformCallEvidence(stage, notExecuted, noEarlierEffect);
 }
