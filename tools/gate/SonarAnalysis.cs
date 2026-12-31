@@ -115,7 +115,7 @@ public static class SonarAnalysis
     private static IEnumerable<string> QualityKeys(string prefix) => ZeroMetrics.Concat(Ratings)
         .Select(key => prefix + key).Append(prefix.Length == 0 ? "sqale_rating" : "new_maintainability_rating");
 
-    private static void RequireQuality(IReadOnlyDictionary<string, int> metrics, int issues, string status, Counts? newCode)
+    private static void RequireQuality(Dictionary<string, int> metrics, int issues, string status, Counts? newCode)
     {
         var keys = newCode is null ? QualityKeys("") : QualityKeys("").Concat(QualityKeys("new_"));
         bool noMeasurableNewLines = newCode is { Lines: 0 };
