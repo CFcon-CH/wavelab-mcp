@@ -38,7 +38,11 @@ internal sealed class ChildProcess : IDisposable
         Assert.Equal(0, process.ExitCode);
     }
 
-    public Task WaitAsync() => process.WaitForExitAsync().WaitAsync(Limit);
+    /// <summary>
+    /// Waits for the process object itself. On Windows HasExited and WaitForExitAsync are satisfied by the exit code, which is set
+    /// before the system has closed the handles.
+    /// </summary>
+    public Task WaitAsync() => Task.Run(() => Assert.True(process.WaitForExit(Limit), "The child did not end."));
 
     /// <summary>Hard end without any clean-up in the child.</summary>
     public async Task KillAsync()
@@ -53,7 +57,10 @@ internal sealed class ChildProcess : IDisposable
             return;
         disposed = true;
         if (!process.HasExited)
+        {
             process.Kill();
+            process.WaitForExit(Limit);
+        }
         process.Dispose();
     }
 }
