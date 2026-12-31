@@ -53,6 +53,54 @@ public sealed class BridgeClientTests
     }
 
     [Fact]
+    public async Task OtherDialFailuresAreNotReportedAsMissingListeners()
+    {
+        var local = new LocalReader((_, _) => throw new InvalidOperationException("Unexpected proof read"));
+        var (connection, failure) = await AttemptAsync(local, _ => throw new SocketException((int)SocketError.ConnectionReset));
+        Assert.Null(connection);
+        Assert.Equal(ConnectionErrors.BeforeFirstOrder(ConnectionFinding.ClosedEarly), failure);
+        Assert.Empty(local.Reads);
+    }
+
+    [Fact]
+    public async Task MalformedIdentityReplyIsNotReportedAsMissingListener()
+    {
+        using var wire = new MemoryStream();
+        var local = new LocalReader((_, _) => throw new InvalidDataException("Invalid fixture reply"));
+        var (connection, failure) = await AttemptAsync(local, _ => Task.FromResult<Stream>(wire));
+        Assert.Null(connection);
+        Assert.Equal(ConnectionErrors.BeforeFirstOrder(ConnectionFinding.InvalidReply), failure);
+        Assert.Empty(wire.ToArray());
+    }
+
+    [Fact]
+    public async Task RejectedTicketNeverReturnsAUsableConnection()
+    {
+        using var certificate = TransportFixture.Certificate();
+        using var tickets = new TicketStore(TimeProvider.System);
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        listener.Start();
+        using var client = new TcpClient(AddressFamily.InterNetwork);
+        await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint, deadline.Token);
+        using TcpClient server = await listener.AcceptTcpClientAsync(deadline.Token);
+        Task accepting = RejectAsync();
+        var local = new LocalReader((_, _) => ValueTask.FromResult<LocalIdentityProof?>(
+            new(certificate.GetCertHash(HashAlgorithmName.SHA256), new byte[TicketStore.TicketBytes])));
+        var adapter = new BridgeClient(local, _ => Task.FromResult<Stream>(client.GetStream()), TimeProvider.System);
+        var (connection, failure) = await adapter.ConnectOnceAsync(deadline.Token);
+        Assert.Null(connection);
+        Assert.Equal(ConnectionErrors.BeforeFirstOrder(ConnectionFinding.CredentialRejected), failure);
+        await accepting;
+
+        async Task RejectAsync()
+        {
+            using var tls = await PinnedTls.AcceptAsync(server.GetStream(), certificate, deadline.Token);
+            Assert.Null(await WaveLab.Mcp.Transport.Wire.TransportHandshake.AcceptAsync(tls, tickets, deadline.Token));
+        }
+    }
+
+    [Fact]
     public async Task DeadTlsStreamNeverReceivesATicketAndLeftoverBufferIsCleared()
     {
         using var wire = new MemoryStream();

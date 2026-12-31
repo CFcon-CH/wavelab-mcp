@@ -11,6 +11,18 @@ namespace WaveLab.Mcp.Transport.Tests.Identity;
 public sealed class PinnedTlsTests
 {
     [Fact]
+    public async Task ServerClosesTransportWhenHandshakeCannotComplete()
+    {
+        using var wire = new MemoryStream();
+        using var certificate = WaveLab.Mcp.Transport.Tests.Client.TransportFixture.Certificate();
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await PinnedTls.AcceptAsync(wire, certificate, cancelled.Token));
+        Assert.False(wire.CanRead);
+    }
+
+    [Fact]
     public async Task ExactLeafPinPermitsAuthenticatedApplicationData()
     {
         using var fixture = new Pair();

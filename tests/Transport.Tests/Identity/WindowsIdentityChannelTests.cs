@@ -8,6 +8,21 @@ namespace WaveLab.Mcp.Transport.Tests.Identity;
 public sealed class WindowsIdentityChannelTests
 {
     [Fact]
+    public async Task AlreadyCancelledIssuerDoesNotKeepItsPipeInstance()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+        var channel = new WindowsIdentityChannel();
+        using var store = new TicketStore(TimeProvider.System);
+        using var stopped = new CancellationTokenSource();
+        await stopped.CancelAsync();
+        IAsyncDisposable issuer = await channel.OpenIssuerAsync(new byte[32], store, stopped.Token);
+        await issuer.DisposeAsync();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        Assert.Null(await channel.ReadAsync(false, deadline.Token));
+    }
+
+    [Fact]
     public async Task TwoLocalPipesProveTheCurrentLogonBeforeIssuingATicket()
     {
         if (!OperatingSystem.IsWindows())

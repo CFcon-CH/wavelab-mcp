@@ -17,6 +17,105 @@ namespace WaveLab.Mcp.Transport.Tests.Listener;
 public sealed class BridgeListenerTests
 {
     [Fact]
+    public async Task RealDialReportsNoListenerAndDoesNotReadProof()
+    {
+        Assert.DoesNotContain(SocketEvidence.Listeners(), endpoint => endpoint.Port == BridgeListener.Port);
+        var client = new BridgeClient(new TransportFixture(), TimeProvider.System);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var (connection, failure) = await client.ConnectOnceAsync(limit.Token);
+        Assert.Null(connection);
+        Assert.Equal(ConnectionErrors.BeforeFirstOrder(ConnectionFinding.NoListener), failure);
+    }
+
+    [Fact]
+    public async Task BothEntryPointsReturnTheOwnershipRefusalBeforeOpeningIdentity()
+    {
+        using var slot = new SemaphoreSlim(0);
+        var ownership = new FakeSessionOwnership(slot);
+        ValueTask<BridgeMessage> Dispatch(Guid _, BridgeMessage __, CancellationToken ___) =>
+            throw new InvalidOperationException("Unexpected dispatch");
+        var fixture = new TransportFixture();
+        Assert.Equal(ErrorCode.SessionInUse, await BridgeListener.ServeAsync(ownership, Dispatch, TimeProvider.System, CancellationToken.None));
+        Assert.Equal(ErrorCode.SessionInUse, await StartSynthetic(ownership, fixture, Dispatch, CancellationToken.None));
+        Assert.False(fixture.Ready.IsCompleted);
+    }
+
+    [Fact]
+    public void DisposingReservationTwiceReleasesOwnershipOnlyOnce()
+    {
+        using var slot = new SemaphoreSlim(1, 1);
+        var (listener, failure) = BridgeListener.Reserve(new FakeSessionOwnership(slot));
+        Assert.Null(failure);
+        using var held = Assert.IsType<BridgeListener>(listener);
+        held.Dispose();
+        held.Dispose();
+        Assert.Equal(1, slot.CurrentCount);
+    }
+
+    [Fact]
+    public async Task IncompleteHandshakeDoesNotStopTheListener()
+    {
+        using var slot = new SemaphoreSlim(1);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var fixture = new TransportFixture();
+        Task<ErrorCode?> serving = StartSynthetic(new FakeSessionOwnership(slot), fixture,
+            (_, _, _) => throw new InvalidOperationException("Unexpected dispatch"), limit.Token);
+        try
+        {
+            await fixture.Ready.WaitAsync(limit.Token);
+            using (var incomplete = new TcpClient(AddressFamily.InterNetwork))
+            {
+                await incomplete.ConnectAsync(IPAddress.Loopback, BridgeListener.Port, limit.Token);
+                using NetworkStream wire = incomplete.GetStream();
+                incomplete.Client.Shutdown(SocketShutdown.Send);
+                Assert.Equal(0, await wire.ReadAsync(new byte[1], limit.Token));
+            }
+            var (connection, failure) = await new BridgeClient(fixture, TimeProvider.System).ConnectOnceAsync(limit.Token);
+            using var connected = Assert.IsType<ClientConnection>(connection);
+            Assert.Null(failure);
+        }
+        finally
+        {
+            await limit.CancelAsync();
+            Assert.Null(await serving.WaitAsync(TimeSpan.FromSeconds(5)));
+        }
+    }
+
+    [Fact]
+    public async Task ListenerResumesAdmissionWhenOneOfSixteenSessionsCloses()
+    {
+        using var slot = new SemaphoreSlim(1);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var fixture = new TransportFixture();
+        var adapter = new BridgeClient(fixture, TimeProvider.System);
+        Task<ErrorCode?> serving = StartSynthetic(new FakeSessionOwnership(slot), fixture,
+            (_, _, _) => throw new InvalidOperationException("Unexpected dispatch"), limit.Token);
+        var connections = new List<ClientConnection>();
+        try
+        {
+            await fixture.Ready.WaitAsync(limit.Token);
+            for (int i = 0; i < 16; i++)
+            {
+                var (connection, failure) = await adapter.ConnectOnceAsync(limit.Token);
+                Assert.Null(failure);
+                connections.Add(Assert.IsType<ClientConnection>(connection));
+            }
+            connections[0].Dispose();
+            var (next, nextFailure) = await adapter.ConnectOnceAsync(limit.Token);
+            Assert.Null(nextFailure);
+            using var replacement = Assert.IsType<ClientConnection>(next);
+            Assert.DoesNotContain(connections, previous => previous.Id == replacement.Id);
+        }
+        finally
+        {
+            foreach (var connection in connections)
+                connection.Dispose();
+            await limit.CancelAsync();
+            Assert.Null(await serving.WaitAsync(TimeSpan.FromSeconds(5)));
+        }
+    }
+
+    [Fact]
     public void ReservationHoldsOnlyIpv4LoopbackUntilDisposed()
     {
         using var slot = new SemaphoreSlim(1);

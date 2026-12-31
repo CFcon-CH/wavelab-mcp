@@ -70,6 +70,42 @@ public sealed class ClientConnectionTests
         Assert.True(stream.Written.Length > sizeof(uint));
     }
 
+    [Fact]
+    public async Task ASecondOrderCannotWriteIntoAnUnfinishedExchange()
+    {
+        using var stream = new GatedStream();
+        using var connection = Connect(stream);
+        var first = Request(0);
+        var other = Request(0);
+        var pending = connection.SendOrderAsync(first, CancellationToken.None);
+        Assert.Equal(1, stream.Writes);
+        try
+        {
+            Assert.Equal(new OrderFailed(other.CorrelationId, ErrorCode.NotDispatched),
+                await connection.SendOrderAsync(other, CancellationToken.None));
+            Assert.Equal(1, stream.Writes);
+        }
+        finally
+        {
+            stream.Resume.TrySetResult();
+        }
+        Assert.Equal(new OrderFailed(first.CorrelationId, ErrorCode.OutcomeUnknown), await pending);
+        Assert.Equal(2, stream.Writes);
+    }
+
+    private sealed class GatedStream : MemoryStream
+    {
+        public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Writes { get; private set; }
+
+        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Writes++;
+            await Resume.Task.WaitAsync(cancellationToken);
+            await base.WriteAsync(buffer, cancellationToken);
+        }
+    }
+
     private static OrderRequest Request(int length) => new(Guid.NewGuid(), Guid.NewGuid(), "synthetic",
         JsonSerializer.SerializeToElement(new string('s', length)));
 
