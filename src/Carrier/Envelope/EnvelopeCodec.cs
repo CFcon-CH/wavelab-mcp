@@ -24,7 +24,7 @@ public static class EnvelopeCodec
         if (received >= deadline)
             return ErrorCode.ResponseInvalid;
         if (json.Length > MaxBytes)
-            return ErrorCode.PayloadTooLarge;
+            return ErrorCode.ResponseInvalid;
 
         try
         {

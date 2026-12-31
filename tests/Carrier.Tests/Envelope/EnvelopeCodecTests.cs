@@ -25,7 +25,7 @@ public sealed class EnvelopeCodecTests
         var failure = EnvelopeCodec.Read(sized, Context, 9, 10, out var response);
         if (length == 1025)
         {
-            Assert.Equal(ErrorCode.PayloadTooLarge, failure);
+            Assert.Equal(ErrorCode.ResponseInvalid, failure);
             Assert.Null(response);
         }
         else
