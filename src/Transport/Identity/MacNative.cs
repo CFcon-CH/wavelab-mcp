@@ -21,9 +21,9 @@ internal static class MacNative
         var buffer = GCHandle.Alloc(new byte[16384], GCHandleType.Pinned);
         try
         {
-            if (getpwuid_r(uid, out Passwd user, buffer.AddrOfPinnedObject(), 16384, out IntPtr result) != 0 || result == IntPtr.Zero)
-                throw new UnauthorizedAccessException("No local account directory.");
-            return Marshal.PtrToStringUTF8(user.Home) ?? throw new UnauthorizedAccessException("No local account directory.");
+            int status = getpwuid_r(uid, out Passwd user, buffer.AddrOfPinnedObject(), 16384, out IntPtr result);
+            Require((status == 0) & (result != IntPtr.Zero) & (user.Home != IntPtr.Zero));
+            return Marshal.PtrToStringUTF8(user.Home)!;
         }
         finally
         {
@@ -44,20 +44,23 @@ internal static class MacNative
 
     internal static uint CurrentSession()
     {
-        if (getaudit_addr(out AuditInfo audit, Marshal.SizeOf<AuditInfo>()) != 0)
-            throw new UnauthorizedAccessException("No local audit session.");
+        Require(getaudit_addr(out AuditInfo audit, Marshal.SizeOf<AuditInfo>()) == 0);
         return audit.Session;
     }
 
     internal static (uint Uid, uint Session, byte[] Token) ReadPeer(Socket socket)
     {
-        if (getpeereid(socket.SafeHandle, out uint uid, out _) != 0)
-            throw new UnauthorizedAccessException("Missing local peer credentials.");
+        Require(getpeereid(socket.SafeHandle, out uint uid, out _) == 0);
         byte[] raw = new byte[32];
-        if (socket.GetRawSocketOption(0, LocalPeerToken, raw) != raw.Length)
-            throw new UnauthorizedAccessException("Missing local peer audit token.");
+        Require(socket.GetRawSocketOption(0, LocalPeerToken, raw) == raw.Length);
         uint session = audit_token_to_asid(MemoryMarshal.Read<AuditToken>(raw));
         return (uid, session, raw);
+    }
+
+    private static void Require(bool found)
+    {
+        if (!found)
+            throw new UnauthorizedAccessException("Darwin local identity cannot be verified.");
     }
 
     [StructLayout(LayoutKind.Sequential)]

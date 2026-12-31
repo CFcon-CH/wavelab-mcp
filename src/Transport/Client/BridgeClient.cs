@@ -63,19 +63,11 @@ public sealed class BridgeClient(LocalIdentityChannel local, Func<CancellationTo
         {
             return Fail(ConnectionFinding.CredentialRejected);
         }
-        catch (AuthenticationException)
+        catch (Exception error) when (error is AuthenticationException or InvalidDataException)
         {
             return Fail(ConnectionFinding.InvalidReply);
         }
-        catch (IOException)
-        {
-            return Fail(ConnectionFinding.ClosedEarly);
-        }
-        catch (InvalidDataException)
-        {
-            return Fail(ConnectionFinding.InvalidReply);
-        }
-        catch (SocketException)
+        catch (Exception error) when (error is IOException or SocketException)
         {
             return Fail(ConnectionFinding.ClosedEarly);
         }

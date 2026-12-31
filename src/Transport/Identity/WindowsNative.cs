@@ -1,4 +1,5 @@
 using Microsoft.Win32.SafeHandles;
+using System.Diagnostics.CodeAnalysis;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -18,14 +19,13 @@ internal static class WindowsNative
 
     internal static (string User, string Logon) CurrentIdentity()
     {
-        if (!OpenProcessToken(GetCurrentProcess(), QueryToken, out SafeAccessTokenHandle token))
-        {
-            token.Dispose();
-            throw Refusal();
-        }
+        bool opened = OpenProcessToken(GetCurrentProcess(), QueryToken, out SafeAccessTokenHandle token);
         using (token)
-        using (var identity = new WindowsIdentity(token.DangerousGetHandle()))
-            return (identity.User?.Value ?? throw Refusal(), ReadSid(token, 28, group: true));
+        {
+            Require(opened);
+            using var identity = new WindowsIdentity(token.DangerousGetHandle());
+            return (SidValue(identity.User), ReadSid(token, 28, group: true));
+        }
     }
 
     internal static bool IsKnownPeer(NamedPipeServerStream pipe, string user, string logon)
@@ -34,17 +34,15 @@ internal static class WindowsNative
         pipe.RunAsClient(() =>
         {
             using WindowsIdentity? identity = WindowsIdentity.GetCurrent(ifImpersonating: true);
-            if (identity is null)
-                return;
+            Require(identity is not null);
             SafeAccessTokenHandle token = identity.AccessToken;
             string peerLogon = ReadSid(token, 28, group: true);
             string label = ReadSid(token, 25, group: false);
             int integrity = int.Parse(label.AsSpan(label.LastIndexOf('-') + 1), System.Globalization.CultureInfo.InvariantCulture);
             bool appContainer = ReadInformation(token, 29, static buffer => Marshal.ReadInt32(buffer)) != 0;
             bool restricted = IsTokenRestricted(token);
-            if (!restricted && Marshal.GetLastPInvokeError() != 0)
-                throw Refusal();
-            eligible = LocalIdentityChannel.AllowsWindows(user, logon, identity.User?.Value, peerLogon, integrity, appContainer, restricted);
+            Require(restricted | (Marshal.GetLastPInvokeError() == 0));
+            eligible = LocalIdentityChannel.AllowsWindows(user, logon, SidValue(identity.User), peerLogon, integrity, appContainer, restricted);
         });
         return eligible;
     }
@@ -52,19 +50,14 @@ internal static class WindowsNative
     internal static NamedPipeServerStream OpenServer(string localName, string logon)
     {
         string sddl = $"D:P(D;;GA;;;NU)(A;;0x{PipeClientAccess:X8};;;{logon})S:(ML;;NRNW;;;ME)";
-        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, out IntPtr descriptor, out _))
-            throw Refusal();
+        Require(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, out IntPtr descriptor, out _));
         try
         {
             var attributes = new SecurityAttributes { Length = Marshal.SizeOf<SecurityAttributes>(), Descriptor = descriptor };
             SafePipeHandle native = CreateNamedPipeW(localName, 3 | Overlapped | 0x80000, 8, 1, 128, 128, 0, ref attributes);
-            if (native.IsInvalid)
-            {
-                native.Dispose();
-                throw Refusal();
-            }
             try
             {
+                Require(!native.IsInvalid);
                 return new NamedPipeServerStream(PipeDirection.InOut, true, false, native);
             }
             catch
@@ -113,8 +106,8 @@ internal static class WindowsNative
     private static string ReadSid(SafeAccessTokenHandle token, int kind, bool group) =>
         ReadInformation(token, kind, buffer =>
         {
-            if (group && Marshal.ReadInt32(buffer) != 1)
-                throw Refusal();
+            if (group)
+                Require(Marshal.ReadInt32(buffer) == 1);
             IntPtr sid = Marshal.ReadIntPtr(buffer, group ? IntPtr.Size : 0);
             return new SecurityIdentifier(sid).Value;
         });
@@ -122,19 +115,29 @@ internal static class WindowsNative
     private static T ReadInformation<T>(SafeAccessTokenHandle token, int kind, Func<IntPtr, T> read)
     {
         _ = GetTokenInformation(token, kind, IntPtr.Zero, 0, out int size);
-        if (size <= 0 || Marshal.GetLastPInvokeError() != 122)
-            throw Refusal();
+        Require((size > 0) & (Marshal.GetLastPInvokeError() == 122));
         IntPtr buffer = Marshal.AllocHGlobal(size);
         try
         {
-            if (!GetTokenInformation(token, kind, buffer, size, out _))
-                throw Refusal();
+            Require(GetTokenInformation(token, kind, buffer, size, out _));
             return read(buffer);
         }
         finally
         {
             Marshal.FreeHGlobal(buffer);
         }
+    }
+
+    private static string SidValue(SecurityIdentifier? sid)
+    {
+        Require(sid is not null);
+        return sid.Value;
+    }
+
+    private static void Require([DoesNotReturnIf(false)] bool found)
+    {
+        if (!found)
+            throw Refusal();
     }
 
     private static UnauthorizedAccessException Refusal() => new("Windows local identity cannot be verified.");

@@ -7,6 +7,15 @@ namespace WaveLab.Mcp.Transport.Identity;
 
 public static class PinnedTls
 {
+    private static readonly (SslProtocols, TlsCipherSuite)[] Allowed =
+    [
+        (SslProtocols.Tls12, TlsCipherSuite.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256),
+        (SslProtocols.Tls12, TlsCipherSuite.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384),
+        (SslProtocols.Tls13, TlsCipherSuite.TLS_AES_128_GCM_SHA256),
+        (SslProtocols.Tls13, TlsCipherSuite.TLS_AES_256_GCM_SHA384),
+        (SslProtocols.Tls13, TlsCipherSuite.TLS_CHACHA20_POLY1305_SHA256),
+    ];
+
     private static SslProtocols Protocols => OperatingSystem.IsMacOS() ? SslProtocols.Tls12 : SslProtocols.Tls12 | SslProtocols.Tls13;
 
     public static async Task<SslStream> AcceptAsync(Stream transport, X509Certificate2 certificate, CancellationToken cancellationToken)
@@ -21,7 +30,7 @@ public static class PinnedTls
                 AllowRenegotiation = false,
                 AllowTlsResume = false,
             }, cancellationToken).ConfigureAwait(false);
-            VerifyNegotiation(tls);
+            VerifyNegotiation(tls.SslProtocol, tls.NegotiatedCipherSuite);
             return tls;
         }
         catch
@@ -59,7 +68,7 @@ public static class PinnedTls
                     return false;
                 },
             }, cancellationToken).ConfigureAwait(false);
-            VerifyNegotiation(tls);
+            VerifyNegotiation(tls.SslProtocol, tls.NegotiatedCipherSuite);
             return (tls, null);
         }
         catch (AuthenticationException) when (mismatchedPin is not null)
@@ -74,15 +83,9 @@ public static class PinnedTls
         }
     }
 
-    private static void VerifyNegotiation(SslStream tls)
+    internal static void VerifyNegotiation(SslProtocols protocol, TlsCipherSuite cipher)
     {
-        var negotiated = (tls.SslProtocol, tls.NegotiatedCipherSuite);
-        if (negotiated is not
-            ((SslProtocols.Tls12, TlsCipherSuite.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256) or
-             (SslProtocols.Tls12, TlsCipherSuite.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384) or
-             (SslProtocols.Tls13, TlsCipherSuite.TLS_AES_128_GCM_SHA256) or
-             (SslProtocols.Tls13, TlsCipherSuite.TLS_AES_256_GCM_SHA384) or
-             (SslProtocols.Tls13, TlsCipherSuite.TLS_CHACHA20_POLY1305_SHA256)))
+        if (!Allowed.Contains((protocol, cipher)))
             throw new AuthenticationException("Unsupported bridge TLS negotiation.");
     }
 }

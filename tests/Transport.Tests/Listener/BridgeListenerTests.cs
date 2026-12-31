@@ -63,6 +63,21 @@ public sealed class BridgeListenerTests
     }
 
     [Fact]
+    public async Task UnsupportedPlatformCannotActivateAdmission()
+    {
+        if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
+            return;
+        using var slot = new SemaphoreSlim(1);
+        var ownership = new FakeSessionOwnership(slot);
+        ErrorCode? failure = await BridgeListener.ServeAsync(ownership,
+            (_, _, _) => throw new InvalidOperationException("Unexpected dispatch"), TimeProvider.System, CancellationToken.None);
+        Assert.Equal(ErrorCode.InstallationUnproven, failure);
+        Assert.False(ownership.IsHeld);
+        Assert.DoesNotContain(SocketEvidence.Listeners(), endpoint => endpoint.Port == 7730);
+        Assert.Throws<PlatformNotSupportedException>(() => new BridgeClient(TimeProvider.System));
+    }
+
+    [Fact]
     public async Task AuthorizedConnectionsReachDispatchAndGetFreshIdentifiers()
     {
         using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -88,7 +103,9 @@ public sealed class BridgeListenerTests
             var identities = new HashSet<Guid>();
             for (int i = 0; i < 10; i++)
             {
-                (ClientConnection? connection, ConnectionFailure? failure) = await adapter.ConnectOnceAsync(budget.Token);
+                var result = await adapter.ConnectSeriesAsync(budget.Token);
+                Assert.NotNull(result);
+                (ClientConnection? connection, ConnectionFailure? failure) = result.Value;
                 using var connected = Assert.IsType<ClientConnection>(connection);
                 Assert.Null(failure);
                 Assert.True(identities.Add(connected.Id));

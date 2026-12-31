@@ -37,6 +37,21 @@ public sealed class BridgeClientTests
         Assert.Empty(local.Reads);
     }
 
+    [Theory]
+    [InlineData(31, 32)]
+    [InlineData(32, 31)]
+    [InlineData(32, null)]
+    public async Task IncompleteProofNeverStartsTlsOrSendsAnOrder(int pin, int? ticket)
+    {
+        using var wire = new MemoryStream();
+        var local = new LocalReader((_, _) => ValueTask.FromResult<LocalIdentityProof?>(new(new byte[pin],
+            ticket is { } length ? new byte[length] : null)));
+        var (connection, failure) = await AttemptAsync(local, _ => Task.FromResult<Stream>(wire));
+        Assert.Null(connection);
+        Assert.Equal(ConnectionFinding.InvalidReply, failure?.Reason);
+        Assert.Empty(wire.ToArray());
+    }
+
     [Fact]
     public async Task DeadTlsStreamNeverReceivesATicketAndLeftoverBufferIsCleared()
     {
@@ -56,6 +71,7 @@ public sealed class BridgeClientTests
     [InlineData("missing", ConnectionFinding.ClosedEarly)]
     [InlineData("changed", ConnectionFinding.ClosedEarly)]
     [InlineData("foreign", ConnectionFinding.ForeignListener)]
+    [InlineData("incomplete", ConnectionFinding.InvalidReply)]
     public async Task DifferentCertificateRequiresOnePinOnlyRecheckAndSendsNoTicket(string secondPin, ConnectionFinding expected)
     {
         using var certificate = TransportFixture.Certificate();
@@ -80,7 +96,11 @@ public sealed class BridgeClientTests
         byte[] pin = certificate.GetCertHash(HashAlgorithmName.SHA256);
         var local = new LocalReader((ticket, _) => ValueTask.FromResult<LocalIdentityProof?>(ticket
             ? new(new byte[32], suppliedTicket)
-            : secondPin switch { "changed" => new(pin, null), "foreign" => new(new byte[32], null), _ => null }));
+            : secondPin switch
+            {
+                "changed" => new(pin, null), "foreign" => new(new byte[32], null),
+                "incomplete" => new(Array.Empty<byte>(), null), _ => null
+            }));
         var adapter = new BridgeClient(local, _ => Task.FromResult<Stream>(client.GetStream()), TimeProvider.System);
         var (connection, failure) = await adapter.ConnectOnceAsync(limit.Token);
         Assert.Null(connection);

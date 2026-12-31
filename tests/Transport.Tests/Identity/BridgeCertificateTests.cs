@@ -5,6 +5,7 @@ using WaveLab.Mcp.Transport.Identity;
 
 namespace WaveLab.Mcp.Transport.Tests.Identity;
 
+[Collection("WaveLab B1 OS endpoint")]
 public sealed class BridgeCertificateTests
 {
     [Fact]
@@ -17,6 +18,24 @@ public sealed class BridgeCertificateTests
         Assert.True(a.HasPrivateKey);
         Assert.True(b.HasPrivateKey);
         Assert.False(a.GetCertHash(HashAlgorithmName.SHA256).AsSpan().SequenceEqual(b.GetCertHash(HashAlgorithmName.SHA256)));
+    }
+
+    [Fact]
+    public void WindowsRefusesUnusableDaclAndDeletesTheKeyCreatedForIt()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+        Exception? refusal = null;
+        try
+        {
+            using var unexpected = BridgeCertificate.CreateWindows("invalid-sid", TimeProvider.System);
+        }
+        catch (ArgumentException expected)
+        {
+            refusal = expected;
+        }
+        Assert.IsAssignableFrom<ArgumentException>(refusal);
+        Assert.False(CngKey.Exists("WaveLabMCP.B1.Server"));
     }
 
     private static X509Certificate2 CreateLeaf(RSA key)

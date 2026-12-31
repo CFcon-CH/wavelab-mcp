@@ -39,6 +39,26 @@ public sealed class PinnedTlsTests
         await accepting;
     }
 
+    [Theory]
+    [InlineData(SslProtocols.Tls12, TlsCipherSuite.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, true)]
+    [InlineData(SslProtocols.Tls12, TlsCipherSuite.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384, true)]
+    [InlineData(SslProtocols.Tls13, TlsCipherSuite.TLS_AES_128_GCM_SHA256, true)]
+    [InlineData(SslProtocols.Tls13, TlsCipherSuite.TLS_AES_256_GCM_SHA384, true)]
+    [InlineData(SslProtocols.Tls13, TlsCipherSuite.TLS_CHACHA20_POLY1305_SHA256, true)]
+    [InlineData(SslProtocols.None, TlsCipherSuite.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, false)]
+    [InlineData(SslProtocols.Tls12, TlsCipherSuite.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256, false)]
+    [InlineData(SslProtocols.Tls13, TlsCipherSuite.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, false)]
+    public void NegotiationPolicyAllowsOnlyTheAgreedProtocolAndSuitePairs(SslProtocols protocol, TlsCipherSuite cipher, bool allowed)
+    {
+        var verify = typeof(PinnedTls).GetMethod("VerifyNegotiation", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        Assert.NotNull(verify);
+        if (allowed)
+            Assert.Null(Record.Exception(() => verify.Invoke(null, [protocol, cipher])));
+        else
+            Assert.IsType<AuthenticationException>(Assert.Throws<System.Reflection.TargetInvocationException>(
+                () => verify.Invoke(null, [protocol, cipher])).InnerException);
+    }
+
     private static async Task ObserveRejectedServerAsync(Pair fixture)
     {
         // With TLS 1.2 a rejection is seen during the server handshake; 1.3 may finish sooner.
