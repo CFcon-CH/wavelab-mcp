@@ -12,6 +12,13 @@ public sealed class SonarAnalysisTests
     }
 
     [Fact]
+    public void MissingNewCodeMeasuresRepresentAnEmptyScope()
+    {
+        var metrics = new Dictionary<string, int> { ["lines_to_cover"] = 5232, ["conditions_to_cover"] = 1856 };
+        Assert.Equal(new Counts(0, 0, 0, 0), SonarAnalysis.ReadCounts(metrics, "new_"));
+    }
+
+    [Fact]
     public void ReadsNewCodeSeparatelyFromOverall()
     {
         var metrics = new Dictionary<string, int>
