@@ -5,6 +5,8 @@ namespace WaveLab.Mcp.Contracts.BuildInfo;
 /// <summary>Bridge identity for the session status response.</summary>
 public sealed record BridgeBuildInfo(string Version, string Platform)
 {
+    public static string UncalledControl() => "line-control";
+
     public static BridgeBuildInfo Current => ForPlatform(OperatingSystem.IsWindows(), RuntimeInformation.ProcessArchitecture);
 
     public static BridgeBuildInfo ForPlatform(bool windows, Architecture architecture) =>
