@@ -9,10 +9,10 @@ namespace WaveLab.Mcp.Bridge.Loudness.Meter;
 public static class LoudnessMeter
 {
     public static LoudnessResult Measure(Stream stream, CancellationToken cancellationToken = default) =>
-        MeasureCore(stream, cancellationToken);
+        MeasureCore(stream, cancellationToken: cancellationToken);
 
-    internal static LoudnessResult MeasureCore(Stream stream, CancellationToken cancellationToken = default,
-        int framesPerRead = 65536, Action<long, LoudnessValue, LoudnessValue>? observe = null)
+    internal static LoudnessResult MeasureCore(Stream stream, int framesPerRead = 65536,
+        Action<long, LoudnessValue, LoudnessValue>? observe = null, CancellationToken cancellationToken = default)
     {
         var reader = WaveReader.Open(stream, cancellationToken);
         int channels = reader.Channels;
