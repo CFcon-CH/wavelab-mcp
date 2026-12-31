@@ -9,7 +9,7 @@ namespace WaveLab.Mcp.Transport.Identity;
 public sealed class WindowsIdentityChannel : LocalIdentityChannel
 {
     private readonly (string User, string Logon) identity = WindowsNative.CurrentIdentity();
-    internal string Logon => identity.Logon;
+    internal string User => identity.User;
     private string Prefix => $@"\\.\pipe\WaveLabMCP.B1.{identity.Logon}";
 
     public override async ValueTask<LocalIdentityProof?> ReadAsync(bool requestTicket, CancellationToken cancellationToken)

@@ -55,8 +55,9 @@ public sealed class WindowsIdentityChannelTests
             (ValueTask<NamedPipeClientStream?>)NativeMethod("OpenClientAsync").Invoke(null, [name, budget.Token])!;
         using (var first = Assert.IsType<NamedPipeClientStream>(await Dial()))
             NativeMethod("ResetPendingPipe").Invoke(null, [server]);
+        Task waiting = server.WaitForConnectionAsync(budget.Token);
         using var replacement = Assert.IsType<NamedPipeClientStream>(await Dial());
-        await server.WaitForConnectionAsync(budget.Token);
+        await waiting;
         Assert.True(server.IsConnected);
     }
 

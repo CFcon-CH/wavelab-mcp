@@ -31,11 +31,11 @@ public sealed class BridgeCertificate : IDisposable
     }
 
     [SupportedOSPlatform("windows")]
-    public static BridgeCertificate CreateWindows(string logonSid, TimeProvider clock) =>
-        CreateWindows("WaveLabMCP.B1.Server", logonSid, clock);
+    public static BridgeCertificate CreateWindows(string userSid, TimeProvider clock) =>
+        CreateWindows("WaveLabMCP.B1.Server", userSid, clock);
 
     [SupportedOSPlatform("windows")]
-    internal static BridgeCertificate CreateWindows(string keyName, string logonSid, TimeProvider clock)
+    internal static BridgeCertificate CreateWindows(string keyName, string userSid, TimeProvider clock)
     {
         var spec = new CngKeyCreationParameters
         {
@@ -47,7 +47,9 @@ public sealed class BridgeCertificate : IDisposable
         CngKey stored = CngKey.Create(CngAlgorithm.Rsa, keyName, spec);
         try
         {
-            var descriptor = new RawSecurityDescriptor($"D:P(A;;GA;;;{logonSid})(A;;GA;;;SY)");
+            // The owner must be able to replace a stale key after a new logon.
+            // The local proof channel still enforces the logon SID independently.
+            var descriptor = new RawSecurityDescriptor($"D:P(A;;GA;;;{userSid})(A;;GA;;;SY)");
             byte[] bytes = new byte[descriptor.BinaryLength];
             descriptor.GetBinaryForm(bytes, 0);
             const CngPropertyOptions daclSecurityInformation = (CngPropertyOptions)4;

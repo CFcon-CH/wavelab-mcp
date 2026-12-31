@@ -36,7 +36,7 @@ public sealed class BridgeListener : IDisposable
         if (OperatingSystem.IsWindows())
         {
             var identity = new WindowsIdentityChannel();
-            using var certificate = BridgeCertificate.CreateWindows(identity.Logon, clock);
+            using var certificate = BridgeCertificate.CreateWindows(identity.User, clock);
             await owned.ServeCoreAsync(identity, certificate.Certificate, dispatch, clock, cancellationToken).ConfigureAwait(false);
             return null;
         }

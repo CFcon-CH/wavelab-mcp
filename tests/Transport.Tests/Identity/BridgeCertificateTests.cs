@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Security.Principal;
 using WaveLab.Mcp.Transport.Identity;
 
 namespace WaveLab.Mcp.Transport.Tests.Identity;
@@ -40,36 +41,43 @@ public sealed class BridgeCertificateTests
     }
 
     [Fact]
-    public void WindowsReplacesStaleKeyWithPriorLogonDacl()
+    public void WindowsReplacesStaleKeyWithAccountDacl()
     {
         if (!OperatingSystem.IsWindows())
             return;
         string name = $"WaveLabMCP.B1.Test.{Guid.NewGuid():N}";
-        using CngKey stale = CngKey.Create(CngAlgorithm.Rsa, name);
-        using var original = new RSACng(stale);
-        byte[] prior = original.ExportSubjectPublicKeyInfo();
-        var acl = new RawSecurityDescriptor("D:P(A;;GA;;;S-1-5-5-0-1)(A;;GA;;;SY)");
-        byte[] bytes = new byte[acl.BinaryLength];
-        acl.GetBinaryForm(bytes, 0);
-        stale.SetProperty(new CngProperty("Security Descr", bytes, (CngPropertyOptions)4));
-        var native = typeof(TicketStore).Assembly.GetType("WaveLab.Mcp.Transport.Identity.WindowsNative")!;
-        var (_, logon) = ((string, string))native.GetMethod("CurrentIdentity", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, null)!;
+        using WindowsIdentity identity = WindowsIdentity.GetCurrent();
+        string user = Assert.IsType<SecurityIdentifier>(identity.User).Value;
         var create = typeof(BridgeCertificate).GetMethod("CreateWindows", BindingFlags.Static | BindingFlags.NonPublic)!;
-        bool replaced = false;
         try
         {
-            using var certificate = Assert.IsType<BridgeCertificate>(create.Invoke(null, [name, logon, TimeProvider.System]));
-            replaced = true;
-            using RSA? replacement = certificate.Certificate.GetRSAPublicKey();
-            Assert.NotNull(replacement);
-            Assert.False(prior.AsSpan().SequenceEqual(replacement.ExportSubjectPublicKeyInfo()));
+            byte[] prior;
+            using (CngKey stale = CngKey.Create(CngAlgorithm.Rsa, name))
+            {
+                using var original = new RSACng(stale);
+                prior = original.ExportSubjectPublicKeyInfo();
+                var acl = new RawSecurityDescriptor($"D:P(A;;GA;;;{user})(A;;GA;;;SY)");
+                byte[] bytes = new byte[acl.BinaryLength];
+                acl.GetBinaryForm(bytes, 0);
+                stale.SetProperty(new CngProperty("Security Descr", bytes, (CngPropertyOptions)4));
+            }
+            Assert.True(CngKey.Exists(name));
+            using (var certificate = Assert.IsType<BridgeCertificate>(create.Invoke(null, [name, user, TimeProvider.System])))
+            {
+                using RSA? replacement = certificate.Certificate.GetRSAPublicKey();
+                Assert.NotNull(replacement);
+                Assert.False(prior.AsSpan().SequenceEqual(replacement.ExportSubjectPublicKeyInfo()));
+            }
+            Assert.False(CngKey.Exists(name));
         }
         finally
         {
-            if (!replaced)
-                stale.Delete();
+            if (CngKey.Exists(name))
+            {
+                using CngKey remaining = CngKey.Open(name);
+                remaining.Delete();
+            }
         }
-        Assert.False(CngKey.Exists(name));
     }
 
     private static X509Certificate2 CreateLeaf(RSA key)
