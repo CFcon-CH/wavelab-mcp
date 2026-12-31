@@ -1,0 +1,172 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Net.Security;
+using System.Security.Authentication;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using WaveLab.Mcp.Contracts.Errors;
+using WaveLab.Mcp.Contracts.Messages;
+using WaveLab.Mcp.Contracts.Ports;
+using WaveLab.Mcp.Transport.Identity;
+using WaveLab.Mcp.Transport.Wire;
+
+namespace WaveLab.Mcp.Transport.Listener;
+
+/// <summary>Holds the session ownership and the sole TCP listener for the same lifetime.</summary>
+public sealed class BridgeListener : IDisposable
+{
+    public const int Port = 7730;
+    private readonly Socket listener;
+    private ISessionOwnership? ownership;
+
+    private BridgeListener(Socket listener, ISessionOwnership ownership)
+    {
+        this.listener = listener;
+        this.ownership = ownership;
+    }
+
+    public static async Task<ErrorCode?> ServeAsync(ISessionOwnership ownership,
+        Func<Guid, BridgeMessage, CancellationToken, ValueTask<BridgeMessage>> dispatch, TimeProvider clock, CancellationToken cancellationToken)
+    {
+        (BridgeListener? reserved, ErrorCode? failure) = Reserve(ownership);
+        using var owned = reserved;
+        if (owned is null)
+            return failure;
+
+        if (OperatingSystem.IsWindows())
+        {
+            var identity = new WindowsIdentityChannel();
+            using var certificate = BridgeCertificate.CreateWindows(identity.Logon, clock);
+            await owned.ServeCoreAsync(identity, certificate.Certificate, dispatch, clock, cancellationToken).ConfigureAwait(false);
+            return null;
+        }
+        if (OperatingSystem.IsMacOS())
+        {
+            using var certificate = BridgeCertificate.CreateMac(clock);
+            await owned.ServeCoreAsync(new MacIdentityChannel(), certificate.Certificate, dispatch, clock, cancellationToken).ConfigureAwait(false);
+            return null;
+        }
+        return ErrorCode.InstallationUnproven;
+    }
+
+    internal static async Task<ErrorCode?> ServeWithLocalIdentityAsync(ISessionOwnership ownership, LocalIdentityChannel local,
+        Func<X509Certificate2> createCertificate, Func<Guid, BridgeMessage, CancellationToken, ValueTask<BridgeMessage>> dispatch,
+        TimeProvider clock, CancellationToken cancellationToken)
+    {
+        (BridgeListener? reserved, ErrorCode? failure) = Reserve(ownership);
+        using var owned = reserved;
+        if (owned is null)
+            return failure;
+        using var certificate = createCertificate();
+        await owned.ServeCoreAsync(local, certificate, dispatch, clock, cancellationToken).ConfigureAwait(false);
+        return null;
+    }
+
+    private async Task ServeCoreAsync(LocalIdentityChannel local, X509Certificate2 certificate,
+        Func<Guid, BridgeMessage, CancellationToken, ValueTask<BridgeMessage>> dispatch, TimeProvider clock, CancellationToken token)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        using var tickets = new TicketStore(clock);
+        byte[] pin = certificate.GetCertHash(HashAlgorithmName.SHA256);
+        await using var issuer = await local.OpenIssuerAsync(pin, tickets, stop.Token).ConfigureAwait(false);
+        var active = new List<Task>();
+        try
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                if (active.Count == 16)
+                {
+                    Task done = await Task.WhenAny(active).ConfigureAwait(false);
+                    active.Remove(done);
+                    await done.ConfigureAwait(false);
+                }
+                Socket peer = await listener.AcceptAsync(stop.Token).ConfigureAwait(false);
+                active.Add(HandleAsync(peer, certificate, tickets, dispatch, clock, stop.Token));
+                for (int i = active.Count - 1; i >= 0; i--)
+                {
+                    if (active[i].IsCompleted)
+                    {
+                        await active[i].ConfigureAwait(false);
+                        active.RemoveAt(i);
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            await stop.CancelAsync().ConfigureAwait(false);
+            await Task.WhenAll(active).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task HandleAsync(Socket peer, X509Certificate2 certificate, TicketStore tickets,
+        Func<Guid, BridgeMessage, CancellationToken, ValueTask<BridgeMessage>> dispatch, TimeProvider clock, CancellationToken token)
+    {
+        using (peer)
+        using (var deadline = new CancellationTokenSource(ReconnectPolicy.AttemptLimit, clock))
+        using (var handshake = CancellationTokenSource.CreateLinkedTokenSource(token, deadline.Token))
+        {
+            try
+            {
+                using var network = new NetworkStream(peer);
+                using SslStream tls = await PinnedTls.AcceptAsync(network, certificate, handshake.Token).ConfigureAwait(false);
+                Guid? id = await TransportHandshake.AcceptAsync(tls, tickets, handshake.Token).ConfigureAwait(false);
+                if (id is { } admitted)
+                    await BridgeConnection.ServeAsync(tls, admitted, dispatch, token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or AuthenticationException or OperationCanceledException)
+            {
+                // A failed handshake or broken stream only closes this connection.
+            }
+        }
+    }
+
+    public static (BridgeListener? Listener, ErrorCode? Failure) Reserve(ISessionOwnership ownership)
+    {
+        if (ownership.Acquire() is { } failure)
+            return (null, failure);
+
+        Socket? socket = null;
+        bool transferred = false;
+        try
+        {
+            socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            socket.ExclusiveAddressUse = true;
+            socket.Bind(new IPEndPoint(IPAddress.Loopback, Port));
+            socket.Listen(16);
+            var reservation = new BridgeListener(socket, ownership);
+            transferred = true;
+            return (reservation, null);
+        }
+        catch (SocketException ex) when (ex.SocketErrorCode is SocketError.AddressAlreadyInUse or SocketError.AccessDenied)
+        {
+            return (null, ErrorCode.PortInUse);
+        }
+        finally
+        {
+            if (!transferred)
+            {
+                socket?.Dispose();
+                ownership.Dispose();
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        ISessionOwnership? held = Interlocked.Exchange(ref ownership, null);
+        if (held is null)
+            return;
+        try
+        {
+            listener.Dispose();
+        }
+        finally
+        {
+            held.Dispose();
+        }
+    }
+}

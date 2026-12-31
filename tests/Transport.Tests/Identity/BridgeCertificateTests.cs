@@ -1,0 +1,30 @@
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using WaveLab.Mcp.Transport.Identity;
+
+namespace WaveLab.Mcp.Transport.Tests.Identity;
+
+public sealed class BridgeCertificateTests
+{
+    [Fact]
+    public void SeparateServerKeysProduceSeparateLeafPinsWithoutClientKeys()
+    {
+        using RSA first = RSA.Create(2048);
+        using RSA next = RSA.Create(2048);
+        using X509Certificate2 a = CreateLeaf(first);
+        using X509Certificate2 b = CreateLeaf(next);
+        Assert.True(a.HasPrivateKey);
+        Assert.True(b.HasPrivateKey);
+        Assert.False(a.GetCertHash(HashAlgorithmName.SHA256).AsSpan().SequenceEqual(b.GetCertHash(HashAlgorithmName.SHA256)));
+    }
+
+    private static X509Certificate2 CreateLeaf(RSA key)
+    {
+        Type? type = typeof(TicketStore).Assembly.GetType("WaveLab.Mcp.Transport.Identity.BridgeCertificate");
+        Assert.NotNull(type);
+        MethodInfo? make = type.GetMethod("CreateLeaf");
+        Assert.NotNull(make);
+        return Assert.IsType<X509Certificate2>(make.Invoke(null, [key, TimeProvider.System]));
+    }
+}
