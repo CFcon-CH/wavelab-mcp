@@ -7,6 +7,63 @@ namespace WaveLab.Mcp.Transport.Tests.Identity;
 [Collection("WaveLab B1 OS endpoint")]
 public sealed class WindowsIdentityChannelTests
 {
+    [Theory]
+    [InlineData(2, false)]
+    [InlineData(231, true)]
+    public void OnlyBusyNativePipeOpenIsRetried(int error, bool retry)
+    {
+        Assert.Equal(retry, Assert.IsType<bool>(NativeMethod("ShouldRetryOpen").Invoke(null, [error])));
+    }
+
+    [Fact]
+    public void UnexpectedNativePipeOpenErrorIsNotReportedAsMissing()
+    {
+        Assert.IsType<IOException>(Assert.Throws<TargetInvocationException>(() =>
+            NativeMethod("ShouldRetryOpen").Invoke(null, [123])).InnerException);
+    }
+
+    [Fact]
+    public void RejectedNativeHandleIsDisposedWhenTheManagedWrapperFails()
+    {
+        using var handle = new Microsoft.Win32.SafeHandles.SafePipeHandle(IntPtr.Zero, ownsHandle: false);
+        Func<Microsoft.Win32.SafeHandles.SafePipeHandle, object> wrap = _ => throw new IOException("Fixture wrapper refused");
+        Assert.IsType<IOException>(Assert.Throws<TargetInvocationException>(() =>
+            NativeMethod("TransferPipeHandle").MakeGenericMethod(typeof(object)).Invoke(null, [handle, wrap])).InnerException);
+        Assert.True(handle.IsClosed);
+    }
+
+    private static MethodInfo NativeMethod(string name)
+    {
+        Type native = typeof(TicketStore).Assembly.GetType("WaveLab.Mcp.Transport.Identity.WindowsNative", throwOnError: true)!;
+        return Assert.IsAssignableFrom<MethodInfo>(native.GetMethod(name, BindingFlags.NonPublic | BindingFlags.Static));
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task IncompleteOrInvalidPipeRequestDoesNotReceiveProof(byte kind)
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var store = new TicketStore(TimeProvider.System);
+        var channel = new WindowsIdentityChannel();
+        var (_, logon) = ((string, string))NativeMethod("CurrentIdentity").Invoke(null, null)!;
+        string name = $@"\\.\pipe\WaveLabMCP.B1.{logon}";
+        await using var issuer = await channel.OpenIssuerAsync(new byte[32], store, deadline.Token);
+        var dialing = (ValueTask<NamedPipeClientStream?>)NativeMethod("OpenClientAsync").Invoke(null, [name, deadline.Token])!;
+        using var pipe = Assert.IsType<NamedPipeClientStream>(await dialing);
+        byte[] request = new byte[17];
+        request[0] = kind;
+        System.Security.Cryptography.RandomNumberGenerator.Fill(request.AsSpan(1));
+        await pipe.WriteAsync(request, deadline.Token);
+        byte[] response = new byte[1];
+        await pipe.ReadExactlyAsync(response, deadline.Token);
+        Assert.Equal(0, response[0]);
+        await pipe.WriteAsync(new byte[] { 1 }, deadline.Token);
+    }
+
     [Fact]
     public async Task AlreadyCancelledIssuerDoesNotKeepItsPipeInstance()
     {

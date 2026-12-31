@@ -11,6 +11,17 @@ namespace WaveLab.Mcp.Transport.Tests.Identity;
 public sealed class PinnedTlsTests
 {
     [Fact]
+    public void MissingPeerLeafCannotGiveEitherATrustedOrADifferentPin()
+    {
+        const System.Reflection.BindingFlags scope = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
+        var check = typeof(PinnedTls).GetMethod("CheckLeafFingerprint", scope);
+        Assert.NotNull(check);
+        object?[] arguments = [null, new byte[32], null];
+        Assert.False(Assert.IsType<bool>(check.Invoke(null, arguments)));
+        Assert.Null(arguments[2]);
+    }
+
+    [Fact]
     public async Task ServerClosesTransportWhenHandshakeCannotComplete()
     {
         using var wire = new MemoryStream();

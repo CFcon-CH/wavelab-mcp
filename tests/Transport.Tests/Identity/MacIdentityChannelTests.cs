@@ -7,6 +7,90 @@ namespace WaveLab.Mcp.Transport.Tests.Identity;
 [Collection("WaveLab B1 OS endpoint")]
 public sealed class MacIdentityChannelTests
 {
+    [Theory]
+    [InlineData(0u)]
+    [InlineData(uint.MaxValue)]
+    public void DefaultAuditSessionIsRefusedEvenWithAnOtherwiseValidIdentity(uint session)
+    {
+        Assert.IsType<UnauthorizedAccessException>(Assert.Throws<TargetInvocationException>(() =>
+            IdentityPolicy("RequireAuditSession").Invoke(null, [session])).InnerException);
+    }
+
+    [Theory]
+    [InlineData("relative")]
+    [InlineData("long")]
+    public void InvalidHomeNeverGetsAnAlternateEndpoint(string fixture)
+    {
+        string home = fixture == "long" ? Path.Combine(Path.GetTempPath(), new string('x', 104)) : "relative";
+        Assert.IsType<UnauthorizedAccessException>(Assert.Throws<TargetInvocationException>(() =>
+            IdentityPolicy("ResolveEndpoint").Invoke(null, [home])).InnerException);
+    }
+
+    [Theory]
+    [InlineData(6u, 501u, 448u, true)]
+    [InlineData(2u, 502u, 448u, true)]
+    [InlineData(2u, 501u, 449u, true)]
+    [InlineData(2u, 501u, 466u, false)]
+    public void DirectoryPolicyRejectsUnsafeNativeMetadata(uint kind, uint owner, uint mode, bool endpointDirectory)
+    {
+        var method = IdentityPolicy("RequirePrivateDirectory");
+        var info = Activator.CreateInstance(method.GetParameters()[0].ParameterType)!;
+        var type = info.GetType();
+        type.GetField("Kind")!.SetValue(info, kind);
+        type.GetField("Owner")!.SetValue(info, owner);
+        type.GetField("Mode")!.SetValue(info, mode);
+        Assert.IsType<UnauthorizedAccessException>(Assert.Throws<TargetInvocationException>(() =>
+            method.Invoke(null, [info, 501u, endpointDirectory])).InnerException);
+    }
+
+    [Theory]
+    [InlineData(502u, 10u, false)]
+    [InlineData(501u, 11u, false)]
+    [InlineData(501u, 10u, true)]
+    public void ChangedPeerSnapshotCannotIssueOrAcceptProof(uint firstUid, uint lastSession, bool changedToken)
+    {
+        byte[] first = new byte[32];
+        byte[] last = new byte[32];
+        if (changedToken)
+            last[0] = 1;
+        Assert.IsType<UnauthorizedAccessException>(Assert.Throws<TargetInvocationException>(() =>
+            IdentityPolicy("VerifyPeerSnapshots").Invoke(null, [501u, 10u, (firstUid, 10u, first), (501u, lastSession, last)])).InnerException);
+    }
+
+    private static MethodInfo IdentityPolicy(string name)
+    {
+        Type type = typeof(TicketStore).Assembly.GetType("WaveLab.Mcp.Transport.Identity.MacIdentityChannel", throwOnError: true)!;
+        return Assert.IsAssignableFrom<MethodInfo>(type.GetMethod(name, BindingFlags.NonPublic | BindingFlags.Static));
+    }
+
+    [Fact]
+    public async Task NativeSocketAccessDenialHasTheCredentialRefusalClassification()
+    {
+        Func<ValueTask> dial = () => throw new SocketException((int)SocketError.AccessDenied);
+        var pending = Assert.IsType<ValueTask>(IdentityPolicy("ConnectLocalAsync").Invoke(null, [dial]));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => pending.AsTask());
+    }
+
+    [Fact]
+    public void FailedLocalListenerSetupClosesItsSocket()
+    {
+        using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        using var handle = socket.SafeHandle;
+        Func<Socket, IAsyncDisposable> bind = _ => throw new IOException("Fixture bind refused");
+        Assert.IsType<IOException>(Assert.Throws<TargetInvocationException>(() =>
+            IdentityPolicy("TransferListener").Invoke(null, [socket, bind])).InnerException);
+        Assert.True(handle.IsClosed);
+    }
+
+    [Fact]
+    public void UnavailableNativePeerCredentialsRefuseLocalIssuance()
+    {
+        Func<bool> identify = () => throw new UnauthorizedAccessException("Fixture peer credentials unavailable");
+        var method = typeof(LocalIdentityChannel).GetMethod("TryAuthorizeRequest", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(method);
+        Assert.False(Assert.IsType<bool>(method.Invoke(null, [identify])));
+    }
+
     [Fact]
     public async Task CancelledIssuerPreservesUnrelatedFileAtItsEndpoint()
     {
@@ -90,6 +174,49 @@ public sealed class MacIdentityChannelTests
         Assert.NotNull(proof);
         Assert.Equal(pin, proof.Pin);
         Assert.Null(proof.Ticket);
+    }
+
+    [Fact]
+    public async Task IssuerRefusesAnInvalidRequestWithoutSendingProof()
+    {
+        if (!OperatingSystem.IsMacOS())
+            return;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var store = new TicketStore(TimeProvider.System);
+        var channel = new MacIdentityChannel();
+        await using var issuer = await channel.OpenIssuerAsync(new byte[32], store, deadline.Token);
+        using var client = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        await client.ConnectAsync(new UnixDomainSocketEndPoint(NativeEndpoint()), deadline.Token);
+        using var wire = new NetworkStream(client);
+        await wire.WriteAsync(new byte[] { 2 }, deadline.Token);
+        byte[] response = new byte[1];
+        await wire.ReadExactlyAsync(response, deadline.Token);
+        Assert.Equal(0, response[0]);
+        Assert.Equal(0, await wire.ReadAsync(response, deadline.Token));
+    }
+
+    [Fact]
+    public async Task TruncatedProofOnAConnectedLocalSocketDoesNotReturnATicket()
+    {
+        if (!OperatingSystem.IsMacOS())
+            return;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var store = new TicketStore(TimeProvider.System);
+        var channel = new MacIdentityChannel();
+        IAsyncDisposable preparing = await channel.OpenIssuerAsync(new byte[32], store, deadline.Token);
+        await preparing.DisposeAsync();
+        using var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        listener.Bind(new UnixDomainSocketEndPoint(NativeEndpoint()));
+        listener.Listen(1);
+        Task<LocalIdentityProof?> reading = channel.ReadAsync(true, deadline.Token).AsTask();
+        using Socket peer = await listener.AcceptAsync(deadline.Token);
+        using var wire = new NetworkStream(peer);
+        byte[] request = new byte[1];
+        await wire.ReadExactlyAsync(request, deadline.Token);
+        Assert.Equal(1, request[0]);
+        await wire.WriteAsync(new byte[] { 1 }, deadline.Token);
+        peer.Shutdown(SocketShutdown.Send);
+        await Assert.ThrowsAsync<EndOfStreamException>(() => reading);
     }
 
     private static string NativeEndpoint()

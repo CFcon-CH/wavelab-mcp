@@ -20,14 +20,7 @@ public sealed class MacIdentityChannel : LocalIdentityChannel
             return null;
         RequireOwnedSocket(existing, uid);
         using var socket = UnixSocket();
-        try
-        {
-            await socket.ConnectAsync(new UnixDomainSocketEndPoint(path), cancellationToken).ConfigureAwait(false);
-        }
-        catch (SocketException ex) when (ex.SocketErrorCode == SocketError.AccessDenied)
-        {
-            throw new UnauthorizedAccessException("The local identity channel is inaccessible.");
-        }
+        await ConnectLocalAsync(() => socket.ConnectAsync(new UnixDomainSocketEndPoint(path), cancellationToken)).ConfigureAwait(false);
         using var stream = new NetworkStream(socket);
         await stream.WriteAsync(new byte[] { requestTicket ? (byte)1 : (byte)0 }, cancellationToken).ConfigureAwait(false);
         byte[] flag = new byte[1];
@@ -55,6 +48,18 @@ public sealed class MacIdentityChannel : LocalIdentityChannel
         }
     }
 
+    private static async ValueTask ConnectLocalAsync(Func<ValueTask> dial)
+    {
+        try
+        {
+            await dial().ConfigureAwait(false);
+        }
+        catch (SocketException ex) when (ex.SocketErrorCode == SocketError.AccessDenied)
+        {
+            throw new UnauthorizedAccessException("The local identity channel is inaccessible.");
+        }
+    }
+
     public override ValueTask<IAsyncDisposable> OpenIssuerAsync(byte[] pin, TicketStore tickets, CancellationToken cancellationToken)
     {
         uint uid = MacNative.EffectiveUid();
@@ -65,12 +70,19 @@ public sealed class MacIdentityChannel : LocalIdentityChannel
             RequireOwnedSocket(existing, uid);
             File.Delete(path);
         }
-        var socket = UnixSocket();
-        try
+        return ValueTask.FromResult(TransferListener(UnixSocket(), socket =>
         {
             socket.Bind(new UnixDomainSocketEndPoint(path));
             socket.Listen(8);
-            return ValueTask.FromResult<IAsyncDisposable>(new Issuer(socket, uid, session, pin, tickets, cancellationToken));
+            return new Issuer(socket, uid, session, pin, tickets, cancellationToken);
+        }));
+    }
+
+    private static IAsyncDisposable TransferListener(Socket socket, Func<Socket, IAsyncDisposable> initialize)
+    {
+        try
+        {
+            return initialize(socket);
         }
         catch
         {
@@ -81,9 +93,10 @@ public sealed class MacIdentityChannel : LocalIdentityChannel
 
     private static Socket UnixSocket() => new(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
 
-    private static uint OwnSession()
+    private static uint OwnSession() => RequireAuditSession(MacNative.CurrentSession());
+
+    private static uint RequireAuditSession(uint session)
     {
-        uint session = MacNative.CurrentSession();
         if (session is 0 or uint.MaxValue)
             throw new UnauthorizedAccessException("No non-default local audit session.");
         return session;
@@ -91,24 +104,34 @@ public sealed class MacIdentityChannel : LocalIdentityChannel
 
     private static string PathFor(uint uid, bool create)
     {
-        string home = MacNative.AccountHome(uid);
-        string support = Path.Combine(home, "Library", "Application Support");
-        string parent = Path.Combine(support, "WaveLabMCP");
-        string directory = Path.Combine(parent, "b1");
-        string path = Path.Combine(directory, "identity.sock");
-        if (!Path.IsPathFullyQualified(home) || Encoding.UTF8.GetByteCount(path) >= 104)
-            throw new UnauthorizedAccessException("Unsupported local identity path.");
+        (string support, string parent, string directory, string path) = ResolveEndpoint(MacNative.AccountHome(uid));
         foreach (string folder in new[] { support, parent, directory })
         {
             if (create && MacNative.ReadNode(folder) is null)
                 Directory.CreateDirectory(folder, OwnerOnly);
             if (MacNative.ReadNode(folder) is not { } entry)
                 break;
-            if (entry.Kind != MacNative.DirectoryNode || entry.Owner != uid ||
-                (folder == directory ? (entry.Mode & 0x1ff) != 0x1c0 : (entry.Mode & 0x12) != 0))
-                throw new UnauthorizedAccessException("Local identity directory is not private.");
+            RequirePrivateDirectory(entry, uid, endpointDirectory: folder == directory);
         }
         return path;
+    }
+
+    private static (string Support, string Parent, string Directory, string Path) ResolveEndpoint(string home)
+    {
+        string support = Path.Combine(home, "Library", "Application Support");
+        string parent = Path.Combine(support, "WaveLabMCP");
+        string directory = Path.Combine(parent, "b1");
+        string path = Path.Combine(directory, "identity.sock");
+        if (!Path.IsPathFullyQualified(home) || Encoding.UTF8.GetByteCount(path) >= 104)
+            throw new UnauthorizedAccessException("Unsupported local identity path.");
+        return (support, parent, directory, path);
+    }
+
+    private static void RequirePrivateDirectory(MacNative.Node entry, uint uid, bool endpointDirectory)
+    {
+        if (entry.Kind != MacNative.DirectoryNode || entry.Owner != uid ||
+            (endpointDirectory ? (entry.Mode & 0x1ff) != 0x1c0 : (entry.Mode & 0x12) != 0))
+            throw new UnauthorizedAccessException("Local identity directory is not private.");
     }
 
     private static void RequireOwnedSocket(MacNative.Node entry, uint uid)
@@ -117,9 +140,12 @@ public sealed class MacIdentityChannel : LocalIdentityChannel
             throw new UnauthorizedAccessException("Local identity socket is not owned by the account.");
     }
 
-    private static void RequireSamePeer(Socket socket, uint uid, uint session, (uint Uid, uint Session, byte[] Token) first)
+    private static void RequireSamePeer(Socket socket, uint uid, uint session, (uint Uid, uint Session, byte[] Token) first) =>
+        VerifyPeerSnapshots(uid, session, first, MacNative.ReadPeer(socket));
+
+    private static void VerifyPeerSnapshots(uint uid, uint session, (uint Uid, uint Session, byte[] Token) first,
+        (uint Uid, uint Session, byte[] Token) last)
     {
-        var last = MacNative.ReadPeer(socket);
         if (!AllowsMac(uid, session, last.Uid, last.Session, first.Token.AsSpan().SequenceEqual(last.Token)) || first.Uid != last.Uid)
             throw new UnauthorizedAccessException("Local peer does not match the current session.");
     }
@@ -160,17 +186,12 @@ public sealed class MacIdentityChannel : LocalIdentityChannel
             using var stream = new NetworkStream(peer);
             byte[] request = new byte[1];
             await stream.ReadExactlyAsync(request, token).ConfigureAwait(false);
-            bool authorized;
-            try
+            bool authorized = TryAuthorizeRequest(() =>
             {
                 var before = MacNative.ReadPeer(peer);
                 RequireSamePeer(peer, uid, session, before);
-                authorized = request[0] <= 1;
-            }
-            catch (UnauthorizedAccessException)
-            {
-                authorized = false;
-            }
+                return request[0] <= 1;
+            });
             byte[]? ticket = authorized && request[0] == 1 ? tickets.Issue() : null;
             bool provided = authorized && (request[0] == 0 || ticket is not null);
             try

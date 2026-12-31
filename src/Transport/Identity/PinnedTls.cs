@@ -57,16 +57,7 @@ public static class PinnedTls
                 EnabledSslProtocols = Protocols,
                 AllowRenegotiation = false,
                 AllowTlsResume = false,
-                RemoteCertificateValidationCallback = (_, certificate, _, _) =>
-                {
-                    if (certificate is null)
-                        return false;
-                    byte[] presented = certificate.GetCertHash(HashAlgorithmName.SHA256);
-                    if (CryptographicOperations.FixedTimeEquals(presented, pin))
-                        return true;
-                    mismatchedPin = presented;
-                    return false;
-                },
+                RemoteCertificateValidationCallback = (_, certificate, _, _) => CheckLeafFingerprint(certificate, pin, ref mismatchedPin),
             }, cancellationToken).ConfigureAwait(false);
             VerifyNegotiation(tls.SslProtocol, tls.NegotiatedCipherSuite);
             return (tls, null);
@@ -81,6 +72,17 @@ public static class PinnedTls
             await tls.DisposeAsync().ConfigureAwait(false);
             throw;
         }
+    }
+
+    private static bool CheckLeafFingerprint(X509Certificate? certificate, byte[] pin, ref byte[]? mismatchedPin)
+    {
+        if (certificate is null)
+            return false;
+        byte[] presented = certificate.GetCertHash(HashAlgorithmName.SHA256);
+        if (CryptographicOperations.FixedTimeEquals(presented, pin))
+            return true;
+        mismatchedPin = presented;
+        return false;
     }
 
     internal static void VerifyNegotiation(SslProtocols protocol, TlsCipherSuite cipher)

@@ -97,15 +97,8 @@ public sealed class WindowsIdentityChannel : LocalIdentityChannel
         {
             byte[] request = new byte[17];
             await server.ReadExactlyAsync(request, token).ConfigureAwait(false);
-            bool authorized;
-            try
-            {
-                authorized = WindowsNative.IsKnownPeer(server, channel.identity.User, channel.identity.Logon) && request[0] <= 1;
-            }
-            catch (UnauthorizedAccessException)
-            {
-                authorized = false;
-            }
+            bool authorized = TryAuthorizeRequest(() =>
+                WindowsNative.IsKnownPeer(server, channel.identity.User, channel.identity.Logon) && request[0] <= 1);
             using NamedPipeClientStream? callback = authorized
                 ? await WindowsNative.OpenClientAsync(channel.Callback(request), token).ConfigureAwait(false) : null;
             byte[]? ticket = callback is not null && request[0] == 1 ? tickets.Issue() : null;

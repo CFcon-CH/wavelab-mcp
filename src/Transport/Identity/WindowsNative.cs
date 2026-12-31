@@ -55,16 +55,11 @@ internal static class WindowsNative
         {
             var attributes = new SecurityAttributes { Length = Marshal.SizeOf<SecurityAttributes>(), Descriptor = descriptor };
             SafePipeHandle native = CreateNamedPipeW(localName, 3 | Overlapped | 0x80000, 8, 1, 128, 128, 0, ref attributes);
-            try
+            return TransferPipeHandle(native, static handle =>
             {
-                Require(!native.IsInvalid);
-                return new NamedPipeServerStream(PipeDirection.InOut, true, false, native);
-            }
-            catch
-            {
-                native.Dispose();
-                throw;
-            }
+                Require(!handle.IsInvalid);
+                return new NamedPipeServerStream(PipeDirection.InOut, true, false, handle);
+            });
         }
         finally
         {
@@ -80,26 +75,36 @@ internal static class WindowsNative
             const uint identificationQos = 0x00110000;
             SafePipeHandle native = CreateFileW(localName, PipeClientAccess, 0, IntPtr.Zero, 3, Overlapped | identificationQos, IntPtr.Zero);
             if (!native.IsInvalid)
-            {
-                try
-                {
-                    return new NamedPipeClientStream(PipeDirection.InOut, true, true, native);
-                }
-                catch
-                {
-                    native.Dispose();
-                    throw;
-                }
-            }
+                return TransferPipeHandle(native, static handle => new NamedPipeClientStream(PipeDirection.InOut, true, true, handle));
             int error = Marshal.GetLastPInvokeError();
             native.Dispose();
-            if (error == 2)
+            if (!ShouldRetryOpen(error))
                 return null;
-            if (error == 5)
-                throw Refusal();
-            if (error != 231)
-                throw new IOException("Local identity pipe is unavailable.");
             await Task.Delay(TimeSpan.FromMilliseconds(20), token).ConfigureAwait(false);
+        }
+    }
+
+    private static bool ShouldRetryOpen(int error)
+    {
+        if (error == 2)
+            return false;
+        if (error == 5)
+            throw Refusal();
+        if (error != 231)
+            throw new IOException("Local identity pipe is unavailable.");
+        return true;
+    }
+
+    private static T TransferPipeHandle<T>(SafePipeHandle handle, Func<SafePipeHandle, T> wrap)
+    {
+        try
+        {
+            return wrap(handle);
+        }
+        catch
+        {
+            handle.Dispose();
+            throw;
         }
     }
 
