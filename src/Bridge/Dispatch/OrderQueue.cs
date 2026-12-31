@@ -154,13 +154,17 @@ public sealed class OrderQueue : IOrderQueue, IStatusSource
         {
             if (refusal == ErrorCode.ResultNotAvailable)
                 admitted[item.Order.OperationId] = null;
+            // Low space can refuse this intent before the journal latches a defect.
+            var block = refusal == ErrorCode.JournalUnwritable ? BlockScope.Session : Scope(dispatch.FindBlock());
+            if (snapshot.Block != block)
+                Update(snapshot with { Block = block, Stamp = clock.GetTimestamp() });
             item.Refuse(refusal);
             return false;
         }
         active = item;
         var running = new RunningOrderView(item.Order.Capability, intent.IntentAt);
         var state = item.Order.Capability == "connect" ? SessionState.Connecting : SessionState.Busy;
-        Update(snapshot with { State = state, Stamp = clock.GetTimestamp(), View = snapshot.View with { Running = running } });
+        Update(snapshot with { State = state, Block = BlockScope.None, Stamp = clock.GetTimestamp(), View = snapshot.View with { Running = running } });
         // Reserve before releasing gate. No platform code or publication holds gate.
         _ = Task.Run(() => ExecuteAsync(item, intent));
         return true;
@@ -263,7 +267,7 @@ public sealed class OrderQueue : IOrderQueue, IStatusSource
         },
     });
 
-    private static BlockScope Scope(ErrorCode? error) => error is { } code ? ErrorCatalog.Get(code).Block : BlockScope.None;
+    private static BlockScope Scope(ErrorCode? journalBlock) => journalBlock is null ? BlockScope.None : BlockScope.Session;
 
     private sealed record Snapshot(SessionState State, long Generation, BlockScope Block, long Stamp, QueueView View);
 }

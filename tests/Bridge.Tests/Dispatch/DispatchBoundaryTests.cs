@@ -127,6 +127,7 @@ public sealed class DispatchBoundaryTests
     {
         var fixture = new DispatchFixture();
         var queue = fixture.Create();
+        Assert.Equal(BlockScope.None, queue.Read().Block);
         var request = NewRequest();
         switch (expected)
         {
@@ -138,8 +139,27 @@ public sealed class DispatchBoundaryTests
             default: request = request with { Capability = "missing" }; break;
         }
         Assert.Equal(new OrderFailed(request.CorrelationId, expected), await queue.SubmitAsync(request, Guid.NewGuid()));
+        var scope = expected is ErrorCode.PredecessorUnresolved or ErrorCode.JournalUnwritable ? BlockScope.Session : BlockScope.None;
+        Assert.Equal(scope, queue.Read().Block);
         Assert.Equal(0, fixture.Writes);
         Assert.Empty(fixture.Started);
+    }
+
+    [Fact]
+    public async Task ASuccessfulIntentClearsTheTemporaryJournalSpaceBlock()
+    {
+        var fixture = new DispatchFixture { HasSpace = false };
+        var queue = fixture.Create();
+        var peer = Guid.NewGuid();
+        var refused = NewRequest();
+        Assert.Equal(new OrderFailed(refused.CorrelationId, ErrorCode.JournalUnwritable), await queue.SubmitAsync(refused, peer));
+        Assert.Equal(BlockScope.Session, queue.Read().Block);
+        fixture.HasSpace = true;
+        var accepted = queue.SubmitAsync(NewRequest(), peer);
+        await fixture.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(BlockScope.None, queue.Read().Block);
+        fixture.Release.SetResult();
+        Assert.IsType<OrderCompleted>(await accepted.WaitAsync(TimeSpan.FromSeconds(5)));
     }
 
     [Fact]

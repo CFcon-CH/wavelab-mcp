@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using WaveLab.Mcp.Contracts.Messages;
-using WaveLab.Mcp.Contracts.Ports;
 
 namespace WaveLab.Mcp.Bridge.Tests.Dispatch;
 
@@ -10,7 +9,7 @@ public sealed class DispatchSoakTests
     public async Task TenThousandOrdersFromFourSourcesHaveExactlyOneAnswerAndOneExecution()
     {
         var fixture = new DispatchFixture();
-        IOrderQueue queue = fixture.Create();
+        var queue = fixture.Create();
         var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var replies = new ConcurrentBag<OrderAnswer>();
         var requests = new ConcurrentBag<OrderRequest>();

@@ -1,8 +1,6 @@
 using System.Text.Json;
 using WaveLab.Mcp.Contracts.Errors;
 using WaveLab.Mcp.Contracts.Messages;
-using WaveLab.Mcp.Contracts.Ports;
-using WaveLab.Mcp.Contracts.States;
 using WaveLab.Mcp.TestDoubles.Fakes;
 
 namespace WaveLab.Mcp.Bridge.Tests.Dispatch;
@@ -13,7 +11,7 @@ public sealed class OrderQueueTests
     public async Task DoesNotHandOffAWaitingOrderAfterItsConnectionEnds()
     {
         var fixture = new DispatchFixture();
-        IOrderQueue queue = fixture.Create();
+        var queue = fixture.Create();
         var disconnected = Guid.NewGuid();
         var first = queue.SubmitAsync(NewRequest(), Guid.NewGuid());
         await fixture.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
