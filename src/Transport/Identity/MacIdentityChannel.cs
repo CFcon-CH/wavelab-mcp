@@ -3,6 +3,7 @@ using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Text;
 using WaveLab.Mcp.Contracts.Messages;
+using WaveLab.Mcp.Transport.Listener;
 
 namespace WaveLab.Mcp.Transport.Identity;
 
@@ -167,7 +168,7 @@ public sealed class MacIdentityChannel : LocalIdentityChannel
         {
             while (!stopToken.IsCancellationRequested)
             {
-                using Socket peer = await listener.AcceptAsync(stopToken).ConfigureAwait(false);
+                using Socket peer = await BridgeListener.AcceptPeerAsync(listener.AcceptAsync, stopToken).ConfigureAwait(false);
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stopToken);
                 deadline.CancelAfter(ReconnectPolicy.AttemptLimit);
                 try

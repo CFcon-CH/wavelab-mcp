@@ -1,15 +1,22 @@
+using System.Buffers.Binary;
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
 using System.Text.Json;
 using WaveLab.Mcp.Contracts.Errors;
 using WaveLab.Mcp.Contracts.Messages;
 using WaveLab.Mcp.Contracts.Ports;
+using WaveLab.Mcp.Contracts.States;
 using WaveLab.Mcp.TestDoubles.Fakes;
 using WaveLab.Mcp.Transport.Client;
+using WaveLab.Mcp.Transport.Identity;
 using WaveLab.Mcp.Transport.Listener;
 using WaveLab.Mcp.Transport.Tests.Client;
+using WaveLab.Mcp.Transport.Wire;
 
 namespace WaveLab.Mcp.Transport.Tests.Listener;
 
@@ -234,13 +241,242 @@ public sealed class BridgeListenerTests
         Assert.False(ownership.IsHeld);
     }
 
+    [Theory]
+    [InlineData(SocketError.ConnectionReset)]
+    [InlineData(SocketError.ConnectionAborted)]
+    public async Task AcceptContinuesAfterAPendingPeerIsLost(SocketError error)
+    {
+        using var expected = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        int attempts = 0;
+        ValueTask<Socket> Accept(CancellationToken _) => ++attempts == 1
+            ? ValueTask.FromException<Socket>(new SocketException((int)error)) : ValueTask.FromResult(expected);
+        Assert.Same(expected, await ObserveAccept(Accept));
+        Assert.Equal(2, attempts);
+    }
+
+    [Fact]
+    public async Task AnInvalidListeningSocketIsNotRetried()
+    {
+        SocketException error = await Assert.ThrowsAsync<SocketException>(async () => await ObserveAccept(_ =>
+            ValueTask.FromException<Socket>(new SocketException((int)SocketError.NotSocket))));
+        Assert.Equal(SocketError.NotSocket, error.SocketErrorCode);
+    }
+
+    private static ValueTask<Socket> ObserveAccept(Func<CancellationToken, ValueTask<Socket>> accept) =>
+        (ValueTask<Socket>)typeof(BridgeListener).GetMethod("AcceptPeerAsync", BindingFlags.NonPublic | BindingFlags.Static)!
+            .Invoke(null, [accept, CancellationToken.None])!;
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InvalidMessageClosesOnlyItsOwnAdmittedConnection(bool oversized)
+    {
+        using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var slot = new SemaphoreSlim(1);
+        var fixture = new TransportFixture();
+        var platform = new FakePlatform(TimeProvider.System);
+        Task<ErrorCode?> serving = StartSynthetic(new FakeSessionOwnership(slot), fixture, PlatformDispatcher(platform), budget.Token);
+        try
+        {
+            await fixture.Ready.WaitAsync(budget.Token);
+            var (other, failure) = await new BridgeClient(fixture, TimeProvider.System).ConnectOnceAsync(budget.Token);
+            using var healthy = Assert.IsType<ClientConnection>(other);
+            Assert.Null(failure);
+            using var proof = Assert.IsType<LocalIdentityProof>(await fixture.ReadAsync(true, budget.Token));
+            using var tcp = new TcpClient(AddressFamily.InterNetwork);
+            using SslStream admitted = await OpenPinnedAsync(tcp, proof.Pin, budget.Token);
+            var (id, refusal) = await TransportHandshake.JoinAsync(admitted, Assert.IsType<byte[]>(proof.Ticket), budget.Token);
+            Assert.NotNull(id);
+            Assert.Null(refusal);
+            if (oversized)
+            {
+                byte[] header = new byte[4];
+                BinaryPrimitives.WriteUInt32BigEndian(header, BridgeProtocol.MaxMessageBytes + 1);
+                await admitted.WriteAsync(header, budget.Token);
+            }
+            else
+            {
+                await TransportFrame.WriteAsync(admitted, "{\"type\":\"unknown\",\"protocol_version\":1}"u8.ToArray(), budget.Token);
+            }
+            Assert.Equal(0, await admitted.ReadAsync(new byte[1], budget.Token));
+            Assert.Equal(0, platform.Calls);
+            var order = new OrderRequest(Guid.NewGuid(), Guid.NewGuid(), "synthetic", JsonSerializer.SerializeToElement(42));
+            Assert.IsType<OrderCompleted>(await healthy.SendOrderAsync(order, budget.Token));
+            Assert.Equal(1, platform.Executions);
+            Assert.Equal(0, platform.Activations);
+        }
+        finally
+        {
+            await budget.CancelAsync();
+            Assert.Null(await serving.WaitAsync(TimeSpan.FromSeconds(5)));
+        }
+    }
+
+    private static async Task<SslStream> OpenPinnedAsync(TcpClient client, byte[] pin, CancellationToken token)
+    {
+        await client.ConnectAsync(IPAddress.Loopback, BridgeListener.Port, token);
+        var (tls, _) = await PinnedTls.ConnectAsync(client.GetStream(), pin, token);
+        return Assert.IsType<SslStream>(tls);
+    }
+
+    [Theory]
+    [InlineData("success", null)]
+    [InlineData("wrong", ConnectionFinding.CredentialRejected)]
+    [InlineData("expired", ConnectionFinding.CredentialRejected)]
+    [InlineData("replayed", ConnectionFinding.CredentialRejected)]
+    [InlineData("version", ConnectionFinding.VersionMismatch)]
+    [InlineData("foreign", ConnectionFinding.ForeignListener)]
+    [InlineData("denied", ConnectionFinding.CredentialRejected)]
+    [InlineData("unavailable", ConnectionFinding.ClosedEarly)]
+    public async Task AdmissionOutputsDoNotExposeTheTicket(string scenario, ConnectionFinding? expected)
+    {
+        using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var slot = new SemaphoreSlim(1);
+        using var stdout = new StringWriter(System.Globalization.CultureInfo.InvariantCulture);
+        using var stderr = new StringWriter(System.Globalization.CultureInfo.InvariantCulture);
+        var clock = new ManualClock();
+        var fixture = new TransportFixture();
+        var platform = new FakePlatform(clock);
+        var outputs = new List<string>();
+        var markers = new List<byte[]>();
+        var oldOut = Console.Out;
+        var oldError = Console.Error;
+        Console.SetOut(stdout);
+        Console.SetError(stderr);
+        Exception? error;
+        try
+        {
+            var serving = StartSynthetic(new FakeSessionOwnership(slot), fixture, PlatformDispatcher(platform), budget.Token, clock);
+            try
+            {
+                await fixture.Ready.WaitAsync(budget.Token);
+                using var proof = Assert.IsType<LocalIdentityProof>(await fixture.ReadAsync(true, budget.Token));
+                byte[] original = Assert.IsType<byte[]>(proof.Ticket);
+                byte[] supplied = (byte[])original.Clone();
+                if (scenario == "wrong")
+                    supplied[0] ^= 1;
+                markers.Add((byte[])original.Clone());
+                markers.Add(supplied);
+                byte[] pin = (byte[])proof.Pin.Clone();
+                if (scenario == "foreign")
+                    pin[0] ^= 1;
+                var client = new BridgeClient(new AdmissionProof(pin, supplied, scenario), clock);
+                if (scenario == "expired")
+                    clock.Advance(ReconnectPolicy.AttemptLimit);
+                if (scenario == "replayed")
+                    await CheckAdmissionAsync(client, null, false, outputs, budget.Token);
+                if (scenario == "version")
+                    outputs.Add(await ExchangeWrongVersionAsync(pin, supplied, budget.Token));
+                else
+                    await CheckAdmissionAsync(client, expected, scenario == "success", outputs, budget.Token);
+                Assert.Equal(scenario == "success" ? 1 : 0, platform.Calls);
+                Assert.Equal(0, platform.Activations);
+            }
+            finally
+            {
+                await budget.CancelAsync();
+                Assert.Null(await serving.WaitAsync(TimeSpan.FromSeconds(5)));
+            }
+            error = null;
+        }
+        catch (Exception failure)
+        {
+            error = failure;
+        }
+        finally
+        {
+            Console.SetOut(oldOut);
+            Console.SetError(oldError);
+        }
+
+        var surfaces = new (string Name, string Text)[]
+        {
+            ("results", string.Join('\n', outputs)), ("exceptions", error?.ToString() ?? ""),
+            ("stdout", stdout.ToString()), ("stderr", stderr.ToString()), ("arguments", Environment.CommandLine),
+            ("environment", string.Join('\n', Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
+                .Select(entry => $"{entry.Key}={entry.Value}"))),
+        };
+        foreach (byte[] ticket in markers)
+        {
+            string hex = Convert.ToHexString(ticket);
+            string base64 = Convert.ToBase64String(ticket);
+            bool ContainsTicket(string text) => text.Contains(hex, StringComparison.OrdinalIgnoreCase) || text.Contains(base64, StringComparison.Ordinal);
+            Assert.True(ContainsTicket($"control={hex.ToLowerInvariant()}"));
+            Assert.True(ContainsTicket($"control={base64}"));
+            foreach (var (name, text) in surfaces)
+                Assert.False(ContainsTicket(text), $"Ticket reached {name}.");
+            CryptographicOperations.ZeroMemory(ticket);
+        }
+        Assert.Null(error);
+    }
+
+    private static async Task<string> ExchangeWrongVersionAsync(byte[] pin, byte[] ticket, CancellationToken token)
+    {
+        using var tcp = new TcpClient(AddressFamily.InterNetwork);
+        using SslStream tls = await OpenPinnedAsync(tcp, pin, token);
+        await tls.WriteAsync(ticket, token);
+        byte[] admitted = new byte[1];
+        await tls.ReadExactlyAsync(admitted, token);
+        Assert.Equal(1, admitted[0]);
+        await TransportFrame.WriteAsync(tls, "{\"type\":\"hello\",\"protocol_version\":0}"u8.ToArray(), token);
+        byte[] response = await TransportFrame.ReadAsync(tls, token);
+        Assert.Equal(new Refused(ErrorCode.ProtocolMismatch), BridgeMessageCodec.Decode(response).Message);
+        Assert.Equal(0, await tls.ReadAsync(new byte[1], token));
+        return Encoding.UTF8.GetString(response);
+    }
+
+    private static async Task CheckAdmissionAsync(BridgeClient client, ConnectionFinding? expected, bool dispatch,
+        List<string> outputs, CancellationToken token)
+    {
+        var (connection, failure) = await client.ConnectOnceAsync(token);
+        using var held = connection;
+        outputs.Add(JsonSerializer.Serialize(new { Id = connection?.Id, failure }));
+        if (expected is { } finding)
+        {
+            Assert.Null(held);
+            Assert.Equal(ConnectionErrors.BeforeFirstOrder(finding), failure);
+            return;
+        }
+        Assert.NotNull(held);
+        Assert.Null(failure);
+        if (dispatch)
+        {
+            var order = new OrderRequest(Guid.NewGuid(), Guid.NewGuid(), "synthetic", JsonSerializer.SerializeToElement(7));
+            var result = Assert.IsType<OrderCompleted>(await held.SendOrderAsync(order, token));
+            outputs.Add(JsonSerializer.Serialize(result));
+        }
+    }
+
+    private sealed class AdmissionProof(byte[] pin, byte[] ticket, string scenario) : LocalIdentityChannel
+    {
+        public override ValueTask<LocalIdentityProof?> ReadAsync(bool requestTicket, CancellationToken cancellationToken) => scenario switch
+        {
+            "denied" => throw new UnauthorizedAccessException("Synthetic OS refusal"),
+            "unavailable" => ValueTask.FromResult<LocalIdentityProof?>(null),
+            _ => ValueTask.FromResult<LocalIdentityProof?>(new(pin, requestTicket ? (byte[])ticket.Clone() : null)),
+        };
+
+        public override ValueTask<IAsyncDisposable> OpenIssuerAsync(byte[] pin, TicketStore tickets, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+    }
+
+    private static Func<Guid, BridgeMessage, CancellationToken, ValueTask<BridgeMessage>> PlatformDispatcher(FakePlatform platform) =>
+        async (connection, message, token) =>
+        {
+            token.ThrowIfCancellationRequested();
+            var order = Assert.IsType<OrderRequest>(message);
+            await platform.ExecuteAsync(new Order(order.CorrelationId, order.OperationId, connection, 0, order.Capability,
+                default(EffectClass), order.Arguments));
+            return new OrderCompleted(order.CorrelationId, order.Arguments);
+        };
+
     private static Task<ErrorCode?> StartSynthetic(ISessionOwnership ownership, TransportFixture fixture,
-        Func<Guid, BridgeMessage, CancellationToken, ValueTask<BridgeMessage>> dispatch, CancellationToken token)
+        Func<Guid, BridgeMessage, CancellationToken, ValueTask<BridgeMessage>> dispatch, CancellationToken token, TimeProvider? clock = null)
     {
         var start = typeof(BridgeListener).GetMethod("ServeWithLocalIdentityAsync", BindingFlags.NonPublic | BindingFlags.Static);
         Assert.NotNull(start);
         return (Task<ErrorCode?>)start.Invoke(null,
-            [ownership, fixture, (Func<X509Certificate2>)TransportFixture.Certificate, dispatch, TimeProvider.System, token])!;
+            [ownership, fixture, (Func<X509Certificate2>)TransportFixture.Certificate, dispatch, clock ?? TimeProvider.System, token])!;
     }
 
     private static (IDisposable?, ErrorCode?) Reserve(ISessionOwnership ownership) => BridgeListener.Reserve(ownership);

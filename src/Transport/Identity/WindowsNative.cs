@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Security;
 using System.Security.Principal;
 
 namespace WaveLab.Mcp.Transport.Identity;
@@ -24,6 +25,7 @@ internal static class WindowsNative
             Bind<ConvertStringSecurityDescriptorToSecurityDescriptorWCall>(Security, "ConvertStringSecurityDescriptorToSecurityDescriptorW");
         internal static readonly LocalFreeCall LocalFree = Bind<LocalFreeCall>(Kernel, "LocalFree");
         internal static readonly CreateNamedPipeWCall CreateNamedPipe = Bind<CreateNamedPipeWCall>(Kernel, "CreateNamedPipeW");
+        internal static readonly DisconnectNamedPipeCall DisconnectNamedPipe = Bind<DisconnectNamedPipeCall>(Kernel, "DisconnectNamedPipe");
         internal static readonly CreateFileWCall CreateFile = Bind<CreateFileWCall>(Kernel, "CreateFileW");
 
         private static IntPtr LoadSystemLibrary(string name) =>
@@ -39,7 +41,7 @@ internal static class WindowsNative
         return (SidValue(identity.User), ReadSid(identity.AccessToken, 28, group: true));
     }
 
-    internal static bool IsKnownPeer(NamedPipeServerStream pipe, string user, string logon)
+    internal static bool IsKnownPeer(NamedPipeServerStream pipe, string user, string logon) => ReadPeer(() =>
     {
         bool eligible = false;
         pipe.RunAsClient(() =>
@@ -56,6 +58,34 @@ internal static class WindowsNative
             eligible = LocalIdentityChannel.AllowsWindows(user, logon, SidValue(identity.User), peerLogon, integrity, appContainer, restricted);
         });
         return eligible;
+    });
+
+    private static bool ReadPeer(Func<bool> read)
+    {
+        try
+        {
+            return read();
+        }
+        catch (SecurityException)
+        {
+            // A token the OS will not open proves no identity, on either pipe.
+            return false;
+        }
+    }
+
+    internal static void ResetPendingPipe(NamedPipeServerStream pipe)
+    {
+        // A failed wait does not set the stream's managed state to Connected.
+        // Keep the first-instance handle and reset its native state instead.
+        bool disconnected = Exports.DisconnectNamedPipe(pipe.SafePipeHandle);
+        RequirePendingReset(disconnected, Marshal.GetLastPInvokeError());
+    }
+
+    private static void RequirePendingReset(bool disconnected, int error)
+    {
+        const int pipeNotConnected = 233;
+        if (!disconnected && error != pipeNotConnected)
+            throw new IOException("Local identity pipe could not be reset.");
     }
 
     internal static NamedPipeServerStream OpenServer(string localName, string logon)
@@ -187,6 +217,10 @@ internal static class WindowsNative
     [UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet = CharSet.Unicode, SetLastError = true)]
     private delegate SafePipeHandle CreateNamedPipeWCall(string name, uint access, uint mode, uint instances,
         uint output, uint input, uint timeout, ref SecurityAttributes attributes);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private delegate bool DisconnectNamedPipeCall(SafePipeHandle pipe);
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet = CharSet.Unicode, SetLastError = true)]
     private delegate SafePipeHandle CreateFileWCall(string name, uint access, uint share, IntPtr security,

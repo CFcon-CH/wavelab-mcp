@@ -62,6 +62,23 @@ public sealed class WindowsIdentityChannel : LocalIdentityChannel
 
     private string Callback(byte[] request) => $"{Prefix}.return.{Convert.ToHexString(request.AsSpan(1))}";
 
+    private static async Task WaitForPeerAsync(Func<CancellationToken, Task> wait, Action reset, CancellationToken token)
+    {
+        const int noData = unchecked((int)0x800700E8); // HRESULT_FROM_WIN32(ERROR_NO_DATA)
+        while (true)
+        {
+            try
+            {
+                await wait(token).ConfigureAwait(false);
+                return;
+            }
+            catch (IOException ex) when (ex.HResult == noData)
+            {
+                reset();
+            }
+        }
+    }
+
     private sealed class Issuer : IAsyncDisposable
     {
         private readonly NamedPipeServerStream server;
@@ -79,7 +96,8 @@ public sealed class WindowsIdentityChannel : LocalIdentityChannel
         {
             while (!token.IsCancellationRequested)
             {
-                await server.WaitForConnectionAsync(token).ConfigureAwait(false);
+                await WaitForPeerAsync(server.WaitForConnectionAsync, () => WindowsNative.ResetPendingPipe(server), token)
+                    .ConfigureAwait(false);
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
                 deadline.CancelAfter(ReconnectPolicy.AttemptLimit);
                 try

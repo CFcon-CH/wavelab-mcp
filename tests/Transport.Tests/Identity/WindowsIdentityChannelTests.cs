@@ -1,5 +1,6 @@
 using System.IO.Pipes;
 using System.Reflection;
+using System.Security;
 using WaveLab.Mcp.Transport.Identity;
 
 namespace WaveLab.Mcp.Transport.Tests.Identity;
@@ -7,6 +8,58 @@ namespace WaveLab.Mcp.Transport.Tests.Identity;
 [Collection("WaveLab B1 OS endpoint")]
 public sealed class WindowsIdentityChannelTests
 {
+    [Fact]
+    public void UnreadablePeerTokenIsRefusedWithoutFaultingTheIssuer()
+    {
+        var read = NativeMethod("ReadPeer");
+        Assert.False((bool)read.Invoke(null, [(Func<bool>)(() => throw new SecurityException("Synthetic token refusal"))])!);
+        Assert.True((bool)read.Invoke(null, [(Func<bool>)(() => true)])!);
+    }
+
+    [Fact]
+    public async Task AClosedPendingPipeIsResetBeforeWaitingForAnotherPeer()
+    {
+        int waits = 0;
+        int resets = 0;
+        Task Wait(CancellationToken _) => ++waits == 1
+            ? Task.FromException(new IOException("Synthetic stale connection", unchecked((int)0x800700E8))) : Task.CompletedTask;
+        var type = typeof(TicketStore).Assembly.GetType("WaveLab.Mcp.Transport.Identity.WindowsIdentityChannel", throwOnError: true)!;
+        var wait = type.GetMethod("WaitForPeerAsync", BindingFlags.NonPublic | BindingFlags.Static)!;
+        await (Task)wait.Invoke(null, [(Func<CancellationToken, Task>)Wait, (Action)(() => resets++), CancellationToken.None])!;
+        Assert.Equal(2, waits);
+        Assert.Equal(1, resets);
+    }
+
+    [Fact]
+    public async Task AnUnexpectedPipeWaitErrorEscapesWithoutResetting()
+    {
+        var expected = new IOException("Synthetic unexpected pipe error");
+        var type = typeof(TicketStore).Assembly.GetType("WaveLab.Mcp.Transport.Identity.WindowsIdentityChannel", throwOnError: true)!;
+        var wait = type.GetMethod("WaitForPeerAsync", BindingFlags.NonPublic | BindingFlags.Static)!;
+        Func<CancellationToken, Task> receive = _ => Task.FromException(expected);
+        Action reset = () => throw new InvalidOperationException("Unexpected reset");
+        Assert.Same(expected, await Assert.ThrowsAsync<IOException>(() =>
+            (Task)wait.Invoke(null, [receive, reset, CancellationToken.None])!));
+    }
+
+    [Fact]
+    public async Task WindowsCanResetThePendingInstanceWithoutReleasingItsName()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+        var (_, logon) = ((string, string))NativeMethod("CurrentIdentity").Invoke(null, null)!;
+        string name = $@"\\.\pipe\WaveLabMCP.B1.Test.{Guid.NewGuid():N}";
+        using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var server = Assert.IsType<NamedPipeServerStream>(NativeMethod("OpenServer").Invoke(null, [name, logon]));
+        ValueTask<NamedPipeClientStream?> Dial() =>
+            (ValueTask<NamedPipeClientStream?>)NativeMethod("OpenClientAsync").Invoke(null, [name, budget.Token])!;
+        using (var first = Assert.IsType<NamedPipeClientStream>(await Dial()))
+            NativeMethod("ResetPendingPipe").Invoke(null, [server]);
+        using var replacement = Assert.IsType<NamedPipeClientStream>(await Dial());
+        await server.WaitForConnectionAsync(budget.Token);
+        Assert.True(server.IsConnected);
+    }
+
     [Theory]
     [InlineData(2, false)]
     [InlineData(231, true)]
@@ -22,6 +75,15 @@ public sealed class WindowsIdentityChannelTests
     public void NativeRestrictionResultRequiresSuccessWhenNotRestricted(bool restricted, int error, bool known)
     {
         Assert.Equal(known, Assert.IsType<bool>(NativeMethod("IsRestrictionKnown").Invoke(null, [restricted, error])));
+    }
+
+    [Fact]
+    public void OnlyAnAlreadyDisconnectedInstanceCanIgnoreANativeResetFailure()
+    {
+        var check = NativeMethod("RequirePendingReset");
+        check.Invoke(null, [true, 0]);
+        check.Invoke(null, [false, 233]);
+        Assert.IsType<IOException>(Assert.Throws<TargetInvocationException>(() => check.Invoke(null, [false, 6])).InnerException);
     }
 
     [Fact]

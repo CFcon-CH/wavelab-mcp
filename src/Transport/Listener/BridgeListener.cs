@@ -80,7 +80,7 @@ public sealed class BridgeListener : IDisposable
                     active.Remove(done);
                     await done.ConfigureAwait(false);
                 }
-                Socket peer = await listener.AcceptAsync(stop.Token).ConfigureAwait(false);
+                Socket peer = await AcceptPeerAsync(listener.AcceptAsync, stop.Token).ConfigureAwait(false);
                 active.Add(HandleAsync(peer, certificate, tickets, dispatch, clock, stop.Token));
                 for (int i = active.Count - 1; i >= 0; i--)
                 {
@@ -99,6 +99,21 @@ public sealed class BridgeListener : IDisposable
         {
             await stop.CancelAsync().ConfigureAwait(false);
             await Task.WhenAll(active).ConfigureAwait(false);
+        }
+    }
+
+    internal static async ValueTask<Socket> AcceptPeerAsync(Func<CancellationToken, ValueTask<Socket>> accept, CancellationToken token)
+    {
+        while (true)
+        {
+            try
+            {
+                return await accept(token).ConfigureAwait(false);
+            }
+            catch (SocketException ex) when (ex.SocketErrorCode is SocketError.ConnectionReset or SocketError.ConnectionAborted)
+            {
+                // The pending peer vanished; the listening socket remains usable.
+            }
         }
     }
 

@@ -31,7 +31,11 @@ public sealed class BridgeCertificate : IDisposable
     }
 
     [SupportedOSPlatform("windows")]
-    public static BridgeCertificate CreateWindows(string logonSid, TimeProvider clock)
+    public static BridgeCertificate CreateWindows(string logonSid, TimeProvider clock) =>
+        CreateWindows("WaveLabMCP.B1.Server", logonSid, clock);
+
+    [SupportedOSPlatform("windows")]
+    internal static BridgeCertificate CreateWindows(string keyName, string logonSid, TimeProvider clock)
     {
         var spec = new CngKeyCreationParameters
         {
@@ -40,7 +44,7 @@ public sealed class BridgeCertificate : IDisposable
             KeyUsage = CngKeyUsages.Signing,
         };
         spec.Parameters.Add(new CngProperty("Length", BitConverter.GetBytes(2048), CngPropertyOptions.None));
-        CngKey stored = CngKey.Create(CngAlgorithm.Rsa, "WaveLabMCP.B1.Server", spec);
+        CngKey stored = CngKey.Create(CngAlgorithm.Rsa, keyName, spec);
         try
         {
             var descriptor = new RawSecurityDescriptor($"D:P(A;;GA;;;{logonSid})(A;;GA;;;SY)");
