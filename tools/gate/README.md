@@ -10,6 +10,23 @@ and test doubles are test code, not product code.
 `verify` checks receipt identity, test results, report ownership and completeness, and
 reconciles branch slots by identity rather than combining percentages. It writes the
 merged coverage import, raw integer counts, product-file inventory and runner attribution.
+For each runner, `raw-counters.json` lists only files backed by coverage points under
+`measuredByRunner`. Each missing file must have a separate `noExecutableLines` proof
+with its path, runner and reason. The C# parser from the pinned .NET SDK proves only
+enums, delegates, signature-only interfaces and static classes containing only constants
+of primitive keyword types other than `decimal`. Files with syntax diagnostics,
+unrecognised declarations, or directives other than regions and `#nullable enable` do
+not qualify. Constant and default values must be simple expressions without member
+access or calls; attribute arguments are not executable source. Ordinary empty classes,
+records and abstract classes do not qualify. A project containing only declarations can
+still fail report validation if Coverlet emits a module without sequence points.
+
+`verify` also rejects source-level suppression and generated-code markers in tracked
+non-test C# files, including inactive conditional branches. It checks reserved identifiers
+(including alias targets), suppression comments, generated headers and filenames,
+warning/nullable disabling directives, and line remapping. String literals are not markers.
+The source check does not audit project settings such as `NoWarn` or `.editorconfig`.
+
 `sonar` scans once per checkout. A PR analysis must expose both overall and `new_`
 integer counters from the same PR scope. The scanner task binds the analysis ID to
 the project and PR; the PR's revision and analysis timestamp bracket the measure
@@ -17,16 +34,15 @@ reads, and the quality gate is queried by analysis ID. For S0a all product files
 are new; PR-scoped issue and duplication checks therefore cover them. Later changes
 also need main-branch analysis for findings in unchanged files. A zero PR denominator
 is reported as not measurable, never 100%; overall denominators must be positive.
+Proofs do not add coverage points or Sonar exclusions. Reconciliation still compares
+the raw and imported aggregate counters exactly; if Sonar counts additional executable
+lines, the mismatch fails the gate.
 
 ## Disposable controls (not part of the delivery tree)
 
-These are proposed refs. The broker checks new branches against `main`; it cannot create
-refs with the unpublished workflow in their history. If Cee approves, the operator seeds
-these refs at the independently reviewed S0a head. The broker can then fast-forward them
-with only the named non-workflow control commits. Use separate draft PRs targeting `main`,
-never merge them; record each exact head and its intended failure before disposing of the
-PR/branch. Run controls only after the unmodified candidate reaches the corresponding
-stage. Successful failures cannot be inferred from earlier job failures.
+These refs were used for S0a. The results are recorded in Issue 3; PRs 24 through 31
+are closed and the disposable branches were deleted. The table documents the original
+control designs, not active branches or instructions to recreate them.
 
 | Ref | Single change at the disposable head | Expected result |
 | --- | --- | --- |
@@ -39,6 +55,5 @@ stage. Successful failures cannot be inferred from earlier job failures.
 | `control/s0a-report-misassigned` | No product change; distinct empty commit; verifier replaces the module name in a copy | `coverage report misassigned` |
 | `control/s0a-off-solution` | Materialize `Probe.csproj` and `Probe.cs` under `tools/probe/`, and `Probe.Tests.csproj` and `ProbeTests.cs` under `tests/Probe.Tests/` from `fixtures/off-solution`; generate both locks in that checkout with `dotnet restore tests/Probe.Tests/Probe.Tests.csproj -p:RestoreLockedMode=false --use-lock-file`; commit both projects, sources and locks, never touch the solution | Build and TRX on all three runners; product file present in merged raw coverage and Sonar |
 
-The four report controls alter only a verifier-side copy of the Linux Contracts report.
-Original collection artifacts remain unmodified. If Sonar does not return the overall
-counters at the PR revision, keep S0a open and report the exact provider response.
+The four report controls altered only a verifier-side copy of the Linux Contracts report.
+The original collection artifacts remained unmodified.
