@@ -32,7 +32,7 @@ public sealed class CoverageData
         var files = hits.GroupBy(pair => pair.Key.Path).OrderBy(group => group.Key, StringComparer.Ordinal);
         return new XDocument(new XElement("coverage", new XAttribute("version", 1), files.Select(file =>
             new XElement("file", new XAttribute("path", file.Key), file.GroupBy(pair => pair.Key.Line)
-                .OrderBy(group => group.Key).Select(ImportLine))));
+                .OrderBy(group => group.Key).Select(ImportLine)))));
     }
 
     private static XElement ImportLine(IGrouping<int, KeyValuePair<(string Path, int Line, string Slot), bool>> line)
