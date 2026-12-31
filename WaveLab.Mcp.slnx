@@ -1,0 +1,19 @@
+<Solution>
+  <Project Path="src/Adapter/Adapter.csproj" />
+  <Project Path="src/Bridge/Bridge.csproj" />
+  <Project Path="src/Carrier/Carrier.csproj" />
+  <Project Path="src/Contracts/Contracts.csproj" />
+  <Project Path="src/Session/Session.csproj" />
+  <Project Path="src/Transport/Transport.csproj" />
+  <Project Path="src/Windows/Windows.csproj" />
+  <Project Path="tests/Adapter.Tests/Adapter.Tests.csproj" />
+  <Project Path="tests/Bridge.Tests/Bridge.Tests.csproj" />
+  <Project Path="tests/Carrier.Tests/Carrier.Tests.csproj" />
+  <Project Path="tests/Contracts.Tests/Contracts.Tests.csproj" />
+  <Project Path="tests/Gate.Tests/Gate.Tests.csproj" />
+  <Project Path="tests/Session.Tests/Session.Tests.csproj" />
+  <Project Path="tests/TestDoubles/TestDoubles.csproj" />
+  <Project Path="tests/Transport.Tests/Transport.Tests.csproj" />
+  <Project Path="tests/Windows.Tests/Windows.Tests.csproj" />
+  <Project Path="tools/gate/Gate.csproj" />
+</Solution>
