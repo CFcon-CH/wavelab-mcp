@@ -90,12 +90,12 @@ public sealed class ProgramTests
         using var checkout = new Checkout();
         bool noTests = fault == "no-tests";
         if (!noTests)
-            checkout.AddProjects(fault == "inventory");
+            Checkout.AddProjects(fault == "inventory");
         Directory.CreateDirectory("src/Empty");
         File.WriteAllText(Empty, "<Project />\n");
         if (fault == "no-reference")
             File.WriteAllText(Test, "<Project><ItemGroup><ProjectReference /></ItemGroup></Project>\n");
-        string revision = checkout.Commit();
+        string revision = Checkout.Commit();
         Environment.SetEnvironmentVariable("GATE_HEAD_REF", fault == "missing-report" ? "control/s0a-report-missing" : null);
         foreach (string runner in Runners)
         {
@@ -136,8 +136,8 @@ public sealed class ProgramTests
     public void CliRefusesWrongOrDirtyCheckoutAndDoesNotRunSonarWithoutToken()
     {
         using var checkout = new Checkout();
-        checkout.AddProjects();
-        string revision = checkout.Commit();
+        Checkout.AddProjects();
+        string revision = Checkout.Commit();
         using var output = new StringWriter();
         Assert.Equal(1, Entry.Run(["sonar", "evidence"], output));
         Assert.Contains("SONAR_TOKEN unavailable", output.ToString());
@@ -152,7 +152,7 @@ public sealed class ProgramTests
     public void EmptyCheckoutStillProducesAnInventoryReceiptAndRejectsUnknownRunner()
     {
         using var checkout = new Checkout();
-        checkout.Commit();
+        Checkout.Commit();
         using var output = new StringWriter();
         Assert.Equal(1, Entry.Run(["collect", "unknown"], output));
         Assert.Contains("unknown runner", output.ToString());
@@ -171,7 +171,7 @@ public sealed class ProgramTests
         File.WriteAllText("src/Probe/packages.lock.json", """{"version":1,"dependencies":{"net10.0":{}}}""");
         Directory.CreateDirectory("tools/gate");
         File.WriteAllText("tools/gate/tool-versions.json", """{"sonarScanner":"12.2.0"}""");
-        string revision = checkout.Commit();
+        string revision = Checkout.Commit();
         const string dll = "src/Probe/bin/Release/net10.0/Probe.dll";
         string evidence = Directory.CreateDirectory("evidence").FullName;
         File.WriteAllText(Path.Combine(evidence, "coverage.xml"), """
@@ -244,7 +244,7 @@ public sealed class ProgramTests
             Git("init", "-q");
         }
 
-        public void AddProjects(bool secondSource = false)
+        public static void AddProjects(bool secondSource = false)
         {
             Directory.CreateDirectory("src/Probe");
             Directory.CreateDirectory("tests/Contracts.Tests");
@@ -256,7 +256,7 @@ public sealed class ProgramTests
             File.WriteAllText(Test, "<Project><ItemGroup><ProjectReference Include=\"../../src/Probe/Probe.csproj\" /></ItemGroup></Project>\n");
         }
 
-        public string Commit()
+        public static string Commit()
         {
             Git("add", "--all");
             Git("-c", "user.name=Gate Fixture", "-c", "user.email=gate@example.test", "-c", "commit.gpgsign=false",

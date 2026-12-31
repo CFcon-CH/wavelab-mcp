@@ -107,7 +107,7 @@ public static class SonarAnalysis
         RequireCoverage(overall, importedOverall, "");
         if (newCode is not null)
             RequireCoverage(newCode, importedNew!, "new_");
-        RequireQuality(metrics, issues, Value(status, "status"), newCode is not null);
+        RequireQuality(metrics, issues, Value(status, "status"), newCode);
     }
 
     private static IEnumerable<string> MetricKeys(string prefix) => CoverageMetrics.Select(key => prefix + key).Concat(QualityKeys(prefix));
@@ -115,13 +115,17 @@ public static class SonarAnalysis
     private static IEnumerable<string> QualityKeys(string prefix) => ZeroMetrics.Concat(Ratings)
         .Select(key => prefix + key).Append(prefix.Length == 0 ? "sqale_rating" : "new_maintainability_rating");
 
-    public static void RequireQuality(IReadOnlyDictionary<string, int> metrics, int issues, string status, bool pullRequest)
+    private static void RequireQuality(IReadOnlyDictionary<string, int> metrics, int issues, string status, Counts? newCode)
     {
-        var keys = pullRequest ? QualityKeys("").Concat(QualityKeys("new_")) : QualityKeys("");
+        var keys = newCode is null ? QualityKeys("") : QualityKeys("").Concat(QualityKeys("new_"));
+        bool noMeasurableNewLines = newCode is { Lines: 0 };
         foreach (string key in keys)
         {
             int expected = key.EndsWith("_rating", StringComparison.Ordinal) ? 1 : 0;
-            if (!metrics.TryGetValue(key, out int actual) || actual != expected)
+            bool valid = metrics.TryGetValue(key, out int actual)
+                ? actual == expected
+                : key == "new_duplicated_lines" && noMeasurableNewLines;
+            if (!valid)
                 throw new InvalidDataException($"sonar metric {key} outside acceptance threshold (expected {expected})");
         }
         if (issues != 0 || status != "OK")

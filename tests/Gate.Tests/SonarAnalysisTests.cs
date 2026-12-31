@@ -9,6 +9,8 @@ public sealed class SonarAnalysisTests
 {
     private const string Revision = "8326a28303b783c952f80c139537f3fb01679970";
     private const string Project = "CFcon-CH_wavelab-mcp";
+    private static readonly string[] ExpectedPrOptions =
+        ["/d:sonar.pullrequest.key=4", "/d:sonar.pullrequest.branch=feat/s0a-toolchain", "/d:sonar.pullrequest.base=main"];
 
     [Fact]
     public void GitHunksIncludeAddedRangesButNotDeletionCoordinates()
@@ -33,7 +35,7 @@ public sealed class SonarAnalysisTests
     public void ScanArgumentsUseOnlyPrOptionsAndDemandAnExactBase()
     {
         Assert.Empty(SonarAnalysis.PullRequestOptions("", "", ""));
-        Assert.Equal(new[] { "/d:sonar.pullrequest.key=4", "/d:sonar.pullrequest.branch=feat/s0a-toolchain", "/d:sonar.pullrequest.base=main" },
+        Assert.Equal(ExpectedPrOptions,
             SonarAnalysis.PullRequestOptions("4", "feat/s0a-toolchain", "main"));
         Assert.Equal(Revision, SonarAnalysis.BaseRevision(Revision));
         Assert.Equal("analysis-task", SonarAnalysis.TaskId(["projectKey=example", "ceTaskId=analysis-task"]));
@@ -86,6 +88,7 @@ public sealed class SonarAnalysisTests
     [InlineData("7", "measured")]
     [InlineData("7", "docs-only")]
     [InlineData("7", "missing-new-duplication")]
+    [InlineData("7", "missing-rating")]
     [InlineData("7", "duplication")]
     [InlineData("7", "missing")]
     [InlineData("7", "fraction")]
@@ -160,7 +163,10 @@ public sealed class SonarAnalysisTests
                 Assert.Equal("analysis", output.RootElement.GetProperty("analysisId").GetString());
                 Assert.Equal(3, output.RootElement.GetProperty("overall").GetProperty("imported").GetProperty("Lines").GetInt32());
                 if (isPr)
+                {
                     Assert.Equal(!measured, output.RootElement.GetProperty("newCode").GetProperty("noMeasurableConditions").GetBoolean());
+                    Assert.Equal(!measured, output.RootElement.GetProperty("newCode").GetProperty("noMeasurableLines").GetBoolean());
+                }
             }
             else
             {
@@ -168,6 +174,7 @@ public sealed class SonarAnalysisTests
                 {
                     "duplication" => "duplicated_lines outside acceptance",
                     "missing-new-duplication" => "new_duplicated_lines outside acceptance",
+                    "missing-rating" => "sqale_rating outside acceptance",
                     "missing" => "did not return coverage metric conditions_to_cover",
                     "fraction" or "negative" => "did not return an integer counter",
                     "not-ready" => "Sonar did not return status",
@@ -199,9 +206,11 @@ public sealed class SonarAnalysisTests
         foreach (string name in new[] { "bugs", "vulnerabilities", "code_smells", "security_hotspots", "duplicated_lines",
             "reliability_rating", "security_rating", "security_review_rating", "sqale_rating" })
         {
+            if (name == "sqale_rating" && fault == "missing-rating")
+                continue;
             string value = name.EndsWith("_rating", StringComparison.Ordinal) ? "1.0" : "0";
             Add(name, name == "duplicated_lines" && fault == "duplication" ? "4" : value);
-            if (pr && !(name == "duplicated_lines" && fault is "docs-only" or "missing-new-duplication"))
+            if (pr && !(name == "duplicated_lines" && fault is ("docs-only" or "missing-new-duplication")))
             {
                 string metric = name == "sqale_rating" ? "new_maintainability_rating" : $"new_{name}";
                 metrics.Add(new { metric, periods = new[] { new { index = 1, value } } });
@@ -252,7 +261,7 @@ public sealed class SonarAnalysisTests
     public void AcceptsMatchingNewCodeEvenWithoutACondition(int lines, int conditions)
     {
         var raw = new Counts(lines, 0, conditions, 0);
-        SonarAnalysis.RequireCoverage(raw, raw, "new_");
+        Assert.Null(Record.Exception(() => SonarAnalysis.RequireCoverage(raw, raw, "new_")));
     }
 
     [Fact]

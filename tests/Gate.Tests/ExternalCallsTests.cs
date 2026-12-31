@@ -48,13 +48,16 @@ public sealed class ExternalCallsTests
             }
             var result = SonarAnalysis.Scan(evidence, new SonarScope(sha, pr, "feature", "main", sha), "fixture", pins,
                 windows, Cmd, () => order.Add("build"));
-            Assert.Equal(pr.Length == 0 ? new[] { "tool", "begin", "build", "end" } : new[] { "diff", "tool", "begin", "build", "end" }, order);
+            Assert.Equal(pr.Length == 0 ? MainScanOrder : PrScanOrder, order);
             Assert.Equal("task", result.TaskId);
             Assert.Equal(new Counts(1, 0, 2, 0), result.Overall);
             Assert.Equal(pr.Length == 0 ? null : result.Overall, result.NewCode);
         }
         finally { root.Delete(recursive: true); }
     }
+
+    private static readonly string[] MainScanOrder = ["tool", "begin", "build", "end"];
+    private static readonly string[] PrScanOrder = ["diff", .. MainScanOrder];
 
     [Fact]
     public void ExternalCommandReturnsOutput()

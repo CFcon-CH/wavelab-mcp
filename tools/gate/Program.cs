@@ -150,8 +150,10 @@ public static class Entry
             throw new InvalidDataException("test results incomplete: not all tests executed and passed");
     }
 
+    private static readonly JsonSerializerOptions EvidenceJson = new() { WriteIndented = true };
+
     public static void Write<T>(string path, T value) => File.WriteAllText(path,
-        JsonSerializer.Serialize(value, new JsonSerializerOptions { WriteIndented = true }));
+        JsonSerializer.Serialize(value, EvidenceJson));
 
     private static string ReportDirectory(string output, GateProject test) => Path.Combine(output, Path.GetFileNameWithoutExtension(test.Path));
     internal static void Dotnet(string[] arguments) => Console.Write(ExternalCalls.Run("dotnet", arguments));
