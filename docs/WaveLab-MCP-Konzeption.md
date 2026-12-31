@@ -1,26 +1,31 @@
 # WaveLab Pro 13 über MCP steuern
 
-**Technische Konzeption für das Windows-Testsystem · Windows · WaveLab Pro 13.0.40**
-Entwurf 1.0 · Befundstand 30.12.2026 · Entscheidungsvorlage vor einer Implementierung
+**Technische Konzeption · Windows und macOS · WaveLab Pro 13.0.40**
+Entwurf 1.1 · Befundstand 31.12.2026 · Entscheidungsvorlage vor einer Implementierung
+
+Fassung 1.1 ergänzt Fassung 1.0 um die Bridge-App, den lokalen Endpunkt und macOS und übernimmt bestätigte Korrekturen aus Architektur-, QA- und Kreuzreview. Abschnitt 12 fasst die Änderungen zusammen. Als **Vorschlag** gekennzeichnete Werte sind noch nicht entschieden.
 
 ## 1. Entscheidung
 
-**Die Kopplung ist im Labor nachgewiesen. Für einen ersten Pilotbetrieb empfiehlt sich eine eng begrenzte Montageinspektion auf Testkopien. Für Änderungen an Nutzerdokumenten fehlt die Freigabe.** Die zwei entscheidenden Nachweise stehen noch aus. Der autorisierte MCP-Prozess muss WaveLab im vorgesehenen Benutzerkontext erreichen. Eine Abfrage muss außerdem ein eindeutig bestimmtes Dokument lesen und den Arbeitsbereich anschließend sicher hinterlassen können.
+**Die Kopplung ist im Labor nachgewiesen. Für einen ersten Pilotbetrieb empfiehlt sich eine eng begrenzte Montageinspektion auf Testkopien. Für Änderungen an Nutzerdokumenten fehlt die Freigabe.** Die zwei entscheidenden Nachweise stehen noch aus. Die Bridge-App muss WaveLab im vorgesehenen Benutzerkontext erreichen. Eine Abfrage muss außerdem ein eindeutig bestimmtes Dokument lesen und den Arbeitsbereich anschließend sicher hinterlassen können.
 
 Ziel ist dieselbe Bedienlogik wie beim vorhandenen Cubase MCP. Der Assistent ermittelt den Zustand, benennt die betroffenen Objekte und Einheiten, zeigt die geplante Änderung und prüft anschließend die tatsächliche Wirkung. Eine Aussage wie „Clip verschoben“ setzt einen passenden Rücklesewert voraus. „Gespeichert“ verlangt einen eigenständigen Nachweis der Persistenz.
 
 Die bestehende Cubase-Integration verbindet eine lokale STDIO-Anwendung mit einer Erweiterung in Cubase. Für WaveLab genügen als Ausgangspunkt die von Steinberg vorgesehenen Schnittstellen ActiveX/COM und internes Scripting. Der hier vorgeschlagene Rückkanal über eine WAV-Datei kombiniert diese Schnittstellen. **Er ist ein experimentelles Verfahren und kein zugesichertes Steinberg-Protokoll.**
 
+Gesteuert wird WaveLab durch eine **eigenständige Bridge-App** nach dem Vorbild des Cubase MCP. Codex und Claude erreichen sie über je einen STDIO-Adapter. COM steht nur unter Windows zur Verfügung. Für macOS ist bisher kein unterstützter externer Zugang nachgewiesen (Abschnitt 2). **Zwischen den Plattformen wird keine Parität zugesagt.**
+
 | Entscheidung heute | Konsequenz |
 |---|---|
 | Architektur als Grundlage für die nächste Entscheidung verwenden | Zuerst Hostzugriff und Nebenwirkungen prüfen. Die Implementierung ist ein gesonderter Auftrag. |
-| Eine WaveLab-Sitzung hat genau einen steuernden MCP-Prozess | Anfragen können gleichzeitig eintreffen. Alle WaveLab-Aufrufe laufen nacheinander. |
+| Eine WaveLab-Sitzung hat genau eine steuernde Bridge | Mehrere autorisierte Clients dürfen gleichzeitig anfragen. Alle WaveLab-Aufrufe laufen nacheinander über eine gemeinsame Warteschlange. |
+| Windows zuerst, macOS als eigene Machbarkeitsprüfung (Vorschlag) | Verträge, Warteschlange und Fehlersemantik sind gemeinsam. Plattformadapter, Nachweise und Freigaben sind getrennt. |
 | Sprachlich einfache, fachlich eng definierte Werkzeuge | Kein frei aufrufbares JavaScript, keine Shell, keine generische COM-Weiterleitung, keine Folge beliebiger Tastenkürzel. |
 | Schreibzugriff stufenweise und je Fähigkeit freigeben | Bei unklarer Dokumentidentität, fehlendem Wirkungsnachweis oder ungeklärtem Vorgänger bleibt die betreffende Funktion gesperrt. |
 
-Ausgeschlossen sind Eingriffe in WaveLab-Interna, eine nachgebaute In-Process-Erweiterung, automatische Änderungen an Windows-Sicherheitsgrenzen, Echtzeit-Audiosteuerung und das unbeaufsichtigte Bearbeiten von Originalen. Das Konzept enthält keine Installation, Konfiguration oder Umsetzung.
+Ausgeschlossen sind Eingriffe in WaveLab-Interna, eine nachgebaute In-Process-Erweiterung, automatische Änderungen an Sicherheitsgrenzen von Windows oder macOS, Echtzeit-Audiosteuerung und das unbeaufsichtigte Bearbeiten von Originalen. Das Konzept enthält keine Installation, Konfiguration oder Umsetzung.
 
-## 2. Was auf dem Windows-Testsystem nachgewiesen ist
+## 2. Was nachgewiesen ist
 
 ### Befunde und Grenzen
 
@@ -32,8 +37,22 @@ Ausgeschlossen sind Eingriffe in WaveLab-Interna, eine nachgebaute In-Process-Er
 | Prozess über etwa 5 min 43 s | Gleicher WaveLab-Prozess. Privater Speicher von rund 970 auf 1.028 MiB, nach dem Aufwärmen weitgehend stabil. Handles von 1.879 auf 2.001. | Kurzzeitbeobachtung. Keine Aussage über dauerhafte Ressourcenfreiheit. |
 | Ein Kaltstart ohne vorherigen WaveLab-Prozess | Aktivierung nach 1.920 ms, bereit nach insgesamt 6.001 ms. Erste Abfrage negativ, zweite positiv bei 1 s Pause. | Eine Stichprobe. Die Zeiten sind kumulativ. Der erste Aufruf kann selbst blockieren. |
 | Geplanter Langzeittest | Nach zwei von 180 Runden auf Benutzerwunsch beendet. | **Drei-Stunden-Abnahme offen.** Der Abbruch ist weder ein bestandener Test noch der Nachweis eines Absturzes. |
+| Vorlauf der Lastprobe | Abgebrochen, WaveLab meldete sich noch nicht bereit. | Zu frühe Bereitschaftsprüfung ist naheliegend, die Ursache ist nicht abschließend bewiesen. |
 
 Die Lastprobe markiert eine Ausgabe zunächst nur als `candidate`. Für diese Konzeption wurden die 50 vorhandenen Ausgabedateien separat anhand ihrer RIFF-Struktur geprüft. In allen Fällen stimmten Zuordnung, Markerlabels, Montagewerte, verschachtelte Daten, Unicode einschließlich Emoji, Anführungszeichen, Rückstrich, Testfehler und das zusätzliche Feld mit 2.048 Zeichen `x`. Der p95 entspricht dem 48. aufsteigend sortierten Wert. Das ist ein Nachweis für genau diese Nutzdaten und dieses Preset.
+
+### Befunde auf macOS
+
+Kurztest am 30.12.2026 mit WaveLab 13.0.40 und Wegwerfdateien, ohne Montage.
+
+| Versuch | Ergebnis | Aussagegrenze |
+|---|---|---|
+| Externe Schnittstelle | Kein AppleScript-Wörterbuch vorhanden. Eine mit COM vergleichbare, dokumentierte Schnittstelle wurde nicht gefunden. | Kein Beweis, dass es keine gibt. URL-Schemas, Kommandozeile und MIDI sind nicht qualifiziert. |
+| Skript von außen | `open -a` öffnet eine Skriptdatei, führt sie aber nicht aus. Ausgeführt wurde sie durch einen simulierten Klick auf „Execute Script“ nach Bildposition. | Weg über die Oberfläche, kein unterstützter Aufrufvertrag. Tastenkürzel offen. |
+| Rückkanal | JSON mit Zufallskennung stand nach dem Speichern über das Menü im Markerkommentar der Hilfs-WAV. | Ein Einzelfall. Die Skripthilfe nennt keinen Speicherbefehl. `render` übernahm die Marker nicht. |
+| Skriptfehler | Ein nicht abgefangener Fehler öffnet ein Fenster, das WaveLab blockiert. | Fehler müssen in der Vorlage selbst abgefangen werden. |
+
+**Einordnung:** Der technische Durchgriff ist einmal gezeigt. Er erfüllt die Vorgabe einer dokumentierten, autorisierten Schnittstelle nicht. macOS bleibt für die Steuerung bis zu einem eigenen GO gesperrt.
 
 ### Drei wichtige Unterschiede zwischen Dokumentation und Betrieb
 
@@ -47,37 +66,59 @@ Die Lastprobe markiert eine Ausgabe zunächst nur als `candidate`. Für diese Ko
 
 | Komponente | Aufgabe | Darf ausdrücklich nicht |
 |---|---|---|
-| Codex mit lokalem MCP-Client | Werkzeug auswählen, Wirkung erklären, erforderliche Zustimmung einholen | Skripttext oder Freigaben aus Dokumentinhalten ableiten |
-| Lokaler MCP-Server über STDIO | Protokoll aushandeln, Eingaben und Berechtigungen prüfen, Aufträge und Ergebnisse zuordnen | Direkt auf beliebigen Anfragethreads mit WaveLab sprechen |
+| Codex, Claude oder ein anderer zugelassener MCP-Client | Werkzeug auswählen, Wirkung erklären, erforderliche Zustimmung einholen | Skripttext oder Freigaben aus Dokumentinhalten ableiten |
+| STDIO-Adapter, einer je Client | MCP aushandeln, Eingabeschema prüfen, sich an der Bridge ausweisen, Aufträge und Ergebnisse weiterreichen | WaveLab ansprechen, eine eigene Warteschlange führen, Freigaben erteilen |
+| Bridge-App | Clients autorisieren, Berechtigungen durchsetzen, Status anzeigen, Lebenszyklus verwalten. Alle folgenden Komponenten laufen in ihr. | Von außerhalb des Rechners erreichbar sein, Skripte, Shell-Befehle oder COM-Aufrufe generisch weiterleiten |
 | Sitzungsverwaltung und Warteschlange | Exklusivbesitz, Ablaufzeiten, Zustandswechsel und offene Vorgänge verwalten | Eine blockierte Sitzung durch einen zweiten Besitzer ersetzen |
-| Ein COM-Worker | Alle COM-Objekte erzeugen, aufrufen und freigeben. Bereitschaft prüfen und fest vorgegebene Operationen ausführen | COM-Referenzen mit anderen Threads oder Clients teilen |
+| Plattformadapter Windows mit einem COM-Worker | Alle COM-Objekte erzeugen, aufrufen und freigeben. Bereitschaft prüfen und fest vorgegebene Operationen ausführen | COM-Referenzen mit anderen Threads oder Clients teilen |
+| Plattformadapter macOS | Bis zu einem GO nur Diagnose mit Sperrgrund | Klicks oder Tastendrücke als Ersatz für eine fehlende Schnittstelle verwenden, solange dieser Weg nicht ausdrücklich zugelassen ist |
 | Interner Skriptadapter | Ausschließlich freigegebene Vorlagen mit typisierten Daten für die konkrete WaveLab-Version verwenden | Frei übermittelte Befehle, Methoden, Dateipfade zu Skripten oder dynamische Auswertung zulassen |
 | Ergebnisprüfung und lokales Journal | Antwortdatei dekodieren, Kontext und Wirkung prüfen, Status und erforderliche Aufräumarbeiten festhalten | Fehlende Antworten in Erfolg umdeuten oder unbearbeitete Markertexte als Anweisungen verwenden |
 
-**ADR 01 – Lokaler Transport.** Ein zugelassener Client startet die benutzerspezifische Anwendung über die unterstützte STDIO-Integration. Standardausgabe ist ausschließlich für MCP reserviert. Begrenzte, bereinigte Diagnosen laufen über den Fehlerkanal. Kein Netzwerkdienst, kein separat erreichbarer universeller Broker. Die MCP-Version und die unterstützten Fähigkeiten werden mit dem Client ausgehandelt. Der Verbindungsaufbau darf weder WaveLab starten noch ein Dokument öffnen.
+**ADR 01 – Lokaler Transport in zwei Stufen.** Ein zugelassener Client startet seinen STDIO-Adapter über die unterstützte MCP-Integration. Standardausgabe ist ausschließlich für MCP reserviert. Begrenzte, bereinigte Diagnosen laufen über den Fehlerkanal. Der Adapter verbindet sich mit der Bridge unter `127.0.0.1:7730`. MCP-Version und Fähigkeiten werden mit dem Client ausgehandelt, die Version des Bridge-Protokolls zwischen Adapter und Bridge. Passen sie nicht zusammen, folgt `protocol_mismatch`. Weder Verbindungsaufbau noch Diagnose dürfen WaveLab starten oder ein Dokument öffnen.
 
-**ADR 02 – Ein Besitzer pro Benutzer und interaktiver Sitzung.** Mehrere STDIO-Prozesse sind etwa bei Codex und Claude möglich. In Version 1 beansprucht nur ein Prozess die WaveLab-Sitzung. Die Sperre gilt pro Benutzer, Windows-Sitzung und WaveLab-Zielversion, unabhängig vom Client. Ein zweiter Prozess meldet `session_in_use`, ohne COM zu aktivieren. Eine verlassene Prozesssperre, ein abgelaufener Besitznachweis oder eine andere Prozessstartzeit erzwingen die Wiederprüfung offener Vorgänge. Eine abgelaufene Frist allein erlaubt keine Übernahme. Diese Sperre bindet weder manuelle Bedienung noch fremde Automatisierung.
+- **Bindung:** nur `127.0.0.1`, keine Wildcard-, LAN- oder IPv6-Bindung und keine Firewalländerung. Ist der Port belegt, meldet die Bridge `port_in_use` und startet keinen Listener. Sie weicht nicht auf einen anderen Port aus. Port 7720 des Cubase MCP bleibt unberührt.
+- **Vertrag:** begrenzte, typisierte und versionierte Nachrichten mit fester Höchstgröße. Kein HTTP. Unbekannte Nachrichten beenden die Verbindung.
+- **Bridge nicht gestartet:** Der Adapter meldet `bridge_not_running`. Er startet die App nicht selbst (Vorschlag).
+
+**ADR 02 – Eine Bridge als einziger Besitzer.** Die Bridge läuft unabhängig von Codex und Claude und besitzt die WaveLab-Sitzung. Alle Adapter teilen sich diesen Besitz, ein zweiter Client wird nicht abgewiesen. Eine zweite Bridge für denselben Benutzer, dieselbe Anmeldesitzung und dieselbe WaveLab-Zielversion meldet `session_in_use`, ohne WaveLab anzusprechen. Unter Windows sichert ein benannter Mutex den Besitz, ohne Ablauffristen. Ob gearbeitet werden darf, entscheidet das Journal (ADR 06). Da der Port je Rechner nur einmal existiert, kann auch nur eine Anmeldesitzung gleichzeitig eine Bridge betreiben. Eine weitere erhält `port_in_use` und übernimmt nichts. Der Besitz bindet weder manuelle Bedienung noch fremde Automatisierung.
 
 **ADR 03 – Serielle Ausführung.** Ein dedizierter STA-Thread mit Nachrichtenschleife ist eine zu validierende Windows-Designannahme. Er hält den exklusiven Zugriff vom Vorabgleich bis zur Ergebnisprüfung und zum sicheren Abschluss. Alle COM-Zugriffe einschließlich Bereitschaftsprüfungen werden dort eingeordnet. Ein zweiter Thread darf einen blockierenden Aufruf beobachten, aber keinen Ersatzaufruf starten. Ein möglicher späterer separater Worker-Prozess müsste denselben Exklusivbesitz und dieselben Wiederanlaufregeln einhalten.
 
-**ADR 04 – Begrenzte Warteschlange.** Als Startwerte für den Pilotversuch gelten 16 wartende Aufträge, FIFO und 30 s maximale Wartezeit. Überlast ergibt `queue_full`, Fristablauf vor Beginn `expired_before_dispatch`. Eine Freigabe wird außerhalb der Warteschlange eingeholt und unmittelbar vor der Ausführung erneut geprüft. Veraltete Pläne werden verworfen. Lokale Statusauskünfte dürfen den letzten bekannten Zustand mit Zeitstempel melden. Sie dürfen ihn nicht als frischen WaveLab-Befund darstellen.
+**ADR 04 – Begrenzte Warteschlange.** Es gibt genau eine Warteschlange in der Bridge, FIFO nach Annahme und über alle Clients. Als Startwerte gelten **vorgeschlagene** vier wartende Aufträge und 20 s maximale Wartezeit. Der laufende Auftrag zählt nicht mit. Aufträge werden nur in `ready` und `busy` angenommen, sonst folgt sofort `not_ready`. Diagnose läuft nie über die Warteschlange. Ob ein einzelner Client alle Plätze belegen darf, ist offen. Überlast ergibt `queue_full`, Fristablauf vor Beginn `expired_before_dispatch`. Eine Freigabe wird außerhalb der Warteschlange eingeholt und unmittelbar vor der Ausführung erneut geprüft. Veraltete Pläne werden verworfen. Lokale Statusauskünfte dürfen den letzten bekannten Zustand mit Zeitstempel melden. Sie dürfen ihn nicht als frischen WaveLab-Befund darstellen.
 
 **ADR 05 – Kleinster Rückkanal je Aufgabe.** Ein direktes COM-Ergebnis genügt etwa für die Bereitschaft. Für strukturierte Skriptdaten dient zunächst die kontrollierte WAV-Datei aus Abschnitt 6. Ein später dokumentierter direkter Rückkanal wäre vorzuziehen, sofern er dieselben Prüfungen besteht. Das Logfenster ist optional und kann Meldungen ignorieren. Es taugt nicht als verbindlicher Rückkanal.
+
+**ADR 06 – Wiederanlaufsperre vor jeder WaveLab-Arbeit.** Vor jeder Aktivierung, Bereitschaftsprüfung und Skriptausführung schreibt die Bridge die Absicht mit Auftrag und Wirkungsklasse dauerhaft ins Journal. Findet sie beim Start einen offenen Eintrag oder ein unlesbares Journal, bleibt WaveLab unangetastet und nur die Diagnose antwortet.
+
+- Drei Fälle sind zu unterscheiden: nachweislicher Erststart, fehlendes Journal trotz früherer Nutzung, unlesbares Journal. Die letzten beiden sperren. Lässt sich ein Erststart nicht nachweisen, gilt die Sperre.
+- Die Sperre endet nur, wenn das Ende des Vorgängers belegt ist: Der verzeichnete WaveLab-Prozess wurde regulär beendet, und kein anderer läuft in der Sitzung. Eine Ausgabedatei, eine abgelaufene Frist, eine bloße Bestätigung oder ein Neustart des Rechners genügen nicht.
+- Der Benutzer löst die Prüfung in der Bridge-App aus. Kein MCP-Werkzeug kann die Sperre aufheben.
+- Danach gilt eine neue Sitzungsgeneration. Der alte Auftrag bleibt `outcome_unknown` und wird nie wiederholt.
+
+**ADR 07 – Bridge-App und Oberfläche.** Die App ist ohne Client startbar und zeigt in Fenster und Tray oder Menüleiste Verbindung, Versionen, Warteschlange, letzten Fehler und offene Vorgänge. Beim Beenden nimmt sie keine Aufträge mehr an, hält offene Absichten im Journal und lässt WaveLab geöffnet. Verbindungsversuche sind begrenzt, unklare Änderungen werden dabei nie wiederholt. Das WaveLab-Icon stammt ausschließlich aus der lokalen Installation, soweit rechtlich zulässig, sonst erscheint ein neutrales Symbol. Steinberg-Symbole gehören weder ins Repository noch ins Paket. Die App darf nicht wie ein Steinberg-Produkt wirken.
 
 ## 4. Berechtigungen und Zielbindung
 
 ### Host und Transport
 
-Die untersuchte Codex-Shell lief mit Low Integrity (RID 4096). Bei fünf COM-Objekten trat `E_ACCESSDENIED` auf. Die reguläre PowerShell, WaveLab und die beobachteten Cubase-MCP-STDIO-Prozesse samt Codex-Elternprozess liefen im untersuchten Benutzerkontext mit Medium Integrity (RID 8192, Sitzung 1). Diese Beobachtung belegt weder die alleinige Fehlerursache noch die künftige Zugriffsberechtigung.
+**Loopback ist keine Autorisierung.** Jedes lokale Programm kann den Port erreichen. Deshalb weisen sich Adapter und Bridge gegenseitig aus, bevor ein Auftrag angenommen wird und bevor WaveLab berührt wird.
+
+- **Verfahren (Vorschlag):** Die Bridge erzeugt je Start ein zufälliges Geheimnis in einer Datei, die nur der angemeldete Benutzer lesen kann. Beide Seiten belegen dessen Kenntnis mit einer Prüfsumme über frische Zufallswerte. Das Geheimnis selbst wird nie übertragen. So erkennt der Adapter auch ein fremdes Programm auf Port 7730.
+- **Ablage:** kein Geheimnis in Kommandozeile, Umgebungsvariablen, Protokollen, Fehlermeldungen oder MCP-Antworten.
+- **Schutzgrenze:** Abgewehrt werden andere Benutzer, zufällige Verbindungen, Webseiten im Browser und veraltete Sitzungen. Ein Schadprogramm mit den Rechten desselben Benutzers kann die Datei lesen und wird dadurch nicht abgewehrt.
+- **Keine Rechteausweitung:** Ein Prozess mit niedriger Integritätsstufe oder in einer Sandbox darf über die Bridge keinen Zugriff erhalten, den er direkt nicht hat. Das ist vor der Freigabe nachzuweisen.
+
+Die folgenden Beobachtungen betreffen Windows. Die untersuchte Codex-Shell lief mit Low Integrity (RID 4096). Bei fünf COM-Objekten trat `E_ACCESSDENIED` auf. Die reguläre PowerShell, WaveLab und die beobachteten Cubase-MCP-STDIO-Prozesse samt Codex-Elternprozess liefen im untersuchten Benutzerkontext mit Medium Integrity (RID 8192, Sitzung 1). Diese Beobachtung belegt weder die alleinige Fehlerursache noch die künftige Zugriffsberechtigung.
 
 Die Integration erfolgt über die offiziellen MCP-Einstellungen oder `config.toml` [O]. Der Client kann mit `enabled_tools` und `disabled_tools` die Auswahl eingrenzen. `default_tools_approval_mode` und das werkzeugspezifische `approval_mode` steuern die Rückfrage. `startup_timeout_sec` betrifft den Serverstart, `tool_timeout_sec` den Werkzeugaufruf. Die innere Frist muss Zeit für eine geordnete Rückmeldung vor dem Clientabbruch lassen.
 
-**Der erste Nachweis erfolgt im tatsächlichen Host.** Bei Zugriffsverweigerung endet der Versuch mit einer Diagnose. Keine erhöhten Rechte, keine Änderung von Registry, Sandbox, UAC, DCOM oder Systemrichtlinien. Ein erfolgreicher PowerShell-Test ersetzt den Hosttest nicht.
+**Der erste Nachweis erfolgt im tatsächlichen Host.** Das ist die vom Benutzer gestartete Bridge, angesprochen durch den Adapter aus dem echten Client. Bei Zugriffsverweigerung endet der Versuch mit einer Diagnose. Keine erhöhten Rechte, keine Änderung von Registry, Sandbox, UAC, DCOM oder Systemrichtlinien. Ein erfolgreicher PowerShell-Test ersetzt den Hosttest nicht.
 
 | Berechtigung | Zulässige Wirkung | Voraussetzung |
 |---|---|---|
 | Diagnose | Version, Funktionsumfang und letzter Status | Keine COM-Aktivierung |
-| Verbindung | Bereitschaft prüfen, dabei möglicherweise WaveLab starten | Erlaubnis zum Programmstart oder nachgewiesener Anschluss ohne Start. Fehlt beides, abbrechen. |
+| Verbindung | Bereitschaft prüfen, dabei möglicherweise WaveLab starten | Erlaubnis zum Programmstart oder nachgewiesener Anschluss ohne Start. Fehlt beides, vor jeder Aktivierung abbrechen, auch wenn WaveLab bereits läuft. Eine Prozessprüfung mit nachträglichem Vergleich genügt nicht. |
 | Montage lesen | Bestimmte Testmontage inspizieren, private Hilfsdateien erzeugen und entfernen | Freigabe des Testbereichs und der möglichen Fokuswechsel. Keine Änderung der Nutzdaten. |
 | Montage ändern | Eine freigegebene Operation im Arbeitsspeicher | Bestätigter Plan, eindeutige Zielbindung und Rücklesen |
 | Export | Neue Datei im freigegebenen Zielbereich | Separate Freigabe für Ziel, Format, Master-Preset und Umfang. Bestehende Dateien bleiben erhalten. |
@@ -85,9 +126,13 @@ Die Integration erfolgt über die offiziellen MCP-Einstellungen oder `config.tom
 
 Die Bestätigung bindet Operation, Objekt, Ausgangs- und Zielwerte, betroffene Dateien, Nebenwirkungen, Sitzung und Gültigkeitsfrist. Ein Modellargument wie `confirmed: true` genügt nicht. Der Client muss die betreffende Werkzeugausführung vertrauenswürdig zur Freigabe vorlegen können. Andernfalls bleibt die Änderung deaktiviert. Ein Plan allein erteilt keine Berechtigung.
 
+**Schreiben bleibt gesperrt**, bis ein Freigabeweg im tatsächlichen Host nachgewiesen ist. Die Bridge muss die Freigabe selbst prüfen können. Weder Modell noch Adapter noch ein Werkzeugargument dürfen sie erzeugen. Eine Clienteinstellung wie `approve` genügt nicht. Ein Dialog in der Bridge-App ist ein möglicher Weg, aber weder erprobt noch beschlossen.
+
+`connect`, `carrier_selftest` und `montage_overview` werden nicht als nur-lesend gekennzeichnet. Sie können WaveLab starten, Hilfsdateien anlegen oder den Fokus wechseln.
+
 ### Dokumente, Clips und Eigentum
 
-- **Dokument.** Ein `document_ref` bindet Sitzungsgeneration, Dokumenttyp, genehmigten Ursprung und beobachtete Merkmale. Im Pilot sind nur eindeutig erzeugte Testkopien einschließlich der referenzierten Medien vorgesehen. Ein kopiertes `.mon` allein garantiert keine Isolation. Externe Verweise und geteilte Ressourcen sind vorab auszuschließen.
+- **Dokument.** Ein `document_ref` bindet Sitzungsgeneration, Dokumenttyp, genehmigten Ursprung und beobachtete Merkmale. Im Pilot sind nur eindeutig erzeugte Testkopien einschließlich der referenzierten Medien vorgesehen. Ein kopiertes `.mon` allein garantiert keine Isolation. Externe Verweise und geteilte Ressourcen sind vorab auszuschließen. Die Testmontage wird neu angelegt, alle Medien sind verzeichnet und mit Hash versehen, und Originale sind aus dem Testkontext nicht erreichbar. Bleibt ein Verweis ungeklärt, wird die Montage nicht geöffnet. Das gilt vor jedem Live-Versuch mit einer Montage.
 - **Identität.** Möglichst im selben Skript mit dem von `workspace.openMontage` erhaltenen Objekt arbeiten. Die genaue Bindung bei bereits geöffneten Dateien ist zu prüfen. Rate, Spurzahl, Kanalzahl und Clipmerkmale bilden einen Fingerabdruck. Zwei identische Kopien können dieselben Werte liefern. Dieser Vergleich ersetzt nie die eindeutige Zielbindung.
 - **Clip.** `clip_ref` gilt nur für eine Momentaufnahme. Native IDs gelten bis zur nachgewiesenen Stabilität nur im jeweiligen Skriptlauf. `clipWithName` liefert den ersten Treffer, `nextClip` garantiert keine zeitliche Reihenfolge. Bei Mehrdeutigkeit oder geänderter Zuordnung abbrechen.
 - **Konflikte.** Unmittelbar vor einer Änderung im selben Skript Ziel, erwartete Position, Größe, Name und betroffene Nachbarn prüfen. Wenn sich eine relevante manuelle Änderung nicht erkennen oder ausschließen lässt, bleibt die Aktion für diese Nutzung gesperrt.
@@ -96,13 +141,13 @@ Die Bestätigung bindet Operation, Objekt, Ausgangs- und Zielwerte, betroffene D
 
 ## 5. Fähigkeiten und Werkzeugumfang
 
-Die Werkzeugnamen sind **MCP-Entwürfe**. „Erprobt“ bezeichnet einen lokalen Teilnachweis, „dokumentiert“ den vorgesehenen Zugriff laut [A] oder [I]. Jede Freigabe setzt die zugehörigen Abnahmen in Abschnitt 9 voraus.
+Die Werkzeugnamen sind **MCP-Entwürfe**. „Erprobt“ bezeichnet einen lokalen Teilnachweis, „dokumentiert“ den vorgesehenen Zugriff laut [A] oder [I]. Jede Freigabe setzt die zugehörigen Abnahmen in Abschnitt 9 voraus. Die Tabelle beschreibt Windows. Unter macOS steht bis zu einem GO nur die Diagnose zur Verfügung.
 
 | Werkzeug oder Thema | WaveLab-Grundlage | Nachweis und Einordnung |
 |---|---|---|
 | `session_status`, `capabilities` | Serverseitiger Zustand und Versionsprofil | Basisumfang ohne COM, mit Alter des letzten Befunds |
 | `connect`, `check_ready` | `Application.IsReady` | Erprobt, auch ein Kaltstart. Zunächst nur im autorisierten Testhost. |
-| `carrier_selftest` | `InnerScript.Execute`, `activeWave.addMarker`, `AudioFile.Open/SaveAs/Close` | Rückweg erprobt. Eigentum, Abschluss und Fokus noch abzunehmen. |
+| `carrier_selftest` | `InnerScript.Execute`, `workspace.openWave`, `addMarker` auf dem geöffneten Objekt, `AudioFile.Open/SaveAs/Close`, `workspace.closeFile` | Rückweg mit `activeWave.addMarker` erprobt. Dieser Aufruf kann bei gescheitertem Öffnen ein fremdes Dokument treffen und ist im Produkt nicht zulässig. Objektbindung, Eigentum, Abschluss und Fokus noch abzunehmen. |
 | `montage_overview` | `workspace.openMontage`, `activateFile`, `numTracks`, `numChannels`, `firstClip`, `clipName/Position/Size` | Teilweise erprobt. Erste Leseoperation. Rate und Länge über `sampleRate` und `size` separat prüfen. |
 | `list_clips`, `inspect_clip` | `firstClip`, `nextClip`, Clipbeobachter | Erster Clip erprobt. Vollständige Enumeration, stabile Seiten und Mehrdeutigkeit noch zu prüfen. Zweite Lesestufe. |
 | `plan_clip_move`, `apply_clip_move`, `verify_change` | `moveClip`, `clipPosition` | Verschieben mit Rückstellung erprobt. Erste mögliche Schreibstufe ausschließlich an Testkopien, ohne Speichern. |
@@ -122,7 +167,7 @@ Der erste Pilot enthält nur lokale Diagnose, Verbindung, Selbsttest und minimal
 
 ### Ablauf eines Auftrags
 
-1. Der Server vergibt eine neue interne `request_id` und reserviert ein privates lokales Verzeichnis pro Versuch. Eingang, Skript und Ausgang haben eindeutige, serverseitig bestimmte Namen. Vorhandene Ausgänge, Pfadumleitungen, fremde Verzeichnisse und unzulässige Ziele führen zum Abbruch. Nur Daten aus einer kontrollierten Vorlage werden als Hilfs-WAV verwendet.
+1. Die Bridge, im Folgenden auch Server genannt, vergibt eine neue interne `request_id` und reserviert ein privates lokales Verzeichnis pro Versuch. Eingang, Skript und Ausgang haben eindeutige, serverseitig bestimmte Namen. Vorhandene Ausgänge, Pfadumleitungen, fremde Verzeichnisse und unzulässige Ziele führen zum Abbruch. Nur Daten aus einer kontrollierten Vorlage werden als Hilfs-WAV verwendet.
 2. Der Adapter prüft Versionsprofil, Formatpreset, Platz und Schreibbarkeit. Er bereitet die freigegebene Skriptvorlage mit streng typisierten, korrekt als Daten serialisierten Parametern vor. Keine freie Textersetzung in ausführbaren Anweisungen. Ein konkurrierender Austausch der Vorlage oder der Hilfsdateien muss ausgeschlossen sein.
 3. Vor Übergabe an WaveLab wird die Ausführungsabsicht lokal dauerhaft erfasst. Das interne Skript prüft das Ziel und bildet ein kleines Antwortobjekt. Ein abgefangener Fehler liefert Phase und begrenzten Fehlercode. Ein Fehler nach einer möglichen Änderung bleibt bis zum Abgleich ungeklärt. Die Nutzdaten werden vor Aktivierung des Trägers gewonnen.
 4. Das Skript öffnet und aktiviert den eigenen Träger. Vor dem ersten Marker muss die Bindung an genau diesen Träger sichergestellt sein. Ein fehlgeschlagenes Öffnen darf niemals einen Marker im zuvor aktiven Audiodokument erzeugen. Der Marker trägt ein festes Label und den serialisierten JSON-Kommentar.
@@ -144,8 +189,8 @@ Die folgenden Verträge beschreiben die gewünschte Oberfläche. Unbekannte Eing
 
 | Aufruf | Eingabe | Ergebnis oder Abbruch |
 |---|---|---|
-| `session_status` | Keine | Zustand, Alter, Sitzungsgeneration, Warteschlangentiefe, offene Konflikte |
-| `connect` | Start zulässig oder unerwünscht | Bereitschaft, beobachtete Version soweit verifizierbar, aktivierte Fähigkeiten oder konkreter Sperrgrund |
+| `session_status` | Keine | Zustand, Alter, Sitzungsgeneration, Warteschlangentiefe, offene Konflikte, Plattform und Version der Bridge |
+| `connect` | Start zulässig oder unerwünscht | Antwortet ohne Warten mit `connecting`, `ready` oder Sperrgrund. `check_ready` liefert danach den Stand, die beobachtete Version soweit verifizierbar und die aktivierten Fähigkeiten. |
 | `montage_overview` | Autorisierter Testverweis oder gültiger `document_ref` | Dokumentbezug, Momentaufnahme, vorhandene geprüfte Felder, Zeitbasis und Nebenwirkungen |
 | `list_clips` | Dokument, Snapshot, optional undurchsichtiger Seitenverweis | Clipverweise, Namen, Start und Länge in Samples, Fortsetzung oder `snapshot_stale` |
 | `plan_clip_move` | Dokument, Snapshot, Clip, erwartete und gewünschte Position in Samples | Befristete `plan_id`, Vorher/Nachher, Konflikte und Persistenzumfang |
@@ -166,40 +211,63 @@ Normalweg von `disconnected` über `connecting` und `ready` nach `busy` und zur�
 |---|---|
 | Start oder `IsReady = false` | Beim autorisierten Start begrenzt abfragen. Ausgangswerte aus dem Versuch sind 1 s Pause und 90 s Bereitschaftsfrist. Zusätzlich Gesamtfrist einschließlich COM-Aktivierung überwachen. |
 | Abbruch vor Übergabe | Auftrag entfernen, `not_dispatched` melden. Bereits erstellte eigene Hilfsdateien sicher aufräumen. |
-| Blockierter Aufruf, Clientverlust oder Abbruch nach Übergabe | `outcome_unknown` im Journal. Keine zweite Ausführung, keine erzwungene Prozessbeendigung. Eine Frist beendet keinen bereits laufenden COM-Aufruf. Späte Ergebnisse nur im zugehörigen Abgleich berücksichtigen. |
+| Adapter oder Client endet nach Übergabe | Die Bridge führt den Auftrag zu Ende, prüft ihn und hält das Ergebnis unter seiner Kennung abrufbar. Keine Wiederholung durch den nächsten Client. |
+| Bridge nicht erreichbar, Port belegt oder Ausweis ungültig | `bridge_not_running`, `port_in_use` oder `client_not_authorized`. Kein Ausweichen auf direkten COM-Zugriff durch den Adapter. |
+| Blockierter Aufruf oder Abbruch nach Übergabe | `outcome_unknown` im Journal. Keine zweite Ausführung, keine erzwungene Prozessbeendigung. Eine Frist beendet keinen bereits laufenden COM-Aufruf. Späte Ergebnisse nur im zugehörigen Abgleich berücksichtigen. |
 | `Execute = false`, Ausnahme, fehlende oder ungültige Antwort | Phase und mögliche Teilwirkung prüfen. Nur bei nachweislich ausgebliebener Änderung eindeutigen Fehlschlag melden. Sonst Abgleich verlangen. |
 | Abweichendes Ziel oder falscher Rücklesewert | Vor Ausführung `conflict`, nach Ausführung `verification_failed` mit beobachteten Werten und Sperre. Keine automatische Gegenbewegung und kein blindes Undo. |
 | `RPC_E_DISCONNECTED` | Alte Referenzen aufgeben, Sitzungsgeneration wechseln, alle Pläne und Verweise verwerfen. Im Versuch half eine frische Sitzung nach regulärem Beenden, gegebenenfalls mit Neustart durch den Benutzer. Offene Änderungen zuerst abgleichen. |
 | Hostende oder Absturz | Neue Aufträge stoppen, offene Zustände sichern, COM-Referenzen geordnet freigeben, WaveLab geöffnet lassen. Beim nächsten Start vor der Freigabe das Journal auf unvollständige Vorgänge prüfen. |
 
+Bei einem Absturz oder blockierten Aufruf ist eine geordnete Freigabe nicht zugesichert. Dann gelten allein die vorab geschriebenen Journaldaten und ADR 06.
+
+**Fehlervertrag.** Alle Codes stehen in einem geschlossenen Katalog mit Phase, möglicher Wirkung, Sperrumfang und zulässiger Wiederholung. Wirkungsklassen sind keine, nur Hilfsdokument, Montage und Datei. Ein unbekannter Plattformfehler gilt als `outcome_unknown`. Ein vermuteter modaler Dialog wird als eigener Zustand gemeldet und nie automatisch geschlossen.
+
+**Fristen (Vorschlag).** Die Teilfristen und der Puffer dürfen zusammen die Frist des Clients nicht überschreiten.
+
+| Frist | Vorschlag |
+|---|---|
+| Aufruf durch den Client | 60 s |
+| Antwort von Diagnose, `connect` und `check_ready` | 5 s |
+| Warten in der Warteschlange | 20 s |
+| Ausführung bis zur Rückkehr des letzten Plattformaufrufs | 20 s |
+| Prüfung, Rücklesen und Aufräumen, auch mit weiteren Plattformaufrufen | 10 s |
+| Puffer | 10 s |
+| Gesamtstart einschließlich Aktivierung und Bereitschaft | 120 s, asynchron über `check_ready` |
+
 Das lokale Journal enthält nur notwendige Metadaten, Phasen, Vergleichswerte, Zeitstempel, Fehlerklasse und Zuordnung eigener Artefakte. Keine vollständigen Skripte, Audiodaten oder Markertexte im normalen Protokoll. Vor einer Änderung muss das Journal beschreibbar sein. Beim Abgleich die Zielidentität erneut herstellen und tatsächliche Werte mit Vorher und Soll vergleichen. Ein passender Endwert zeigt den gegenwärtigen Zustand, beweist aber bei fremden Eingriffen keine Urheberschaft. Ist ein sicherer Abgleich unmöglich, bleiben die Unsicherheit und die Sperre sichtbar. Ein neuer Auftrag erfordert dann eine bewusste Entscheidung nach manueller Prüfung.
 
 ## 9. Abnahme und Freigabestufen
 
-Alle Zahlen in diesem Abschnitt sind **vorgeschlagene Abnahmewerte** für das Windows-Testsystem. Sie beschreiben ausstehende Tests. Jede Stufe setzt die vorherige voraus. Die Testumgebung enthält ausschließlich entbehrliche Dokumente und Medien. Für jeden Durchlauf werden Build, Hostversion, Presetprofil, Eingabestand, beobachteter Zustand und Abweichungen protokolliert.
+Alle Zahlen in diesem Abschnitt sind **vorgeschlagene Abnahmewerte**. Sie beschreiben ausstehende Tests. Jede Stufe wird je Plattform und Fähigkeit einzeln abgenommen. Ein Windows-Nachweis zählt nicht für macOS. Jede Stufe setzt die vorherige voraus. Die Testumgebung enthält ausschließlich entbehrliche Dokumente und Medien. Für jeden Durchlauf werden Build, Hostversion, Presetprofil, Eingabestand, beobachteter Zustand und Abweichungen protokolliert.
 
 | Stufe | Versuch und messbares Freigabekriterium | NO-GO |
 |---|---|---|
-| **G0 · Host und Besitz** | Im finalen STDIO-Host alle benötigten COM-Klassen und Signaturen prüfen. Zehn Starts aus vollständig beendetem Zustand und zehn warme Verbindungen. Alle innerhalb der vereinbarten Frist. Zweiter Client bleibt ohne COM-Zugriff. Startverbot und verweigerte Rechte gesondert prüfen. | Rechteänderung nötig, unerwarteter Start, unklare Zielinstanz, konkurrierender Besitzer oder ungültiger Versionsvertrag |
+| **GB · Bridge und Transport** (ohne WaveLab) | Bindung ausschließlich an `127.0.0.1:7730` unter Windows und macOS nachweisen. Port künstlich belegen. Fehlender, falscher, veralteter und wiederverwendeter Ausweis, falsches Protokoll und übergroße Nachricht. Fremdes Programm auf dem Port. Zwei Clients gleichzeitig: eine Warteschlange, ein Besitzer. Absturz an jeder Journalgrenze sowie fehlendes und unlesbares Journal. In allen Fällen null WaveLab-Aktivierungen. | Erreichbarkeit von außen, Ausweichport, angenommener unberechtigter Client, Geheimnis in Protokollen, Rechteausweitung oder Arbeit trotz offener Absicht |
+| **G0 · Host und Besitz** | In der Bridge, angesprochen aus dem echten Client, alle benötigten COM-Klassen und Signaturen prüfen. Zehn Starts aus vollständig beendetem Zustand. Je zehn warme Verbindungen zu einer von Hand und einer durch COM gestarteten Instanz. Alle innerhalb der vereinbarten Frist. Eine zweite Bridge bleibt ohne COM-Zugriff. Startverbot je zehnmal mit und ohne laufendes WaveLab: null Starts. Verweigerte Rechte gesondert prüfen. | Rechteänderung nötig, unerwarteter Start, unklare Zielinstanz, konkurrierender Besitzer oder ungültiger Versionsvertrag |
 | **G1 · Lesesicherheit und Rückweg** | Mindestens 100 vollständige Lesezyklen über MCP. Zwei gleichartige Montagen, offene ungespeicherte Audiodatei, wechselnder Fokus, fehlender Eingang, fehlendes oder geändertes Preset. Null Marker in Nutzerdokumenten, null unbeabsichtigte Änderungen oder Schließungen. Nur vereinbarte Fokuswechsel. Keine offenen Hilfsdokumente nach normalem Abschluss. | Identität des Ziels oder Trägers unklar, ungewollter Fokusverlust, Speicherdialog, ungeprüfte Nebenwirkung, unerklärte Restdatei |
 | **G2 · Protokoll und Datenintegrität** | Positive und negative Testreihe für gültiges JSON, Unicode, Trennfolgen, Grenzgröße ±1 Byte, verkürzte RIFF-Chunks, falsche Längen, Padding, abweichende IDs, doppelte Marker, alte oder verspätete Dateien, unbekannte Schemaversion. Alle gültigen Fälle vollständig, alle ungültigen Fälle sicher verworfen. | Ein falsch positiver Erfolg, eine Verwechslung oder stille Kürzung |
-| **G3 · Warteschlange und Ausfälle** | Vier gleichzeitige Anfragereihen mit je 60 gemischten Status- und Leseaufträgen im Besitzerprozess. Überlast, Abbruch, Clientende, verlorene Sperre, blockiertes COM, Neustart und Absturz vor und nach Übergabe simulieren. Maximal ein aktiver COM-Auftrag, jeder Auftrag nachvollziehbar abgeschlossen oder als offen markiert. | Zweite Ausführung, verwaiste Freigabe, nicht zuordenbare Antwort, Übernahme trotz laufender Arbeit |
+| **G3 · Warteschlange und Ausfälle** | Vier gleichzeitige Anfragereihen mit je 60 gemischten Status- und Leseaufträgen aus mindestens zwei Clients über dieselbe Bridge. Überlast, Abbruch, Clientende, verlorene Sperre, blockiertes COM, Neustart und Absturz vor und nach Übergabe simulieren. Maximal ein aktiver COM-Auftrag, jeder Auftrag nachvollziehbar abgeschlossen oder als offen markiert. | Zweite Ausführung, verwaiste Freigabe, nicht zuordenbare Antwort, Übernahme trotz laufender Arbeit |
 | **G4 · Dauerbetrieb** | Mindestens drei zusammenhängende Stunden **und** mindestens 180 vollständige geprüfte Runden. Laufzeit, p50/p95/Maximum, Wartezeiten, Handles, privaten Speicher, Hilfsdateien und offene Tabs getrennt messen. Nach 15 min Aufwärmen Messfenster vergleichen. Als Startkriterium höchstens 10 % Anstieg der Medianwerte für Speicher und Handles zwischen erstem und letztem 15-min-Fenster nach Aufwärmen und kein fortlaufender unerklärter Anstieg. | Abgebrochener Lauf, Crash, Hänger, falsche Daten, unkontrolliertes Ressourcenwachstum oder offene Fehler |
 | **G5 · Einzeländerung** | Erst an Testkopien. Mindestens 30 bestätigte Verschiebungen mit frischem unabhängigen Rücklesen. Zusätzlich doppelte Operations-ID, zwei konkurrierende Pläne, manuelles Verschieben, Tabwechsel, gleichnamige Clips, falsche Freigabe und Abbruch unmittelbar nach Änderung. Nur eine Wirkung pro Auftrag. Vergleich von Clip, Nachbarn, Quelldateien und gespeichertem Montagezustand. | Falsches Objekt, fremde Änderung überschrieben, fehlende Bestätigung, unbelegte Erfolgsmeldung oder automatische Wiederholung bei unklarem Ausgang |
 | **G6 · Persistenz und Export** | Je Funktion gesondert. Neue Zielnamen, unbeschreibbares Ziel, vorhandene Datei, belegte Datei, fehlendes Plug-in und falsches Preset testen. Ausgabe unabhängig öffnen, Format, Kanäle, Rate, Dauer, erwartetes Signal und erforderliche Metadaten kontrollieren. Originalmedien vor und nach dem Lauf vergleichen. | Überschreiben, unklare Master-Section-Wirkung, fehlende Ausgabekontrolle oder nicht belegbare Speicherfunktion |
 
 Bei G1 und G5 reichen Dateivergleiche allein nicht aus. Auch im Speicher befindliche Änderungen, Auswahl, aktiver Tab und Änderungskennzeichen sind während der Abnahme unabhängig zu beobachten. Kann eine unverzichtbare Eigenschaft im späteren Betrieb nicht abgesichert werden, bleibt die betreffende Funktion auch nach gelungenen Einzeltests gesperrt.
 
+Die Prüfregeln des Rückkanals aus G2 werden zuerst ohne WaveLab abgenommen, bevor Lesezyklen für G1 zählen. Das ist keine vorgezogene Pilotfreigabe. Bei neuen Messungen wird der Hash des verwendeten Skripts festgehalten.
+
+**macOS-Machbarkeit.** Vor jeder macOS-Steuerung steht ein eigener Versuch mit GO oder NO-GO. Er muss einen zugelassenen Aufrufweg, den Nachweis der Ausführung, einen überprüfbaren Rückweg und das Verhalten bei Fehlern zeigen. Ohne GO bleibt es unter macOS bei Bridge, Anzeige und Diagnose.
+
 ### Rollout
 
-1. **Technische Erprobung nach eigenem Auftrag.** G0 bis G2 mit isolierten Testdaten. Bei nicht beherrschbarem Fokus- oder Identitätsproblem endet der Umfang bei lokalem Status und sicher geprüften direkten COM-Funktionen.
+1. **Technische Erprobung nach eigenem Auftrag.** Zuerst GB und der Offline-Teil von G2, danach G0 bis G2 mit isolierten Testdaten. Bei nicht beherrschbarem Fokus- oder Identitätsproblem endet der Umfang bei lokalem Status und sicher geprüften direkten COM-Funktionen.
 2. **Lesepilot nach G3 und G4.** Erst die minimale Übersicht freigeben. Cliplisten separat gegen leere, große und mehrdeutige Montagen prüfen. Bei Regression die betroffene Fähigkeit sofort deaktivieren und offene Vorgänge erhalten.
 3. **Kontrollierte Bearbeitung nach G5.** Zunächst nur Verschieben in isolierten Kopien. Weitere Änderungen jeweils mit eigenem Vorher-/Nachher-Nachweis. Originale benötigen eine gesonderte Freigabe.
 4. **Export nach G6.** Erst eine vollständig spezifizierte Format-/Presetkombination. Für dauerhafte Montageänderungen bleibt ein belastbarer Speicher- und Wiederöffnungsnachweis erforderlich.
 
 ## 10. Paket, Wartung und offene Entscheidungen
 
-Vorgesehen ist ein lokal installiertes, signiertes Windows-Paket mit fest zugeordnetem Server, Versionsprofil, geprüften Vorlagen, Testträger und Prüfdaten. Die Zielarchitektur des Prozesses wird mit der gewählten COM-Anbindung validiert. Laufzeit und Sprache sind offen. Installation und Update erfolgen benutzerautorisiert außerhalb einer aktiven Sitzung. Das Paket registriert keine eigenen WaveLab-COM-Klassen und ändert keine Benutzerpresets.
+Vorgesehen ist je Plattform ein lokal installiertes, signiertes Paket mit Bridge-App, STDIO-Adapter, Versionsprofil, geprüften Vorlagen, Testträger und Prüfdaten. Die Zielarchitektur des Prozesses wird mit der gewählten COM-Anbindung validiert. Laufzeit und Sprache sind offen. Vorgeschlagen ist C# auf einer aktuellen .NET-LTS-Version, unter Windows als x64, mit plattformneutralem Kern und getrennten Adaptern. Die Wahl des Oberflächen-Frameworks für beide Plattformen ist gesondert zu prüfen. Installation und Update erfolgen benutzerautorisiert außerhalb einer aktiven Sitzung. Das Paket registriert keine eigenen WaveLab-COM-Klassen und ändert keine Benutzerpresets.
 
 Das Profil verbindet WaveLab-Build, COM-Vertrag, Skriptfunktionen, Rückkanalschema und geprüftes Formatpreset. Das Benutzerpreset ist eine eigene Abhängigkeit. Name allein belegt die Einstellungen nicht. Vor der Freigabe sind Identität und Verhalten mit einer bekannten Datei zu prüfen. Eine Änderung sperrt den betroffenen Kanal bis zum erneuten Selbsttest. Ein späteres Produktpreset braucht einen eindeutig benannten, vom Benutzer freigegebenen Einrichtungsweg.
 
@@ -207,7 +275,10 @@ Bei unbekanntem Build bleibt die Diagnose verfügbar. Neues Profil erst nach Kom
 
 | Offene Entscheidung | Benötigter Nachweis |
 |---|---|
-| Kann der vorgesehene Codex-Host COM regulär nutzen? | G0 im tatsächlich gestarteten Serverprozess |
+| Kann die Bridge COM regulär nutzen? | G0 in der tatsächlich gestarteten Bridge |
+| Trägt der Zugriffsschutz des lokalen Endpunkts? | GB auf beiden Plattformen, einschließlich Prozessen mit niedriger Integritätsstufe |
+| Welcher Steuerungsweg ist unter macOS zulässig? | Unterstützte Schnittstelle nachweisen oder ausdrücklich über einen Weg durch die Oberfläche entscheiden |
+| Gelten vier Warteplätze und die vorgeschlagenen Fristen? | Entscheidung vor Festlegung des Fehlervertrags, danach Messung in G3 |
 | Eignet sich der WAV-Kanal für interaktive Nutzung? | G1 mit geöffneten Dokumenten, Fokuswechsel und verifiziertem Aufräumen. Andernfalls Nutzung auf isolierte Tests beschränken. |
 | Welche Dokumente können zweifelsfrei gebunden werden? | Vergleich bereits geöffneter, doppelter und ähnlich benannter Dokumente einschließlich geänderter Inhalte im Speicher |
 | Welcher Eingriff ist als erster sinnvoll? | Nach G4 die Clipverschiebung gegen einen realistischen Arbeitsablauf auf einer Kopie bewerten. Keine allgemeine Schreibfreigabe. |
@@ -220,3 +291,18 @@ Bei unbekanntem Build bleibt die Diagnose verfügbar. Neues Profil erst nach Kom
 - **[O] OpenAI, [Model Context Protocol](https://learn.chatgpt.com/docs/extend/mcp)**. STDIO-Integration, Zeitlimits, Werkzeugauswahl und Freigabemodi.
 - **Lokale Versuche im Verzeichnis `wavelab-probe` (Testartefakte nicht Bestandteil dieses öffentlichen Repositorys)**. Skripte in `com-live-test-20261230-154524` und `json-probe-20261230-170854`, insbesondere `json-com.js`. Testablauf in `load-diagnostic.ps1`. Kurztest in `load-probe-20261230-180106-ef3307bb` mit `serial.csv`, vier Parallelprotokollen, `process.csv` und 50 Ausgabe-WAVs. Kaltstart und Teilversuch in `load-probe-20261230-181024-715e7908` mit `startup.json`, `startup-polls.csv` und zwei seriellen Einträgen.
 - **Sitzungsbefunde** zu Integritätsstufen, COM-Signatur, Presetverhalten, Verbindungsverlust und Tastenkürzeln stammen aus der Diagnose auf dem Windows-Testsystem. Sie sind lokal beobachtet und bei der Hostabnahme erneut zu prüfen. Die im Dokument vorgeschlagenen Werkzeugverträge, Grenzwerte und Freigabestufen sind Entwurfsentscheidungen.
+
+## 12. Änderungen gegenüber Fassung 1.0
+
+| Abschnitt | Änderung | Anlass |
+|---|---|---|
+| §1, §3 ADR 01, 02, 07 | Bridge-App mit STDIO-Adaptern und `127.0.0.1:7730` statt eines STDIO-Prozesses mit Alleinbesitz | Entscheidung zur Bridge-App |
+| §3 ADR 04 | Eine gemeinsame Warteschlange, Startwerte als Vorschlag gesenkt | Bridge-App, Architekturreview |
+| §3 ADR 06, §8 | Wiederanlaufsperre, Fehlervertrag und Fristen | Architektur-, QA- und Kreuzreview |
+| §4 | Ausweis gegenüber der Bridge, Startverbot, Medienisolation, Bedingungen für Schreibfreigaben | Bridge-App, Reviews |
+| §5 | Marker nur auf dem geöffneten Objekt statt auf `activeWave` | Architekturreview |
+| §2, §9 | macOS-Befunde und eigene Machbarkeitsprüfung, abgebrochener Vorlauf | Kurztest macOS, Testübergabe |
+| §9 | Stufe GB, G0 nach Startart getrennt, Offline-Teil von G2 vor G1 | Bridge-App, Reviews |
+| §10 | Pakete je Plattform, Sprachvorschlag, neue offene Entscheidungen | Erweiterter Umfang |
+
+Unverändert sind die Windows-Messwerte, der WAV-Rückkanal, die Dokument- und Clipregeln, die Werkzeugverträge für Clipänderungen sowie die Stufen G4 bis G6.
