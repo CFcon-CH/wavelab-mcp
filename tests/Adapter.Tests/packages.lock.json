@@ -195,7 +195,17 @@
       "adapter": {
         "type": "Project",
         "dependencies": {
-          "ModelContextProtocol": "[2.5.0, 2.5.0]"
+          "ModelContextProtocol": "[2.5.0, 2.5.0]",
+          "Transport": "[1.0.0, )"
+        }
+      },
+      "contracts": {
+        "type": "Project"
+      },
+      "transport": {
+        "type": "Project",
+        "dependencies": {
+          "Contracts": "[1.0.0, )"
         }
       },
       "ModelContextProtocol": {

@@ -53,6 +53,7 @@ public sealed class CoverageReportsTests
     [InlineData("no-source", "misassigned: module P")]
     [InlineData("wrong-source", "misassigned: P ->")]
     [InlineData("no-points", "incomplete: module P has no sequence points")]
+    [InlineData("empty-product-module", "incomplete: module P has no sequence points")]
     [InlineData("no-method", "incomplete: branch without method")]
     [InlineData("orphan-point", "incomplete: branch without method")]
     [InlineData("missing-attribute", "incomplete: missing offset")]
@@ -98,6 +99,13 @@ public sealed class CoverageReportsTests
                     Element("SequencePoint").Remove();
                     Attr("Summary", "numSequencePoints", 0);
                     Attr("Summary", "visitedSequencePoints", 0);
+                    break;
+                case "empty-product-module":
+                    Element("Files").RemoveNodes();
+                    Element("Classes").RemoveNodes();
+                    Attr("Summary", "numSequencePoints", 0);
+                    Attr("Summary", "visitedSequencePoints", 0);
+                    Attr("Summary", "numBranchPoints", 0);
                     break;
                 case "no-method": Element("Name").Remove(); break;
                 case "orphan-point":
