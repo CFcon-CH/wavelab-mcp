@@ -93,7 +93,11 @@ public static class Entry
         var runs = new Dictionary<string, Counts>(StringComparer.Ordinal);
         string control = Controls.Select(Environment.GetEnvironmentVariable("GATE_HEAD_REF") ?? "");
         foreach (string runner in Runners)
-            runs.Add(runner, ReadRunner(Path.Combine(inputs, $"gate-raw-{runner}"), inventory, all, revision, runner, control));
+        {
+            var runnerCounts = ReadRunner(Path.Combine(inputs, $"gate-raw-{runner}"), inventory, all, revision, runner, control);
+            runs.Add(runner, runnerCounts);
+            Write(Path.Combine(evidence, $"raw-counters-{runner}.json"), new { revision, runner, counts = runnerCounts });
+        }
         var counts = all.Count();
         var files = inventory.Where(p => !p.Test).Select(p => new
         {

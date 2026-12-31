@@ -54,9 +54,12 @@ public static class CoverageReports
         if (new FileInfo(report).Length == 0)
             throw new InvalidDataException($"coverage report empty: {Path.GetFileName(report)}");
         var xml = XDocument.Load(report);
-        var modules = xml.Root?.Element("Modules")?.Elements("Module").ToArray();
+        var root = xml.Element("CoverageSession");
+        var modules = root?.Element("Modules")?.Elements("Module").ToArray();
         if (modules is null || modules.Length == 0)
             throw new InvalidDataException("coverage report empty: no modules");
+        VerifySummary(root!, modules.SelectMany(module => module.Descendants("SequencePoint")).ToArray(),
+            modules.SelectMany(module => module.Descendants("BranchPoint")).ToArray());
         foreach (var module in modules)
             ReadModule(module, checkout, validationRoot ?? Directory.GetCurrentDirectory(), inventory, result);
     }
@@ -78,7 +81,6 @@ public static class CoverageReports
         var branches = module.Descendants("BranchPoint").ToArray();
         if (sequence.Length == 0)
             throw new InvalidDataException($"coverage report incomplete: module {name} has no sequence points");
-        VerifySummary(module, sequence, branches);
         foreach (var point in sequence)
             Add(point, "", files, lengths, result);
         foreach (var point in branches)
@@ -90,13 +92,13 @@ public static class CoverageReports
         }
     }
 
-    private static void VerifySummary(XElement module, XElement[] sequence, XElement[] branches)
+    private static void VerifySummary(XElement session, XElement[] sequence, XElement[] branches)
     {
-        var summary = module.Element("Summary") ?? throw new InvalidDataException("coverage report incomplete: missing summary");
+        var summary = session.Element("Summary") ?? throw new InvalidDataException("coverage report incomplete: missing summary");
         if ((int?)summary.Attribute("numSequencePoints") != sequence.Length || (int?)summary.Attribute("numBranchPoints") != branches.Length
             || (int?)summary.Attribute("visitedSequencePoints") != sequence.Count(Visited)
             || (int?)summary.Attribute("visitedBranchPoints") != branches.Count(Visited))
-            throw new InvalidDataException("coverage report incomplete: point counts disagree with module summary");
+            throw new InvalidDataException("coverage report incomplete: point counts disagree with session summary");
     }
 
     private static void Add(XElement point, string slot, Dictionary<string, string> files, Dictionary<string, int> lengths, CoverageData result)

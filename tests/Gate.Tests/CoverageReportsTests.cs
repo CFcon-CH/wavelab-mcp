@@ -47,8 +47,8 @@ public sealed class CoverageReportsTests
                 new XAttribute("fullPath", "/runner/repo/" + Source)));
             string report = Path.Combine(root.FullName, "coverage.opencover.xml");
             var xml = XElement.Parse("""
-                <CoverageSession><Modules><Module><ModuleName>P</ModuleName>
-                <Summary numSequencePoints="2" numBranchPoints="1" visitedSequencePoints="2" visitedBranchPoints="0" />
+                <CoverageSession><Summary numSequencePoints="2" numBranchPoints="1" visitedSequencePoints="2" visitedBranchPoints="0" />
+                <Modules><Module><ModuleName>P</ModuleName>
                 <Classes><Class><Methods><Method><Name>System.Void P::F()</Name><SequencePoints>
                 <SequencePoint vc="1" sl="1" fileid="1" /><SequencePoint vc="2" sl="2" fileid="1" />
                 </SequencePoints><BranchPoints><BranchPoint offset="1" path="1" ordinal="1" vc="0" sl="2" fileid="1" />
