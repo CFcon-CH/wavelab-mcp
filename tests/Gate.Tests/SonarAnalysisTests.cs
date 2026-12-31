@@ -84,6 +84,8 @@ public sealed class SonarAnalysisTests
     [InlineData("", "")]
     [InlineData("7", "")]
     [InlineData("7", "measured")]
+    [InlineData("7", "docs-only")]
+    [InlineData("7", "missing-new-duplication")]
     [InlineData("7", "duplication")]
     [InlineData("7", "missing")]
     [InlineData("7", "fraction")]
@@ -146,24 +148,26 @@ public sealed class SonarAnalysisTests
             using var client = new HttpClient(new Api(Response, fault == "not-found" ? "/api/measures/component" : ""));
             const string name = "analysis.json";
             string evidence = Path.Combine(directory.FullName, name);
-            Counts? newCode = isPr ? fault == "measured" ? new Counts(3, 0, 2, 0) : new Counts(0, 0, 0, 0) : null;
+            bool measured = fault is "measured" or "missing-new-duplication";
+            Counts? newCode = isPr ? measured ? new Counts(3, 0, 2, 0) : new Counts(0, 0, 0, 0) : null;
             void Read() => SonarAnalysis.ReadEvidence(client, "fixture", new SonarScope(Revision, pr, "", "", ""),
                 new ScannerResult(directory.FullName, "task", new Counts(3, 0, 2, 0), newCode),
                 _ => throw new InvalidOperationException());
-            if (fault.Length == 0 || fault == "measured")
+            if (fault.Length == 0 || fault is "measured" or "docs-only")
             {
                 Read();
                 using var output = JsonDocument.Parse(File.ReadAllText(evidence));
                 Assert.Equal("analysis", output.RootElement.GetProperty("analysisId").GetString());
                 Assert.Equal(3, output.RootElement.GetProperty("overall").GetProperty("imported").GetProperty("Lines").GetInt32());
                 if (isPr)
-                    Assert.Equal(fault != "measured", output.RootElement.GetProperty("newCode").GetProperty("noMeasurableConditions").GetBoolean());
+                    Assert.Equal(!measured, output.RootElement.GetProperty("newCode").GetProperty("noMeasurableConditions").GetBoolean());
             }
             else
             {
                 string expected = fault switch
                 {
                     "duplication" => "duplicated_lines outside acceptance",
+                    "missing-new-duplication" => "new_duplicated_lines outside acceptance",
                     "missing" => "did not return coverage metric conditions_to_cover",
                     "fraction" or "negative" => "did not return an integer counter",
                     "not-ready" => "Sonar did not return status",
@@ -187,7 +191,7 @@ public sealed class SonarAnalysisTests
         if (fault != "missing")
             Add("conditions_to_cover", "2");
         Add("uncovered_conditions", "0");
-        if (fault == "measured")
+        if (fault is "measured" or "missing-new-duplication")
         {
             metrics.Add(new { metric = "new_lines_to_cover", period = new { index = 1, value = "3" } });
             metrics.Add(new { metric = "new_conditions_to_cover", period = new { index = 1, value = "2" } });
@@ -197,7 +201,7 @@ public sealed class SonarAnalysisTests
         {
             string value = name.EndsWith("_rating", StringComparison.Ordinal) ? "1.0" : "0";
             Add(name, name == "duplicated_lines" && fault == "duplication" ? "4" : value);
-            if (pr)
+            if (pr && !(name == "duplicated_lines" && fault is "docs-only" or "missing-new-duplication"))
             {
                 string metric = name == "sqale_rating" ? "new_maintainability_rating" : $"new_{name}";
                 metrics.Add(new { metric, periods = new[] { new { index = 1, value } } });
