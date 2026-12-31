@@ -37,7 +37,7 @@ public static class SonarAnalysis
         ExternalCalls.Run(scanner, ["begin", $"/k:{Project}", $"/o:{Organization}", "/d:sonar.host.url=https://sonarcloud.io",
             $"/d:sonar.token={token}", $"/d:sonar.scm.revision={revision}", $"/d:sonar.coverageReportPaths={import}",
             $"/d:sonar.scanner.metadataFilePath={taskFile}", .. options], true);
-        Entry.Build(ProjectInventory.Read(), scan: true);
+        Entry.Build(ProjectInventory.Read(), scan: true, Entry.Dotnet);
         ExternalCalls.Run(scanner, ["end", $"/d:sonar.token={token}"], true);
         string taskId = TaskId(File.ReadLines(taskFile));
         using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(30) };

@@ -49,17 +49,22 @@ public static class Entry
     {
         string revision = Revision();
         string runner = Environment.GetEnvironmentVariable("GATE_RUNNER") ?? "";
+        CollectForRunner(raw, revision, runner, ProjectInventory.Read(), Dotnet);
+    }
+
+    public static void CollectForRunner(string raw, string revision, string runner, GateProject[] projects, Action<string[]> dotnet)
+    {
         if (!Runners.Contains(runner, StringComparer.Ordinal))
             throw new InvalidDataException("unknown runner");
         Directory.CreateDirectory(raw);
-        var inventory = ProjectInventory.Read().Where(project => project.RunsOn(runner)).ToArray();
-        string[] built = Build(inventory);
+        var inventory = projects.Where(project => project.RunsOn(runner)).ToArray();
+        string[] built = Build(inventory, scan: false, dotnet);
         var tested = new List<string>();
         foreach (var project in inventory.Where(ProjectInventory.HasTests))
         {
             string output = ReportDirectory(raw, project);
             Directory.CreateDirectory(output);
-            Dotnet(["test", project.Path, "-c", "Release", "--no-build", "--no-restore", "--results-directory", output,
+            dotnet(["test", project.Path, "-c", "Release", "--no-build", "--no-restore", "--results-directory", output,
                 "--logger", "trx;LogFileName=tests.trx", "-p:CollectCoverage=true", "-p:CoverletOutputFormat=opencover",
                 "-p:UseSourceLink=false", $"-p:CoverletOutput={Path.Combine(output, CoverageFile)}"]);
             ValidateTests(Path.Combine(output, "tests.trx"));
@@ -68,15 +73,15 @@ public static class Entry
         Write(Path.Combine(raw, "receipt.json"), new RunnerReceipt(revision, runner, Directory.GetCurrentDirectory(), built, tested.ToArray()));
     }
 
-    public static string[] Build(GateProject[] projects, bool scan = false)
+    public static string[] Build(GateProject[] projects, bool scan, Action<string[]> dotnet)
     {
         var built = new List<string>();
         foreach (var project in projects)
         {
-            Dotnet(["restore", project.Path, "--locked-mode"]);
+            dotnet(["restore", project.Path, "--locked-mode"]);
             string[] build = ["build", project.Path, "-c", "Release", "--no-restore", "--no-incremental"];
             // Scanner diagnostics are findings, not build failures. Collect already enforces compiler warnings.
-            Dotnet(scan ? build : [.. build, "-warnaserror"]);
+            dotnet(scan ? build : [.. build, "-warnaserror"]);
             built.Add(project.Path);
         }
         return built.ToArray();
