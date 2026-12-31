@@ -9,7 +9,8 @@ namespace WaveLab.Mcp.Transport.Identity;
 [SupportedOSPlatform("windows")]
 internal static class WindowsNative
 {
-    private const uint PipeClientAccess = 0x00100003; // SYNCHRONIZE | FILE_READ_DATA | FILE_WRITE_DATA
+    // CreateFile adds SYNCHRONIZE and FILE_READ_ATTRIBUTES. No FILE_CREATE_PIPE_INSTANCE.
+    private const uint PipeClientAccess = 0x00100083;
     private const uint Overlapped = 0x40000000;
     private const uint QueryToken = 8;
     private const string Kernel = "kernel32.dll";
@@ -50,7 +51,7 @@ internal static class WindowsNative
 
     internal static NamedPipeServerStream OpenServer(string localName, string logon)
     {
-        string sddl = $"D:P(D;;GA;;;NU)(A;;0x00100003;;;{logon})S:(ML;;NRNW;;;ME)";
+        string sddl = $"D:P(D;;GA;;;NU)(A;;0x{PipeClientAccess:X8};;;{logon})S:(ML;;NRNW;;;ME)";
         if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, out IntPtr descriptor, out _))
             throw Refusal();
         try

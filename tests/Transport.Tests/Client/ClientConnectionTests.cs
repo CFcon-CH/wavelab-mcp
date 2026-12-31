@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Text.Json;
 using WaveLab.Mcp.Contracts.Errors;
 using WaveLab.Mcp.Contracts.Messages;
+using WaveLab.Mcp.Transport.Client;
 using WaveLab.Mcp.Transport.Wire;
 
 namespace WaveLab.Mcp.Transport.Tests.Client;
@@ -21,14 +22,8 @@ public sealed class ClientConnectionTests
         await TransportFrame.WriteAsync(incoming, answer, CancellationToken.None);
         using var stream = new Transcript(incoming.ToArray());
 
-        Type? type = typeof(TransportFrame).Assembly.GetType("WaveLab.Mcp.Transport.Client.ClientConnection");
-        Assert.NotNull(type);
-        var ctor = type.GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic, null, [typeof(Stream), typeof(Guid)], null);
-        Assert.NotNull(ctor);
-        using var connection = Assert.IsAssignableFrom<IDisposable>(ctor.Invoke([stream, Guid.NewGuid()]));
-        var send = type.GetMethod("SendOrderAsync");
-        Assert.NotNull(send);
-        var result = await (Task<OrderAnswer>)send.Invoke(connection, [request, CancellationToken.None])!;
+        using var connection = Connect(stream);
+        var result = await connection.SendOrderAsync(request, CancellationToken.None);
         if (matching)
             Assert.Equal(id, Assert.IsType<OrderCompleted>(result).CorrelationId);
         else
@@ -40,12 +35,61 @@ public sealed class ClientConnectionTests
         Assert.Equal(outbound.Length, outbound.Position);
     }
 
-    private sealed class Transcript(byte[] bytes) : MemoryStream(bytes)
+    [Fact]
+    public async Task LostReplyClosesTheStreamAndDoesNotResendTheOrder()
+    {
+        using var stream = new Transcript([]);
+        using var connection = Connect(stream);
+        var order = Request(0);
+        Assert.Equal(new OrderFailed(order.CorrelationId, ErrorCode.OutcomeUnknown), await connection.SendOrderAsync(order, CancellationToken.None));
+        int firstWrite = stream.Written.Length;
+        Assert.True(firstWrite > 0);
+        Assert.Equal(new OrderFailed(order.CorrelationId, ErrorCode.NotDispatched), await connection.SendOrderAsync(order, CancellationToken.None));
+        Assert.Equal(firstWrite, stream.Written.Length);
+    }
+
+    [Fact]
+    public async Task OversizedOrderIsLocallyRefusedWithoutWritingItsHeader()
+    {
+        using var stream = new Transcript([]);
+        using var connection = Connect(stream);
+        var order = Request(BridgeProtocol.MaxMessageBytes);
+        Assert.Equal(new OrderFailed(order.CorrelationId, ErrorCode.PayloadTooLarge), await connection.SendOrderAsync(order, CancellationToken.None));
+        Assert.Empty(stream.Written);
+    }
+
+    [Fact]
+    public async Task CancellationAfterWriteDoesNotReleaseAnUnknownOrderForRetry()
+    {
+        using var sent = new CancellationTokenSource();
+        using var stream = new Transcript([], sent.Cancel);
+        using var connection = Connect(stream);
+        var order = Request(0);
+        Assert.Equal(new OrderFailed(order.CorrelationId, ErrorCode.OutcomeUnknown), await connection.SendOrderAsync(order, sent.Token));
+        Assert.True(sent.IsCancellationRequested);
+        Assert.True(stream.Written.Length > sizeof(uint));
+    }
+
+    private static OrderRequest Request(int length) => new(Guid.NewGuid(), Guid.NewGuid(), "synthetic",
+        JsonSerializer.SerializeToElement(new string('s', length)));
+
+    private static ClientConnection Connect(Stream stream)
+    {
+        var constructor = typeof(ClientConnection).GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic,
+            null, [typeof(Stream), typeof(Guid)], null);
+        return Assert.IsType<ClientConnection>(constructor!.Invoke([stream, Guid.NewGuid()]));
+    }
+
+    private sealed class Transcript(byte[] bytes, Action? afterPayload = null) : MemoryStream(bytes)
     {
         private readonly MemoryStream output = new();
         public byte[] Written => output.ToArray();
-        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) =>
-            output.WriteAsync(buffer, cancellationToken);
+        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await output.WriteAsync(buffer, cancellationToken);
+            if (output.Length > sizeof(uint))
+                afterPayload?.Invoke();
+        }
         protected override void Dispose(bool disposing)
         {
             if (disposing)

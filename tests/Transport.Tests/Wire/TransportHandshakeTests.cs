@@ -96,17 +96,29 @@ public sealed class TransportHandshakeTests
             Assert.Equal(32, stream.Written.Length);
     }
 
-    [Fact]
-    public async Task ClientReadsTheBridgeAssignedIdOnlyAfterAdmissionAndVersion()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ClientRequiresANonEmptyBridgeAssignedIdAfterAdmissionAndVersion(bool empty)
     {
-        Guid connectionId = Guid.NewGuid();
+        Guid connectionId = empty ? Guid.Empty : Guid.NewGuid();
         using var incoming = new MemoryStream();
         incoming.WriteByte(1);
         Assert.True(BridgeMessageCodec.TryEncode(new Hello(), out byte[] reply));
         await TransportFrame.WriteAsync(incoming, reply, CancellationToken.None);
         await incoming.WriteAsync(connectionId.ToByteArray(bigEndian: true));
         using var stream = new Transcript(incoming.ToArray());
-        Assert.Equal(((Guid?)connectionId, (ConnectionFinding?)null), await JoinAsync(stream, new byte[32]));
+        (Guid? id, ConnectionFinding? finding) = await JoinAsync(stream, new byte[32]);
+        if (empty)
+        {
+            Assert.Null(id);
+            Assert.Equal(ConnectionFinding.InvalidReply, finding);
+        }
+        else
+        {
+            Assert.Equal(connectionId, id);
+            Assert.Null(finding);
+        }
     }
 
     private static Task<(Guid?, ConnectionFinding?)> JoinAsync(Stream stream, byte[] ticket)
