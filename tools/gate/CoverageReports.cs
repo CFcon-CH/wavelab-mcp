@@ -47,7 +47,8 @@ public sealed class CoverageData
 
 public static class CoverageReports
 {
-    public static void Read(string report, string checkout, GateProject[] inventory, CoverageData result, string? validationRoot = null)
+    public static void Read(string report, string checkout, GateProject[] inventory, CoverageData result,
+        string? validationRoot = null, GateProject? testDouble = null)
     {
         if (!File.Exists(report))
             throw new InvalidDataException($"coverage report missing: {Path.GetFileName(report)}");
@@ -61,15 +62,30 @@ public static class CoverageReports
         VerifySummary(root!, modules.SelectMany(module => module.Descendants("SequencePoint")).ToArray(),
             modules.SelectMany(module => module.Descendants("BranchPoint")).ToArray());
         foreach (var module in modules)
-            ReadModule(module, checkout, validationRoot ?? Directory.GetCurrentDirectory(), inventory, result);
+            ReadModule(module, checkout, validationRoot ?? Directory.GetCurrentDirectory(), inventory, result, testDouble);
     }
 
-    private static void ReadModule(XElement module, string checkout, string validationRoot, GateProject[] inventory, CoverageData result)
+    private static void ReadModule(XElement module, string checkout, string validationRoot, GateProject[] inventory,
+        CoverageData result, GateProject? testDouble)
     {
         string name = module.Element("ModuleName")?.Value ?? throw new InvalidDataException("coverage report incomplete: no module name");
+        if (name == "TestDoubles")
+        {
+            if (testDouble is null)
+                throw new InvalidDataException($"coverage report misassigned: module {name}");
+            // Validate points in the original report without adding test code to product evidence.
+            ReadPoints(module, checkout, validationRoot, testDouble, name, new CoverageData());
+            return;
+        }
         var project = inventory.SingleOrDefault(p => Path.GetFileNameWithoutExtension(p.Path) == name);
         if (project is null || project.Test || project.Sources.Length == 0)
             throw new InvalidDataException($"coverage report misassigned: module {name}");
+        ReadPoints(module, checkout, validationRoot, project, name, result);
+    }
+
+    private static void ReadPoints(XElement module, string checkout, string validationRoot, GateProject project,
+        string name, CoverageData result)
+    {
         var files = module.Descendants("File").ToDictionary(file => Required(file, "uid"),
             file => RelativeSource(Required(file, "fullPath"), checkout));
         foreach (string path in files.Values)
@@ -79,7 +95,8 @@ public static class CoverageReports
             path => File.ReadLines(Path.Combine(validationRoot, path)).Count(), StringComparer.Ordinal);
         var sequence = module.Descendants("SequencePoint").ToArray();
         var branches = module.Descendants("BranchPoint").ToArray();
-        if (sequence.Length == 0)
+        // Coverlet emits an empty module for the referenced TestDoubles project before it contains code.
+        if (sequence.Length == 0 && (!project.Test || files.Count + branches.Length != 0))
             throw new InvalidDataException($"coverage report incomplete: module {name} has no sequence points");
         foreach (var point in sequence)
             Add(point, "", files, lengths, result);

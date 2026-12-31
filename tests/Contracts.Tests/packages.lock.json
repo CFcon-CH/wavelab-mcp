@@ -101,6 +101,12 @@
       },
       "contracts": {
         "type": "Project"
+      },
+      "testdoubles": {
+        "type": "Project",
+        "dependencies": {
+          "Contracts": "[1.0.0, )"
+        }
       }
     }
   }

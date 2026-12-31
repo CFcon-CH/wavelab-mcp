@@ -10,6 +10,8 @@ public static class Entry
 {
     private static readonly string[] Runners = ["ubuntu-24.04", "macos-15", "windows-2025"];
     private const string CoverageFile = "coverage.opencover.xml";
+    private const string ContractsTests = "tests/Contracts.Tests/Contracts.Tests.csproj";
+    private const string TestDoubles = "tests/TestDoubles/TestDoubles.csproj";
 
     public static int Main(string[] args) => Run(args, Console.Error);
 
@@ -167,11 +169,13 @@ public static class Entry
             string directory = ReportDirectory(raw, test);
             ValidateTests(Path.Combine(directory, "tests.trx"));
             string report = Path.Combine(directory, CoverageFile);
-            if (runner == "ubuntu-24.04" && test.Path == "tests/Contracts.Tests/Contracts.Tests.csproj")
+            if (runner == "ubuntu-24.04" && test.Path == ContractsTests)
                 report = Controls.Report(control, report);
             var references = ProjectInventory.References(test.Path);
             var permitted = projects.Where(p => !p.Test && references.Contains(p.Path)).ToArray();
-            CoverageReports.Read(report, receipt.Checkout, permitted, coverage);
+            var testDouble = test.Path == ContractsTests && references.Contains(TestDoubles)
+                ? projects.SingleOrDefault(p => p.Path == TestDoubles) : null;
+            CoverageReports.Read(report, receipt.Checkout, permitted, coverage, testDouble: testDouble);
         }
         return coverage;
     }

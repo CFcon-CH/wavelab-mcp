@@ -14,6 +14,8 @@ public sealed class ProgramTests
     private const string Probe = "src/Probe/Probe.csproj";
     private const string Test = "tests/Contracts.Tests/Contracts.Tests.csproj";
     private const string Empty = "src/Empty/Empty.csproj";
+    private const string DoubleProject = "tests/TestDoubles/TestDoubles.csproj";
+    private const string DoubleSource = "tests/TestDoubles/Fake.cs";
     private static readonly string[] Runners = ["ubuntu-24.04", "macos-15", "windows-2025"];
 
     [Fact]
@@ -144,6 +146,109 @@ public sealed class ProgramTests
     [MemberData(nameof(SourcePolicyTests.Suppressions), MemberType = typeof(SourcePolicyTests))]
     public void RejectsSuppressionRegardlessOfCoverage(string file, string source, int line) =>
         VerifySource(file, source, $"src/Probe/{file}:{line}: source policy:");
+
+    [Theory]
+    [InlineData("", "")]
+    [InlineData("other-suite", "misassigned: module TestDoubles")]
+    [InlineData("no-reference", "misassigned: module TestDoubles")]
+    [InlineData("empty-double", "misassigned: TestDoubles -> tests/TestDoubles/Fake.cs")]
+    [InlineData("empty-module", "")]
+    [InlineData("branch-only", "incomplete: module TestDoubles has no sequence points")]
+    [InlineData("unknown-module", "misassigned: module Unknown")]
+    [InlineData("other-double", "misassigned: module OtherDouble")]
+    [InlineData("wrong-source", "misassigned: TestDoubles -> src/Probe/Probe.cs")]
+    [InlineData("missing-product", "source inventory differs for ubuntu-24.04; unproven: src/Probe/Probe.cs")]
+    public void OnlyContractsTestsCanReportItsInventoriedDoubleWithoutCountingIt(string fault, string refusal)
+    {
+        using var checkout = new Checkout();
+        Checkout.AddProjects();
+        Directory.CreateDirectory("src/Empty");
+        File.WriteAllText(Empty, "<Project />");
+        string doubleProject = fault == "other-double" ? "tests/TestDoubles/OtherDouble.csproj" : DoubleProject;
+        Directory.CreateDirectory("tests/TestDoubles");
+        File.WriteAllText(doubleProject, "<Project />");
+        if (fault is not ("empty-double" or "empty-module"))
+            File.WriteAllText(DoubleSource, "class Fake { int Read() => 1; }");
+        const string otherSuite = "tests/Other.Tests/Other.Tests.csproj";
+        string reportingSuite = fault == "other-suite" ? otherSuite : Test;
+        if (reportingSuite == otherSuite)
+        {
+            Directory.CreateDirectory("tests/Other.Tests");
+            File.Move(Test, otherSuite);
+            File.Move("tests/Contracts.Tests/Tests.cs", "tests/Other.Tests/Tests.cs");
+        }
+        if (fault != "no-reference")
+        {
+            var project = XElement.Load(reportingSuite);
+            project.Element("ItemGroup")!.Add(new XElement("ProjectReference",
+                new XAttribute("Include", "../TestDoubles/" + Path.GetFileName(doubleProject))));
+            project.Save(reportingSuite);
+        }
+
+        string revision = Checkout.Commit();
+        foreach (string runner in Runners)
+        {
+            string raw = $"input/gate-raw-{runner}";
+            string reportDir = Path.Combine(raw, Path.GetFileNameWithoutExtension(reportingSuite));
+            Directory.CreateDirectory(reportDir);
+            Entry.Write(Path.Combine(raw, "receipt.json"), new RunnerReceipt(revision, runner,
+                Directory.GetCurrentDirectory(), [Empty, Probe, reportingSuite, doubleProject], [reportingSuite]));
+            WriteTrx(Path.Combine(reportDir, "tests.trx"), 1, 1);
+            string report = Path.Combine(reportDir, "coverage.opencover.xml");
+            WriteReport(report, "");
+            AddUncoveredModule(report, fault, Path.GetFileNameWithoutExtension(doubleProject));
+        }
+
+        using var output = new StringWriter();
+        int status = Entry.Run(["verify", "input", "evidence"], output);
+        if (refusal.Length != 0)
+        {
+            Assert.Equal(1, status);
+            Assert.Contains(refusal, output.ToString());
+            return;
+        }
+        Assert.True(status == 0, output.ToString());
+        using var evidence = JsonDocument.Parse(File.ReadAllText("evidence/raw-counters.json"));
+        Assert.Equal(new Counts(1, 0, 2, 0), evidence.RootElement.GetProperty("counts").Deserialize<Counts>());
+        var import = XDocument.Load("evidence/coverage.xml");
+        var file = Assert.Single(import.Descendants("file"));
+        Assert.Equal(Source, (string?)file.Attribute("path"));
+        var line = Assert.Single(file.Elements("lineToCover"));
+        Assert.Equal("true", (string?)line.Attribute("covered"));
+        Assert.Equal(2, (int?)line.Attribute("branchesToCover"));
+        Assert.Equal(2, (int?)line.Attribute("coveredBranches"));
+    }
+
+    private static void AddUncoveredModule(string report, string fault, string moduleName)
+    {
+        var xml = XElement.Load(report);
+        var modules = xml.Element("Modules")!;
+        var product = modules.Element("Module")!;
+        var doubleModule = new XElement(product);
+        doubleModule.Element("ModuleName")!.Value = fault == "unknown-module" ? "Unknown" : moduleName;
+        doubleModule.Descendants("File").Single().SetAttributeValue("fullPath",
+            Path.GetFullPath(fault == "wrong-source" ? Source : DoubleSource));
+        foreach (var point in doubleModule.Descendants().Where(point => point.Attribute("vc") is not null))
+            point.SetAttributeValue("vc", 0);
+        if (fault is "empty-module" or "branch-only")
+            doubleModule.Descendants("SequencePoint").Single().Remove();
+        if (fault == "empty-module")
+        {
+            doubleModule.Element("Files")!.RemoveNodes();
+            doubleModule.Element("Classes")!.RemoveNodes();
+        }
+        if (fault == "missing-product")
+            product.Remove();
+        modules.Add(doubleModule);
+        var summary = xml.Element("Summary")!;
+        foreach (string kind in new[] { "SequencePoint", "BranchPoint" })
+        {
+            var points = modules.Descendants(kind).ToArray();
+            summary.SetAttributeValue($"num{kind}s", points.Length);
+            summary.SetAttributeValue($"visited{kind}s", points.Count(point => (int)point.Attribute("vc")! > 0));
+        }
+        xml.Save(report);
+    }
 
     private static void VerifySource(string file, string source, string refusal)
     {
