@@ -72,7 +72,7 @@ public sealed class MacIdentityChannelTests
     private static MethodInfo IdentityPolicy(string name)
     {
         Type type = typeof(TicketStore).Assembly.GetType("WaveLab.Mcp.Transport.Identity.MacIdentityChannel", throwOnError: true)!;
-        return Assert.IsAssignableFrom<MethodInfo>(type.GetMethod(name, BindingFlags.NonPublic | BindingFlags.Static));
+        return Assert.IsType<MethodInfo>(type.GetMethod(name, BindingFlags.NonPublic | BindingFlags.Static), exactMatch: false);
     }
 
     [Fact]
@@ -259,7 +259,7 @@ public sealed class MacIdentityChannelTests
             return;
         Type? type = typeof(TicketStore).Assembly.GetType("WaveLab.Mcp.Transport.Identity.MacIdentityChannel");
         Assert.NotNull(type);
-        var channel = Assert.IsAssignableFrom<LocalIdentityChannel>(Activator.CreateInstance(type));
+        var channel = Assert.IsType<LocalIdentityChannel>(Activator.CreateInstance(type), exactMatch: false);
         using var store = new TicketStore(TimeProvider.System);
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         byte[] pin = new byte[32];

@@ -35,7 +35,7 @@ public sealed class WindowsIdentityChannelTests
     private static MethodInfo NativeMethod(string name)
     {
         Type native = typeof(TicketStore).Assembly.GetType("WaveLab.Mcp.Transport.Identity.WindowsNative", throwOnError: true)!;
-        return Assert.IsAssignableFrom<MethodInfo>(native.GetMethod(name, BindingFlags.NonPublic | BindingFlags.Static));
+        return Assert.IsType<MethodInfo>(native.GetMethod(name, BindingFlags.NonPublic | BindingFlags.Static), exactMatch: false);
     }
 
     [Fact]
@@ -114,7 +114,7 @@ public sealed class WindowsIdentityChannelTests
             return;
         Type? type = typeof(TicketStore).Assembly.GetType("WaveLab.Mcp.Transport.Identity.WindowsIdentityChannel");
         Assert.NotNull(type);
-        var channel = Assert.IsAssignableFrom<LocalIdentityChannel>(Activator.CreateInstance(type));
+        var channel = Assert.IsType<LocalIdentityChannel>(Activator.CreateInstance(type), exactMatch: false);
         using var store = new TicketStore(TimeProvider.System);
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         byte[] pin = new byte[32];

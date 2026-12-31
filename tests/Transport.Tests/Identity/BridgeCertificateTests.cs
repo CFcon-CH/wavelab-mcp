@@ -34,7 +34,7 @@ public sealed class BridgeCertificateTests
         {
             refusal = expected;
         }
-        Assert.IsAssignableFrom<ArgumentException>(refusal);
+        Assert.IsType<ArgumentException>(refusal, exactMatch: false);
         Assert.False(CngKey.Exists("WaveLabMCP.B1.Server"));
     }
 

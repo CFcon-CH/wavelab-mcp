@@ -134,7 +134,7 @@ public sealed class BridgeListenerTests
         using var slot = new SemaphoreSlim(1);
         var ownership = new ReadbackOwnership(new FakeSessionOwnership(slot));
         (IDisposable? socket, ErrorCode? failure) = Reserve(ownership);
-        using (Assert.IsAssignableFrom<IDisposable>(socket))
+        using (Assert.IsType<IDisposable>(socket, exactMatch: false))
         {
             Assert.Null(failure);
             Assert.True(ownership.IsHeld);

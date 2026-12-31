@@ -139,7 +139,7 @@ public sealed class WindowsIdentityChannel : LocalIdentityChannel
             }
             finally
             {
-                server.Dispose();
+                await server.DisposeAsync().ConfigureAwait(false);
                 stop.Dispose();
             }
         }

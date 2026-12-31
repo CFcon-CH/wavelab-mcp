@@ -23,7 +23,7 @@ public sealed class BridgeClientTests
         Assert.Null(connection);
         Assert.Equal(ConnectionErrors.BeforeFirstOrder(expected), failure);
         Assert.Empty(wire.ToArray());
-        Assert.Equal(new[] { true }, local.Reads);
+        Assert.True(Assert.Single(local.Reads));
     }
 
     [Fact]
@@ -109,7 +109,7 @@ public sealed class BridgeClientTests
         (IDisposable? connection, ConnectionFailure? failure) = await AttemptAsync(local, _ => Task.FromResult<Stream>(wire));
         Assert.Null(connection);
         Assert.Equal(ErrorCode.Disconnected, failure?.Code);
-        Assert.Equal(new[] { true }, local.Reads);
+        Assert.True(Assert.Single(local.Reads));
         Assert.False(wire.ToArray().AsSpan().IndexOf(Enumerable.Repeat((byte)0xF3, 32).ToArray()) >= 0,
             "Ticket bytes reached an unauthenticated stream.");
         Assert.All(ticket, value => Assert.Equal(0, value));
@@ -153,7 +153,7 @@ public sealed class BridgeClientTests
         var (connection, failure) = await adapter.ConnectOnceAsync(limit.Token);
         Assert.Null(connection);
         Assert.Equal(expected, failure?.Reason);
-        Assert.Equal(new[] { true, false }, local.Reads);
+        Assert.Collection(local.Reads, value => Assert.True(value), value => Assert.False(value));
         Assert.All(suppliedTicket, value => Assert.Equal(0, value));
         await served;
     }
