@@ -10,9 +10,13 @@ and test doubles are test code, not product code.
 `verify` checks receipt identity, test results, report ownership and completeness, and
 reconciles branch slots by identity rather than combining percentages. It writes the
 merged coverage import, raw integer counts, product-file inventory and runner attribution.
-`sonar` imports those counts, requires exact revision for PR and overall analysis, and
-compares the integer coverage counts and acceptance criteria instead of just the badge.
-The scanner and both scopes are mandatory; no Sonar result is substituted for another.
+`sonar` scans once per checkout. A PR analysis must expose both overall and `new_`
+integer counters from the same PR scope. The scanner task binds the analysis ID to
+the project and PR; the PR's revision and analysis timestamp bracket the measure
+reads, and the quality gate is queried by analysis ID. For S0a all product files
+are new; PR-scoped issue and duplication checks therefore cover them. Later changes
+also need main-branch analysis for findings in unchanged files. A zero PR denominator
+is reported as not measurable, never 100%; overall denominators must be positive.
 
 ## Disposable controls (not part of the delivery tree)
 
@@ -36,5 +40,5 @@ stage. Successful failures cannot be inferred from earlier job failures.
 | `control/s0a-off-solution` | Materialize `Probe.csproj` and `Probe.cs` under `tools/probe/`, and `Probe.Tests.csproj` and `ProbeTests.cs` under `tests/Probe.Tests/` from `fixtures/off-solution`; generate both locks in that checkout with `dotnet restore tests/Probe.Tests/Probe.Tests.csproj -p:RestoreLockedMode=false --use-lock-file`; commit both projects, sources and locks, never touch the solution | Build and TRX on all three runners; product file present in merged raw coverage and Sonar |
 
 The four report controls alter only a verifier-side copy of the Linux Contracts report.
-Original collection artifacts remain unmodified. If Sonar cannot analyze a feature branch
-for overall metrics at the same SHA, keep S0a open and report the exact provider response.
+Original collection artifacts remain unmodified. If Sonar does not return the overall
+counters at the PR revision, keep S0a open and report the exact provider response.

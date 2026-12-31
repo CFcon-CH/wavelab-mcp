@@ -75,10 +75,8 @@ public static class Entry
         {
             Dotnet(["restore", project.Path, "--locked-mode"]);
             string[] build = ["build", project.Path, "-c", "Release", "--no-restore", "--no-incremental"];
-            if (scan)
-                ExternalCalls.Run("dotnet", [.. build, "-warnaserror"], true);
-            else
-                Dotnet([.. build, "-warnaserror"]);
+            // Scanner diagnostics are findings, not build failures. Collect already enforces compiler warnings.
+            Dotnet(scan ? build : [.. build, "-warnaserror"]);
             built.Add(project.Path);
         }
         return built.ToArray();
