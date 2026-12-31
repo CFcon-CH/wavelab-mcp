@@ -15,6 +15,15 @@ public sealed class WindowsIdentityChannelTests
         Assert.Equal(retry, Assert.IsType<bool>(NativeMethod("ShouldRetryOpen").Invoke(null, [error])));
     }
 
+    [Theory]
+    [InlineData(true, 5, true)]
+    [InlineData(false, 0, true)]
+    [InlineData(false, 5, false)]
+    public void NativeRestrictionResultRequiresSuccessWhenNotRestricted(bool restricted, int error, bool known)
+    {
+        Assert.Equal(known, Assert.IsType<bool>(NativeMethod("IsRestrictionKnown").Invoke(null, [restricted, error])));
+    }
+
     [Fact]
     public void UnexpectedNativePipeOpenErrorIsNotReportedAsMissing()
     {

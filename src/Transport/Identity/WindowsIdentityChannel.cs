@@ -127,6 +127,12 @@ public sealed class WindowsIdentityChannel : LocalIdentityChannel
             }
         }
 
+        private void Release()
+        {
+            server.Dispose();
+            stop.Dispose();
+        }
+
         public async ValueTask DisposeAsync()
         {
             await stop.CancelAsync().ConfigureAwait(false);
@@ -139,8 +145,7 @@ public sealed class WindowsIdentityChannel : LocalIdentityChannel
             }
             finally
             {
-                server.Dispose();
-                stop.Dispose();
+                Release();
             }
         }
     }

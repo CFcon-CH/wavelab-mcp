@@ -7,12 +7,20 @@ namespace WaveLab.Mcp.Transport.Identity;
 [SupportedOSPlatform("macos")]
 internal static class MacNative
 {
-    private const string SystemLibrary = "/usr/lib/libSystem.B.dylib";
     private const uint NoFollowAny = 0x800;
     private const uint NoFollow = 1;
     private const int LocalPeerToken = 6;
     internal const uint DirectoryNode = 2;
     internal const uint SocketNode = 6;
+    // Keep both system modules loaded for the lifetime of the delegates.
+    private static readonly IntPtr SystemLibrary = NativeLibrary.Load("/usr/lib/libSystem.B.dylib");
+    private static readonly IntPtr AuditLibrary = NativeLibrary.Load("/usr/lib/libbsm.0.dylib");
+    private static readonly GeteuidCall geteuid = Bind<GeteuidCall>(SystemLibrary, "geteuid");
+    private static readonly GetpwuidRCall getpwuid_r = Bind<GetpwuidRCall>(SystemLibrary, "getpwuid_r");
+    private static readonly GetattrlistCall getattrlist = Bind<GetattrlistCall>(SystemLibrary, "getattrlist");
+    private static readonly GetpeereidCall getpeereid = Bind<GetpeereidCall>(SystemLibrary, "getpeereid");
+    private static readonly GetauditAddrCall getaudit_addr = Bind<GetauditAddrCall>(SystemLibrary, "getaudit_addr");
+    private static readonly AuditTokenToAsidCall audit_token_to_asid = Bind<AuditTokenToAsidCall>(AuditLibrary, "audit_token_to_asid");
 
     internal static uint EffectiveUid() => geteuid();
 
@@ -22,7 +30,9 @@ internal static class MacNative
         try
         {
             int status = getpwuid_r(uid, out Passwd user, buffer.AddrOfPinnedObject(), 16384, out IntPtr result);
-            Require((status == 0) & (result != IntPtr.Zero) & (user.Home != IntPtr.Zero));
+            Require(status == 0);
+            Require(result != IntPtr.Zero);
+            Require(user.Home != IntPtr.Zero);
             return Marshal.PtrToStringUTF8(user.Home)!;
         }
         finally
@@ -56,6 +66,9 @@ internal static class MacNative
         uint session = audit_token_to_asid(MemoryMarshal.Read<AuditToken>(raw));
         return (uid, session, raw);
     }
+
+    private static T Bind<T>(IntPtr library, string name) where T : Delegate =>
+        Marshal.GetDelegateForFunctionPointer<T>(NativeLibrary.GetExport(library, name));
 
     private static void Require(bool found)
     {
@@ -114,22 +127,22 @@ internal static class MacNative
         [FieldOffset(24)] public ulong Word3;
     }
 
-    [DllImport(SystemLibrary)]
-    private static extern uint geteuid();
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate uint GeteuidCall();
 
-    [DllImport(SystemLibrary)]
-    private static extern int getpwuid_r(uint uid, out Passwd user, IntPtr buffer, nuint length, out IntPtr result);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int GetpwuidRCall(uint uid, out Passwd user, IntPtr buffer, nuint length, out IntPtr result);
 
-    [DllImport(SystemLibrary, SetLastError = true)]
-    private static extern int getattrlist([MarshalAs(UnmanagedType.LPUTF8Str)] string path, ref AttrList list, out Node output,
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl, SetLastError = true)]
+    private delegate int GetattrlistCall([MarshalAs(UnmanagedType.LPUTF8Str)] string path, ref AttrList list, out Node output,
         nuint length, nuint options);
 
-    [DllImport(SystemLibrary)]
-    private static extern int getpeereid(SafeSocketHandle socket, out uint uid, out uint gid);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int GetpeereidCall(SafeSocketHandle socket, out uint uid, out uint gid);
 
-    [DllImport(SystemLibrary)]
-    private static extern int getaudit_addr(out AuditInfo audit, int length);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int GetauditAddrCall(out AuditInfo audit, int length);
 
-    [DllImport("/usr/lib/libbsm.0.dylib")]
-    private static extern uint audit_token_to_asid(AuditToken token);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate uint AuditTokenToAsidCall(AuditToken token);
 }
