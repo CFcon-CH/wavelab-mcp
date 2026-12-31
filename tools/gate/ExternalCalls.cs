@@ -23,7 +23,9 @@ public static class ExternalCalls
 
     public static string Run(string executable, string[] args, bool scanner = false)
     {
-        using var child = Process.Start(StartInfo(executable, args, scanner))
+        // Only the scanner executable receives the token, not the build or its project targets.
+        bool receivesToken = scanner && Path.GetFileNameWithoutExtension(executable) == "dotnet-sonarscanner";
+        using var child = Process.Start(StartInfo(executable, args, receivesToken))
             ?? throw new InvalidOperationException($"Could not start {executable}.");
         var output = child.StandardOutput.ReadToEndAsync();
         var error = child.StandardError.ReadToEndAsync();

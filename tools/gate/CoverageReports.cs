@@ -47,7 +47,7 @@ public sealed class CoverageData
 
 public static class CoverageReports
 {
-    public static void Read(string report, string checkout, GateProject[] inventory, CoverageData result)
+    public static void Read(string report, string checkout, GateProject[] inventory, CoverageData result, string? validationRoot = null)
     {
         if (!File.Exists(report))
             throw new InvalidDataException($"coverage report missing: {Path.GetFileName(report)}");
@@ -58,10 +58,10 @@ public static class CoverageReports
         if (modules is null || modules.Length == 0)
             throw new InvalidDataException("coverage report empty: no modules");
         foreach (var module in modules)
-            ReadModule(module, checkout, inventory, result);
+            ReadModule(module, checkout, validationRoot ?? Directory.GetCurrentDirectory(), inventory, result);
     }
 
-    private static void ReadModule(XElement module, string checkout, GateProject[] inventory, CoverageData result)
+    private static void ReadModule(XElement module, string checkout, string validationRoot, GateProject[] inventory, CoverageData result)
     {
         string name = module.Element("ModuleName")?.Value ?? throw new InvalidDataException("coverage report incomplete: no module name");
         var project = inventory.SingleOrDefault(p => Path.GetFileNameWithoutExtension(p.Path) == name);
@@ -72,19 +72,21 @@ public static class CoverageReports
         foreach (string path in files.Values)
             if (!project.Sources.Contains(path, StringComparer.Ordinal))
                 throw new InvalidDataException($"coverage report misassigned: {name} -> {path}");
+        var lengths = files.Values.Distinct(StringComparer.Ordinal).ToDictionary(path => path,
+            path => File.ReadLines(Path.Combine(validationRoot, path)).Count(), StringComparer.Ordinal);
         var sequence = module.Descendants("SequencePoint").ToArray();
         var branches = module.Descendants("BranchPoint").ToArray();
         if (sequence.Length == 0)
             throw new InvalidDataException($"coverage report incomplete: module {name} has no sequence points");
         VerifySummary(module, sequence, branches);
         foreach (var point in sequence)
-            Add(point, "", files, result);
+            Add(point, "", files, lengths, result);
         foreach (var point in branches)
         {
             var method = point.Parent?.Parent?.Element("Name")?.Value
                 ?? throw new InvalidDataException("coverage report incomplete: branch without method");
             string slot = $"{method}:{Required(point, "offset")}:{Required(point, "path")}:{Required(point, "ordinal")}";
-            Add(point, slot, files, result);
+            Add(point, slot, files, lengths, result);
         }
     }
 
@@ -97,12 +99,12 @@ public static class CoverageReports
             throw new InvalidDataException("coverage report incomplete: point counts disagree with module summary");
     }
 
-    private static void Add(XElement point, string slot, Dictionary<string, string> files, CoverageData result)
+    private static void Add(XElement point, string slot, Dictionary<string, string> files, Dictionary<string, int> lengths, CoverageData result)
     {
         if (!files.TryGetValue(Required(point, "fileid"), out string? path))
             throw new InvalidDataException("coverage report misassigned: unknown file ID");
         int line = (int?)point.Attribute("sl") ?? 0;
-        if (line <= 0 || line > File.ReadLines(path).Count())
+        if (line <= 0 || line > lengths[path])
             throw new InvalidDataException($"coverage report misassigned: invalid source coordinate in {path}");
         result.Add(path, line, slot, Visited(point));
     }
