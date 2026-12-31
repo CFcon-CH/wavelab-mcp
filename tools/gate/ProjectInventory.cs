@@ -27,8 +27,7 @@ public static class ProjectInventory
         }
         return projects.Select(path => new GateProject(path, byProject[path].ToArray(),
             path.StartsWith("tests/", StringComparison.Ordinal),
-            path is "src/Windows/Windows.csproj" or "tests/Windows.Tests/Windows.Tests.csproj"
-                or "src/App/App.csproj" or "tests/App.Tests/App.Tests.csproj")).ToArray();
+            path is "src/Windows/Windows.csproj" or "tests/Windows.Tests/Windows.Tests.csproj")).ToArray();
     }
 
     public static HashSet<string> References(string project)
