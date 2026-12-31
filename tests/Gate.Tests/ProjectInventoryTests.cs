@@ -18,6 +18,20 @@ public sealed class ProjectInventoryTests
         Assert.True(projects.Single(p => p.Windows).RunsOn("windows-2025"));
     }
 
+    [Theory]
+    [InlineData("ubuntu-24.04")]
+    [InlineData("macos-15")]
+    [InlineData("windows-2025")]
+    public void OffSolutionAppAndTestsRunOnEachRunner(string runner)
+    {
+        var projects = ProjectInventory.Discover([
+            "src/App/App.csproj", "src/App/App.cs",
+            "tests/App.Tests/App.Tests.csproj", "tests/App.Tests/AppTests.cs",
+        ]);
+        Assert.Equal(2, projects.Length);
+        Assert.All(projects, project => Assert.True(project.RunsOn(runner), $"{project.Path} must run on {runner}."));
+    }
+
     [Fact]
     public void ATrackedSourceNeedsAnOwner() => Assert.Throws<InvalidDataException>(() =>
         ProjectInventory.Discover(["src/unowned.cs"]));

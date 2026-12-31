@@ -102,13 +102,27 @@
       "bridge": {
         "type": "Project",
         "dependencies": {
-          "Contracts": "[1.0.0, )"
+          "Contracts": "[1.0.0, )",
+          "Session": "[1.0.0, )",
+          "Transport": "[1.0.0, )"
         }
       },
       "contracts": {
         "type": "Project"
       },
+      "session": {
+        "type": "Project",
+        "dependencies": {
+          "Contracts": "[1.0.0, )"
+        }
+      },
       "testdoubles": {
+        "type": "Project",
+        "dependencies": {
+          "Contracts": "[1.0.0, )"
+        }
+      },
+      "transport": {
         "type": "Project",
         "dependencies": {
           "Contracts": "[1.0.0, )"

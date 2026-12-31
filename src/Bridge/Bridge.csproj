@@ -1,5 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <ProjectReference Include="../Contracts/Contracts.csproj" />
+    <ProjectReference Include="../Session/Session.csproj" />
+    <ProjectReference Include="../Transport/Transport.csproj" />
   </ItemGroup>
 </Project>
