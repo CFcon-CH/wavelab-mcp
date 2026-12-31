@@ -2,7 +2,7 @@ namespace WaveLab.Mcp.Contracts.Errors;
 
 public enum FailureKind
 {
-    // Platform answers. "NotExecuted" needs both proofs of PlatformCallEvidence.
+    // Platform answers. "NotExecuted" needs the first call of the order and both proofs of PlatformCallEvidence.
     BusyNotExecuted,
     BusyUnproven,
     RejectedNotExecuted,

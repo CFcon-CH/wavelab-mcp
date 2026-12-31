@@ -97,7 +97,7 @@ public sealed class PortValuesTests
 
         platform.Behaviour = PlatformBehaviour.Refuse;
         Assert.Equal(ErrorCode.OutcomeUnknown, (await platform.CheckReadyAsync()).Error);
-        platform.RefusalEvidence = new PlatformCallEvidence(CallStage.Invocation, CallNotExecuted: true, NoEarlierEffect: true);
+        platform.RefusalEvidence = new PlatformCallEvidence(CallStage.Invocation, CallPosition.First, CallNotExecuted: true, NoEarlierEffect: true);
         Assert.Equal(ErrorCode.NotDispatched, (await platform.ExecuteAsync(Order)).Error);
 
         platform.Behaviour = PlatformBehaviour.Disconnect;

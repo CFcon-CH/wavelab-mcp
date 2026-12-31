@@ -5,7 +5,9 @@ namespace WaveLab.Mcp.Contracts.States;
 /// <summary>What a change of state relies on. The default value proves nothing.</summary>
 /// <param name="PredecessorSettled">Result of <see cref="OrderEvidence.AllowsDispatch"/> for the last order, start included.</param>
 /// <param name="SuspendedFrom">The state a suspected dialog interrupted.</param>
-public readonly record struct MoveEvidence(bool PredecessorSettled, SessionState? SuspendedFrom = null);
+/// <param name="StartCallReturned">The blocking platform call of the start has returned.</param>
+public readonly record struct MoveEvidence(
+    bool PredecessorSettled = false, SessionState? SuspendedFrom = null, bool StartCallReturned = false);
 
 public static class SessionStates
 {
@@ -38,7 +40,8 @@ public static class SessionStates
 
     /// <summary>
     /// Refuses every pair that is not listed. Ready and disconnected accept new work, so both need a settled
-    /// predecessor. A new session generation is no evidence and therefore no input.
+    /// predecessor. A blocked start goes on only after its call has returned. A new session generation is no
+    /// evidence and therefore no input.
     /// </summary>
     public static bool CanMove(SessionState from, SessionState to, MoveEvidence evidence)
     {
@@ -46,6 +49,8 @@ public static class SessionStates
             return false;
         if (to is SessionState.Ready or SessionState.Disconnected)
             return evidence.PredecessorSettled;
+        if (from == SessionState.ConnectingBlocked && to == SessionState.Connecting)
+            return evidence.StartCallReturned;
         return from != SessionState.BlockedByDialogSuspected
             || to == SessionState.ReconciliationRequired
             || to == evidence.SuspendedFrom;

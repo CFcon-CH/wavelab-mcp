@@ -56,7 +56,7 @@ public sealed class FailureEventsTests
     [InlineData(FailureKind.ServerFault, PlatformErrors.ServerFault, true)]
     [InlineData(FailureKind.UnknownPlatformError, 42, true)]
     public void PlatformEventsAgreeWithThePlatformMapping(FailureKind kind, int result, bool proven) => Assert.Equal(
-        FailureEvents.Get(kind).Code, PlatformErrors.Map(result, new PlatformCallEvidence(CallStage.Invocation, proven, proven)));
+        FailureEvents.Get(kind).Code, PlatformErrors.Map(result, new PlatformCallEvidence(CallStage.Invocation, CallPosition.First, proven, proven)));
 
     [Fact]
     public void ExpiredStartsAgreeWithTheStartMapping()

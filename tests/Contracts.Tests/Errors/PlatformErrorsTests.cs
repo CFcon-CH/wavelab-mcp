@@ -23,9 +23,22 @@ public sealed class PlatformErrorsTests
     [Theory]
     [InlineData(CallRejected)]
     [InlineData(RetryLater)]
-    public void ARefusalCountsAsNotExecutedOnlyWithBothProofs(int result) => Assert.All(AllEvidence(), evidence => Assert.Equal(
-        evidence is { CallNotExecuted: true, NoEarlierEffect: true } ? ErrorCode.NotDispatched : ErrorCode.OutcomeUnknown,
+    public void ARefusalCountsAsNotExecutedOnlyForTheFirstCallWithBothProofs(int result) => Assert.All(AllEvidence(), evidence => Assert.Equal(
+        evidence is { Position: CallPosition.First, CallNotExecuted: true, NoEarlierEffect: true } ? ErrorCode.NotDispatched : ErrorCode.OutcomeUnknown,
         PlatformErrors.Map(result, evidence)));
+
+    [Theory]
+    [InlineData(CallRejected, CallPosition.First, ErrorCode.NotDispatched)]
+    [InlineData(CallRejected, CallPosition.Later, ErrorCode.OutcomeUnknown)]
+    [InlineData(CallRejected, CallPosition.Unknown, ErrorCode.OutcomeUnknown)]
+    [InlineData(RetryLater, CallPosition.First, ErrorCode.NotDispatched)]
+    [InlineData(RetryLater, CallPosition.Later, ErrorCode.OutcomeUnknown)]
+    [InlineData(RetryLater, CallPosition.Unknown, ErrorCode.OutcomeUnknown)]
+    public void ALaterRefusalIsUnknownEvenAfterHarmlessCalls(int result, CallPosition position, ErrorCode expected) => Assert.Equal(
+        expected, PlatformErrors.Map(result, new PlatformCallEvidence(CallStage.Invocation, position, CallNotExecuted: true, NoEarlierEffect: true)));
+
+    [Fact]
+    public void AnUnstatedPositionIsUnknown() => Assert.Equal(CallPosition.Unknown, default(PlatformCallEvidence).Position);
 
     [Theory]
     [InlineData(ServerUnavailable)]
@@ -70,7 +83,8 @@ public sealed class PlatformErrorsTests
 
     private static IEnumerable<PlatformCallEvidence> AllEvidence() =>
         from stage in Enum.GetValues<CallStage>()
+        from position in Enum.GetValues<CallPosition>()
         from notExecuted in NotProvenAndProven
         from noEarlierEffect in NotProvenAndProven
-        select new PlatformCallEvidence(stage, notExecuted, noEarlierEffect);
+        select new PlatformCallEvidence(stage, position, notExecuted, noEarlierEffect);
 }

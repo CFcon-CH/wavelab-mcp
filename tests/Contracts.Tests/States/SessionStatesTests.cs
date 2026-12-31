@@ -4,7 +4,7 @@ namespace WaveLab.Mcp.Contracts.Tests.States;
 
 public sealed class SessionStatesTests
 {
-    private static readonly MoveEvidence Settled = new(PredecessorSettled: true);
+    private static readonly MoveEvidence Settled = new(PredecessorSettled: true, StartCallReturned: true);
 
     // Every allowed pair. The matrix tests below refuse all others.
     private static readonly (SessionState From, SessionState To)[] Allowed =
@@ -55,7 +55,23 @@ public sealed class SessionStatesTests
     [MemberData(nameof(Pairs))]
     public void WithoutASettledPredecessorNothingBecomesFree(SessionState from, SessionState to) => Assert.Equal(
         Allowed.Contains((from, to)) && to is not (SessionState.Ready or SessionState.Disconnected),
-        SessionStates.CanMove(from, to, new MoveEvidence(PredecessorSettled: false, SuspendedFrom: to)));
+        SessionStates.CanMove(from, to, Settled with { PredecessorSettled = false, SuspendedFrom = to }));
+
+    [Fact]
+    public void ABlockedStartGoesOnOnlyAfterItsCallReturned()
+    {
+        MoveEvidence stillRunning = Settled with { StartCallReturned = false };
+
+        Assert.False(SessionStates.CanMove(SessionState.ConnectingBlocked, SessionState.Connecting, default));
+        Assert.False(SessionStates.CanMove(SessionState.ConnectingBlocked, SessionState.Connecting, stillRunning));
+        Assert.True(SessionStates.CanMove(SessionState.ConnectingBlocked, SessionState.Connecting, new MoveEvidence(StartCallReturned: true)));
+    }
+
+    [Theory]
+    [InlineData(SessionState.BlockedByDialogSuspected)]
+    [InlineData(SessionState.ReconciliationRequired)]
+    public void ABlockedStartCanStillBeDiagnosedAndReconciled(SessionState to) =>
+        Assert.True(SessionStates.CanMove(SessionState.ConnectingBlocked, to, default));
 
     [Theory]
     [InlineData(SessionState.Connecting)]
