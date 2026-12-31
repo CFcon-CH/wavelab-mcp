@@ -16,13 +16,13 @@ env:
 
 concurrency:
   group: quality-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build-test:
     name: Build and test (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -39,7 +39,10 @@ jobs:
           global-json-file: global.json
       - name: Inventory, locked build, tests and raw coverage
         shell: pwsh
-        run: dotnet run --project tools/gate/Gate.csproj --configuration Release -- collect "$env:RUNNER_TEMP/gate-raw"
+        run: |
+          dotnet build tools/gate/Gate.csproj -c Release -o "$env:RUNNER_TEMP/gate-tool" -p:RestoreLockedMode=true
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet "$env:RUNNER_TEMP/gate-tool/Gate.dll" collect "$env:RUNNER_TEMP/gate-raw"
       - name: Preserve raw evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -53,12 +56,13 @@ jobs:
     name: Coverage and Sonar
     needs: build-test
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       GATE_RUNNER: windows-2025
       GATE_PR: ${{ github.event.pull_request.number }}
       GATE_HEAD_REF: ${{ github.head_ref }}
       GATE_BASE_REF: ${{ github.base_ref }}
+      GATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -74,7 +78,10 @@ jobs:
           path: ${{ runner.temp }}/gate-input
       - name: Validate and reconcile raw coverage
         shell: pwsh
-        run: dotnet run --project tools/gate/Gate.csproj --configuration Release -- verify "$env:RUNNER_TEMP/gate-input" "$env:RUNNER_TEMP/gate-evidence"
+        run: |
+          dotnet build tools/gate/Gate.csproj -c Release -o "$env:RUNNER_TEMP/gate-tool" -p:RestoreLockedMode=true
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet "$env:RUNNER_TEMP/gate-tool/Gate.dll" verify "$env:RUNNER_TEMP/gate-input" "$env:RUNNER_TEMP/gate-evidence"
       - name: Analyse and reconcile Sonar at the same revision
         id: sonar
         if: >-
@@ -86,7 +93,7 @@ jobs:
         shell: pwsh
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-        run: dotnet run --no-build --project tools/gate/Gate.csproj --configuration Release -- sonar "$env:RUNNER_TEMP/gate-evidence"
+        run: dotnet "$env:RUNNER_TEMP/gate-tool/Gate.dll" sonar "$env:RUNNER_TEMP/gate-evidence"
       - name: Keep the quality gate open when Sonar is unavailable
         if: ${{ steps.sonar.outcome == 'skipped' }}
         shell: pwsh
@@ -99,3 +106,17 @@ jobs:
           path: ${{ runner.temp }}/gate-evidence
           if-no-files-found: error
           overwrite: true
+
+  quality-gate:
+    name: Quality gate
+    if: ${{ always() }}
+    needs: [build-test, reconcile]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require successful matrix and reconciliation
+        shell: bash
+        env:
+          BUILD_RESULT: ${{ needs.build-test.result }}
+          RECONCILE_RESULT: ${{ needs.reconcile.result }}
+        run: test "$BUILD_RESULT" = success && test "$RECONCILE_RESULT" = success
