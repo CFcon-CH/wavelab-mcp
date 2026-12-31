@@ -31,6 +31,7 @@ public sealed class SessionJournal : IJournal, IDisposable
     private bool ownOrder;
     private bool mayStoreFinding;
     private bool mayClose;
+    private bool comparing;
 
     public SessionJournal(ISessionOwnership ownership, SessionFolders folders, IHostPlatform platform, TimeProvider clock, ProcessIdentity bridge)
     {
@@ -181,6 +182,27 @@ public sealed class SessionJournal : IJournal, IDisposable
     {
         lock (gate)
             return StoreIfAllowed(ProofRecord.Of(requestId, state));
+    }
+
+    /// <summary>
+    /// The order that may be compared now, or null. Check and entry are one step, and only one comparison runs at a time:
+    /// a second one could free the session while the first is still working.
+    /// </summary>
+    internal JournalEntry? BeginComparison(bool requestedInBridgeApp)
+    {
+        lock (gate)
+        {
+            if (comparing || ReadOpen() is not [var entry] || !entry.Evidence.AllowsReconciliation(Proof, requestedInBridgeApp))
+                return null;
+            comparing = true;
+            return entry;
+        }
+    }
+
+    internal void EndComparison()
+    {
+        lock (gate)
+            comparing = false;
     }
 
     /// <summary>Null if the journal does not allow this entry now.</summary>

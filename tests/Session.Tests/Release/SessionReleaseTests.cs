@@ -1,4 +1,5 @@
 using WaveLab.Mcp.Contracts.Errors;
+using WaveLab.Mcp.Contracts.Ports;
 using WaveLab.Mcp.Contracts.States;
 using WaveLab.Mcp.Session.Release;
 using WaveLab.Mcp.Session.Tests.Ownership;
@@ -173,6 +174,66 @@ public sealed class SessionReleaseTests : IAsyncLifetime
         Assert.Null(bridge.Journal.RecordEffect(open.RequestId));
         Assert.Null(bridge.Journal.RecordProof(open.RequestId));
         Assert.Equal(3, bridge.Journal.Generation);
+    }
+
+    /// <summary>The comparison belongs to the journal, so a second release object is no way around the first one.</summary>
+    [Fact]
+    public async Task NoSecondComparisonAndNoNormalWorkWhileOneRuns()
+    {
+        await ProveEndAsync();
+        using var bridge = Restart();
+        var paused = new PausedReconciliation();
+        var first = ReleaseWith(bridge, paused).ReconcileAsync(requestedInBridgeApp: true);
+
+        Assert.Equal(ReleaseOutcome.NotAllowed, await ReleaseWith(bridge, paused).ReconcileAsync(requestedInBridgeApp: true));
+        Assert.Equal(ErrorCode.PredecessorUnresolved, bridge.Dispatch());
+        Assert.Equal((false, 1, 0, 0), (first.IsCompleted, paused.Calls, bridge.Dispatches, bridge.Calls.Calls));
+
+        paused.First.SetResult(true);
+        Assert.Equal(ReleaseOutcome.Stored, await first);
+        Assert.Equal(ReleaseOutcome.NotAllowed, await ReleaseWith(bridge, paused).ReconcileAsync(requestedInBridgeApp: true));
+        Assert.Equal(1, paused.Calls);
+        Assert.Null(bridge.Dispatch());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AComparisonThatProvedNothingCanBeRequestedAgain(bool fails)
+    {
+        await ProveEndAsync();
+        using var bridge = Restart();
+        var paused = new PausedReconciliation();
+        var release = ReleaseWith(bridge, paused);
+        var first = release.ReconcileAsync(requestedInBridgeApp: true);
+
+        if (fails)
+        {
+            paused.First.SetException(new IOException());
+            await Assert.ThrowsAsync<IOException>(() => first);
+        }
+        else
+        {
+            paused.First.SetResult(false);
+            Assert.Equal(ReleaseOutcome.NotProven, await first);
+        }
+
+        Assert.Equal(ErrorCode.PredecessorUnresolved, bridge.Dispatch());
+        Assert.Equal(ReleaseOutcome.Stored, await release.ReconcileAsync(requestedInBridgeApp: true));
+        Assert.Equal(2, paused.Calls);
+    }
+
+    private static SessionRelease ReleaseWith(BridgeRun bridge, IReconciliation reconciliation) =>
+        new(bridge.Journal, new CompletionCheck(bridge.Journal, bridge.Platform, bridge.Activations), reconciliation);
+
+    /// <summary>The first call waits for its answer. Every later one proves the effect at once.</summary>
+    private sealed class PausedReconciliation : IReconciliation
+    {
+        public TaskCompletionSource<bool> First { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Calls { get; private set; }
+        public bool IsAvailable => true;
+
+        public Task<bool> ProveEffectAsync(JournalEntry entry) => ++Calls == 1 ? First.Task : Task.FromResult(true);
     }
 
     /// <summary>The old generation is offered without a pause while the session becomes free.</summary>

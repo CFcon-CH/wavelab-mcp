@@ -475,6 +475,7 @@ Der Abschlussnachweis belegt nur, dass nichts mehr läuft. Er sagt nichts darüb
 3. Zulässig ist nur der Abgleich, den der Benutzer in der Bridge-App auslöst, ab S9. Vorher meldet er „nicht verfügbar“, und es gibt keinen Aufruf.
 4. Frei wird die Sitzung nur durch einen getrennt qualifizierten Beleg der Wirkung über `IReconciliation`. Dann folgt `effect`. Der Zwischenbefund zählt nicht als solcher Beleg.
 5. Der alte Auftrag bleibt `outcome_unknown` und wird nie wiederholt.
+6. Je Journal läuft höchstens ein Abgleich. Zulassung und Eintritt sind ein Schritt. Solange er läuft, wird ein zweiter abgewiesen, und die Sitzung bleibt gesperrt.
 
 **Es gibt keinen zweiten Weg in den Abgleich.** Die Freigabe ruft `IReconciliation` nur auf, wenn der letzte Eintrag `proof` ist. `AllowsReconciliation` erhält die Werte aus `ReadOpen`, nie vom Aufrufer. Ohne `proof` steht dort `execution_ended = false`.
 
@@ -493,6 +494,7 @@ Alle Belege für Ausführungsende und Wirkung kommen hier aus Attrappen. **Damit
 | wie zuvor, dann `proof` | neue Generation, zum Abgleich berechtigt, `outcome_unknown`, null Übergaben, auch nach weiterem Neustart |
 | wie zuvor, Abgleich nicht verfügbar | null Abgleiche, null Plattformaufrufe |
 | wie zuvor, Attrappe belegt die Wirkung | nach `effect` frei, alter Auftrag bleibt `outcome_unknown` |
+| wie zuvor, zweite Anfrage, solange der erste Abgleich läuft | abgewiesen, genau ein Abgleich, null Übergaben. Frei erst nach dem Ende des ersten |
 | **Kein Umweg:** Aufrufe geordnet zurück, `Publish` mit `ExecutionEnded = true` und `EffectProven = false`, Attrappe des Abgleichs verfügbar, Anfrage aus der App | nichts geschrieben, `outcome_unknown`, null Abgleiche, null Plattformaufrufe, null Übergaben, auch nach Neustart |
 | derselbe Fall, je einzeln: keine Prozesskennung verzeichnet, zwei Kennungen verzeichnet, nur Bedingung 3 fehlt | kein `proof`, sonst wie vorige Zeile |
 | Journal mit `closed` und `effect_proven = false`, mit `effect` ohne `proof` oder mit `proof` und `effect_proven = true` | `journal_unreadable`, null Abgleiche, Plattformaufrufe und Übergaben |

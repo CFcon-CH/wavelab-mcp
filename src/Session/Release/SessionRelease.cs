@@ -22,13 +22,20 @@ public sealed class SessionRelease(SessionJournal journal, CompletionCheck compl
     /// <summary>Frees the session only if the effect is proven separately. The order stays unknown and is never repeated.</summary>
     public async Task<ReleaseOutcome> ReconcileAsync(bool requestedInBridgeApp)
     {
-        if (journal.ReadOpen() is not [var entry] || !entry.Evidence.AllowsReconciliation(journal.Proof, requestedInBridgeApp))
+        if (journal.BeginComparison(requestedInBridgeApp) is not { } entry)
             return ReleaseOutcome.NotAllowed;
-        if (!reconciliation.IsAvailable)
-            return ReleaseOutcome.NotAvailable;
-        return await reconciliation.ProveEffectAsync(entry)
-            ? Describe(journal.RecordEffect(entry.RequestId))
-            : ReleaseOutcome.NotProven;
+        try
+        {
+            if (!reconciliation.IsAvailable)
+                return ReleaseOutcome.NotAvailable;
+            return await reconciliation.ProveEffectAsync(entry)
+                ? Describe(journal.RecordEffect(entry.RequestId))
+                : ReleaseOutcome.NotProven;
+        }
+        finally
+        {
+            journal.EndComparison();
+        }
     }
 
     private static ReleaseOutcome Describe(PublicationOutcome? stored) => stored switch

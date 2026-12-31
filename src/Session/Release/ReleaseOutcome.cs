@@ -2,7 +2,7 @@ namespace WaveLab.Mcp.Session.Release;
 
 public enum ReleaseOutcome
 {
-    /// <summary>The preconditions are missing. Nothing was examined.</summary>
+    /// <summary>The preconditions are missing, or a comparison is still running. Nothing was examined.</summary>
     NotAllowed,
 
     /// <summary>No comparison with WaveLab is implemented.</summary>
