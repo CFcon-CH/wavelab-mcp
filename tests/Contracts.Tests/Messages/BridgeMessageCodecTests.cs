@@ -1,0 +1,146 @@
+using System.Text;
+using System.Text.Json;
+using WaveLab.Mcp.Contracts.BuildInfo;
+using WaveLab.Mcp.Contracts.Errors;
+using WaveLab.Mcp.Contracts.Messages;
+using WaveLab.Mcp.Contracts.Ports;
+using WaveLab.Mcp.Contracts.States;
+
+namespace WaveLab.Mcp.Contracts.Tests.Messages;
+
+public sealed class BridgeMessageCodecTests
+{
+    private const string Id = "55555555-5555-5555-5555-555555555555";
+    private const string CompletedHead = "{\"type\":\"order_completed\",\"protocol_version\":1,\"correlation_id\":\"" + Id + "\",\"data\":\"";
+    private const string Data = """{"name":"Grüße \ud83c\udfb5 | \u0001 \"","list":[1,null]}""";
+    private static readonly Guid Correlation = Guid.Parse(Id);
+
+    [Fact]
+    public void MessagesWithoutFreeDataSurviveTheRoundTrip()
+    {
+        BridgeMessage[] messages =
+        [
+            new Hello(),
+            new Refused(ErrorCode.ProtocolMismatch),
+            new StatusRequest(Correlation),
+            new StatusReport(Correlation, new SessionStatus(SessionState.ConnectingBlocked, TimeSpan.FromSeconds(1), 3, 4,
+                BlockScope.Capability, new BridgeBuildInfo("1.0.0.0", "windows-x64"))),
+            new OrderFailed(Correlation, ErrorCode.QueueFull),
+        ];
+
+        Assert.All(messages, message => Assert.Equal(message, RoundTrip(message)));
+    }
+
+    [Fact]
+    public void OrderDataSurvivesTheRoundTrip()
+    {
+        Guid operation = Guid.NewGuid();
+        JsonElement data = JsonElement.Parse(Data);
+
+        var request = Assert.IsType<OrderRequest>(RoundTrip(new OrderRequest(Correlation, operation, "list_clips", data)));
+        var completed = Assert.IsType<OrderCompleted>(RoundTrip(new OrderCompleted(Correlation, data)));
+
+        Assert.Equal((Correlation, operation, "list_clips"), (request.CorrelationId, request.OperationId, request.Capability));
+        Assert.True(JsonElement.DeepEquals(data, request.Arguments));
+        Assert.True(JsonElement.DeepEquals(data, completed.Data));
+    }
+
+    [Fact]
+    public void TheWireFormUsesTheCatalogNames()
+    {
+        JsonElement root = JsonElement.Parse(Encode(new OrderFailed(Correlation, ErrorCode.QueueFull)));
+
+        Assert.Equal("order_failed", root.GetProperty("type").GetString());
+        Assert.Equal(1, root.GetProperty("protocol_version").GetInt32());
+        Assert.All(ErrorCatalog.All, entry => Assert.Equal(entry.WireName,
+            JsonElement.Parse(Encode(new Refused(entry.Code))).GetProperty("code").GetString()));
+    }
+
+    [Theory]
+    [InlineData("x")]
+    [InlineData("ä")]
+    [InlineData("🎵")]
+    public void TheLimitCountsUtf8BytesAndIsInclusive(string text)
+    {
+        byte[] atLimit = CompletedOfSize(BridgeProtocol.MaxMessageBytes, text);
+
+        Assert.Equal(65_536, atLimit.Length);
+        Assert.IsType<OrderCompleted>(BridgeMessageCodec.Decode(atLimit).Message);
+        AssertRefused(DecodeFailure.TooLarge, CompletedOfSize(BridgeProtocol.MaxMessageBytes + 1, text));
+    }
+
+    [Fact]
+    public void TheSenderObeysTheSameLimit()
+    {
+        int free = BridgeProtocol.MaxMessageBytes - Encode(Completed("")).Length;
+
+        Assert.Equal(BridgeProtocol.MaxMessageBytes, Encode(Completed(new string('x', free))).Length);
+        Assert.False(BridgeMessageCodec.TryEncode(Completed(new string('x', free + 1)), out byte[] refused));
+        Assert.Empty(refused);
+        Assert.False(BridgeMessageCodec.TryEncode(Completed(new string('ä', free / 2 + 1)), out _));
+    }
+
+    [Theory]
+    [InlineData("""{"type":"from_the_future","protocol_version":2,"anything":true}""")]
+    [InlineData("""{"protocol_version":0}""")]
+    public void AnotherVersionIsRecognisedBeforeTheContent(string json) =>
+        AssertRefused(DecodeFailure.VersionMismatch, Encoding.UTF8.GetBytes(json));
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("null")]
+    [InlineData("[]")]
+    [InlineData("{}")]
+    [InlineData("""{"type":"hello"}""")]
+    [InlineData("""{"type":"hello","protocol_version":"1"}""")]
+    [InlineData("""{"protocol_version":1}""")]
+    [InlineData("""{"type":"run_script","protocol_version":1}""")]
+    [InlineData("""{"type":"hello","protocol_version":1,"extra":1}""")]
+    [InlineData("""{"type":"hello","protocol_version":1,"protocol_version":1}""")]
+    [InlineData("""{"type":"hello","protocol_version":1} {}""")]
+    [InlineData("""{"type":"hello","protocol_version":1""")]
+    [InlineData("""{"type":"refused","protocol_version":1}""")]
+    [InlineData("""{"type":"refused","protocol_version":1,"code":"no_such_code"}""")]
+    [InlineData("""{"type":"refused","protocol_version":1,"code":"queue_full, conflict"}""")]
+    [InlineData("""{"type":"refused","protocol_version":1,"code":"QueueFull"}""")]
+    [InlineData("""{"type":"refused","protocol_version":1,"code":" queue_full"}""")]
+    [InlineData("""{"type":"refused","protocol_version":1,"code":3}""")]
+    [InlineData("""{"type":"refused","protocol_version":1,"code":null}""")]
+    [InlineData("""{"type":"status_request","protocol_version":1,"correlation_id":"no-guid"}""")]
+    public void AnythingNotExactlySpecifiedIsInvalid(string json) =>
+        AssertRefused(DecodeFailure.Invalid, Encoding.UTF8.GetBytes(json));
+
+    [Fact]
+    public void BrokenUtf8InsideFreeDataIsInvalid() =>
+        AssertRefused(DecodeFailure.Invalid, [.. Encoding.UTF8.GetBytes(CompletedHead), 0xC3, 0x28, .. "\"}"u8]);
+
+    private static OrderCompleted Completed(string text) => new(Correlation, JsonSerializer.SerializeToElement(text));
+
+    private static byte[] CompletedOfSize(int size, string text)
+    {
+        int free = size - Encoding.UTF8.GetByteCount(CompletedHead) - 2;
+        int width = Encoding.UTF8.GetByteCount(text);
+        string filler = string.Concat(Enumerable.Repeat(text, free / width)) + new string('x', free % width);
+        return Encoding.UTF8.GetBytes(CompletedHead + filler + "\"}");
+    }
+
+    private static byte[] Encode(BridgeMessage message)
+    {
+        Assert.True(BridgeMessageCodec.TryEncode(message, out byte[] payload));
+        return payload;
+    }
+
+    private static BridgeMessage? RoundTrip(BridgeMessage message)
+    {
+        DecodeResult result = BridgeMessageCodec.Decode(Encode(message));
+        Assert.Null(result.Failure);
+        return result.Message;
+    }
+
+    private static void AssertRefused(DecodeFailure expected, byte[] payload)
+    {
+        DecodeResult result = BridgeMessageCodec.Decode(payload);
+        Assert.Equal(expected, result.Failure);
+        Assert.Null(result.Message);
+    }
+}
