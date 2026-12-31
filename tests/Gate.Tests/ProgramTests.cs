@@ -82,6 +82,11 @@ public sealed class ProgramTests
     [InlineData("built", "runner receipt misassigned or incomplete")]
     [InlineData("tested", "runner receipt misassigned or incomplete")]
     [InlineData("inventory", "source inventory differs")]
+    [InlineData("foreign-source", "coverage report misassigned: Probe -> src/Probe/Foreign.cs")]
+    [InlineData("declarations", "")]
+    [InlineData("omitted-code", "source inventory differs for ubuntu-24.04")]
+    [InlineData("suppression", "src/Probe/Probe.cs:2:")]
+    [InlineData("suppression-string", "")]
     [InlineData("missing-report", "coverage report missing")]
     [InlineData("no-reference", "ProjectReference has no path")]
     [InlineData("no-tests", "0/0 missed lines; 0/0 missed conditions")]
@@ -91,11 +96,71 @@ public sealed class ProgramTests
         bool noTests = fault == "no-tests";
         if (!noTests)
             Checkout.AddProjects(fault == "inventory");
+        if (fault == "declarations")
+        {
+            foreach (var (name, source, _) in Declarations)
+                File.WriteAllText($"src/Probe/{name}.cs", source);
+        }
+        if (fault == "omitted-code")
+        {
+            File.WriteAllText("src/Probe/MissingClass.cs", "class MissingClass { int Run() => 1; }");
+            File.WriteAllText("src/Probe/MissingInterface.cs", "interface MissingInterface { int Run() => 1; }");
+        }
+        if (fault == "suppression")
+            File.AppendAllText(Source, "// NOSONAR\n");
+        if (fault == "suppression-string")
+        {
+            File.AppendAllText(Source, SourcePolicyTests.InertMarkers);
+            File.AppendAllText("tests/Contracts.Tests/Tests.cs", "// NOSONAR\n");
+        }
         Directory.CreateDirectory("src/Empty");
         File.WriteAllText(Empty, "<Project />\n");
         if (fault == "no-reference")
             File.WriteAllText(Test, "<Project><ItemGroup><ProjectReference /></ItemGroup></Project>\n");
         string revision = Checkout.Commit();
+        AddReports(revision, fault);
+        using var output = new StringWriter();
+        int status = Entry.Run(["verify", "input", "evidence"], output);
+        if (refusal.Length == 0)
+            CheckEvidence(revision, fault, status);
+        else
+        {
+            Assert.Equal(1, status);
+            Assert.Contains(refusal, output.ToString());
+            if (fault == "omitted-code")
+            {
+                Assert.Contains("src/Probe/MissingClass.cs", output.ToString());
+                Assert.Contains("src/Probe/MissingInterface.cs", output.ToString());
+            }
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(SourcePolicyTests.UnprovenSources), MemberType = typeof(SourcePolicyTests))]
+    public void MissingSourceNeedsAProof(string source) => VerifySource("Extra.cs", source,
+        "source inventory differs for ubuntu-24.04; unproven: src/Probe/Extra.cs");
+
+    [Theory]
+    [MemberData(nameof(SourcePolicyTests.Suppressions), MemberType = typeof(SourcePolicyTests))]
+    public void RejectsSuppressionRegardlessOfCoverage(string file, string source, int line) =>
+        VerifySource(file, source, $"src/Probe/{file}:{line}: source policy:");
+
+    private static void VerifySource(string file, string source, string refusal)
+    {
+        using var checkout = new Checkout();
+        Checkout.AddProjects();
+        Directory.CreateDirectory("src/Empty");
+        File.WriteAllText(Empty, "<Project />\n");
+        File.WriteAllText($"src/Probe/{file}", source);
+        AddReports(Checkout.Commit(), "");
+        using var output = new StringWriter();
+        Assert.Equal(1, Entry.Run(["verify", "input", "evidence"], output));
+        Assert.Contains(refusal, output.ToString());
+    }
+
+    private static void AddReports(string revision, string fault)
+    {
+        bool noTests = fault == "no-tests";
         Environment.SetEnvironmentVariable("GATE_HEAD_REF", fault == "missing-report" ? "control/s0a-report-missing" : null);
         foreach (string runner in Runners)
         {
@@ -114,23 +179,67 @@ public sealed class ProgramTests
                 WriteReport(Path.Combine(folder, "coverage.opencover.xml"), fault);
             }
         }
-        using var output = new StringWriter();
-        int status = Entry.Run(["verify", "input", "evidence"], output);
-        if (refusal.Length == 0)
+    }
+
+    private static void CheckEvidence(string revision, string fault, int status)
+    {
+        Assert.Equal(0, status);
+        using var evidence = JsonDocument.Parse(File.ReadAllText("evidence/raw-counters.json"));
+        Assert.Equal(revision, evidence.RootElement.GetProperty("revision").GetString());
+        Assert.Equal(2, evidence.RootElement.GetProperty("counts").GetProperty("Branches").GetInt32());
+        Assert.Equal("no product sources", evidence.RootElement.GetProperty("files")[0].GetProperty("classification").GetString());
+        var import = XDocument.Load("evidence/coverage.xml");
+        Assert.Single(import.Descendants("lineToCover"));
+        Assert.Equal(Source, (string?)Assert.Single(import.Descendants("file")).Attribute("path"));
+        var proofs = evidence.RootElement.GetProperty("noExecutableLines").EnumerateArray().ToArray();
+        var probe = evidence.RootElement.GetProperty("files")[1];
+        Assert.Equal(fault == "declarations" ? "contains declarations without executable lines" : "measured",
+            probe.GetProperty("classification").GetString());
+        foreach (string runner in Runners)
+            Assert.Equal(Source, Assert.Single(probe.GetProperty("measuredByRunner").GetProperty(runner).EnumerateArray()).GetString());
+        if (fault != "declarations")
         {
-            Assert.Equal(0, status);
-            using var evidence = JsonDocument.Parse(File.ReadAllText("evidence/raw-counters.json"));
-            Assert.Equal(revision, evidence.RootElement.GetProperty("revision").GetString());
-            Assert.Equal(2, evidence.RootElement.GetProperty("counts").GetProperty("Branches").GetInt32());
-            Assert.Equal("no product sources", evidence.RootElement.GetProperty("files")[0].GetProperty("classification").GetString());
-            Assert.Single(XDocument.Load("evidence/coverage.xml").Descendants("lineToCover"));
+            Assert.Empty(proofs);
+            return;
         }
-        else
+
+        Assert.Equal(Declarations.Length * Runners.Length, proofs.Length);
+        foreach (var (name, _, reason) in Declarations)
+        foreach (string runner in Runners)
         {
-            Assert.Equal(1, status);
-            Assert.Contains(refusal, output.ToString());
+            var proof = Assert.Single(proofs, proof => proof.GetProperty("path").GetString() == $"src/Probe/{name}.cs"
+                && proof.GetProperty("runner").GetString() == runner);
+            Assert.Equal($"declarations only: {reason}", proof.GetProperty("reason").GetString());
         }
     }
+
+    private static readonly (string Name, string Source, string Reason)[] Declarations =
+    [
+        ("Mode", "#region Values\nnamespace Demo { enum Mode { Off, On = Off + 1 } }\n#endregion", "enum"),
+        ("IProbe", """
+            #nullable enable
+            namespace Demo;
+            using Action = System.Action;
+            [System.Obsolete(nameof(IProbe))]
+            interface IProbe
+            {
+                string Name { get; }
+                public int this[int key] { get; }
+                public int Read(int size = +1);
+                new int Count();
+                event Action Updated;
+            }
+            """, "interface without implementation"),
+        ("Handler", "namespace Demo; delegate void Handler(int value = default, int other = default(int));", "delegate"),
+        ("Limits", """
+            namespace Demo;
+            static class Limits
+            {
+                public const int Min = -1, Max = (int)(1L << 2), Mask = ~0;
+                public const bool Valid = !false;
+            }
+            """, "static class with constants only"),
+    ];
 
     [Fact]
     public void CliRefusesWrongOrDirtyCheckoutAndDoesNotRunSonarWithoutToken()
@@ -218,7 +327,8 @@ public sealed class ProgramTests
             <BranchPoint offset="1" path="1" ordinal="1" sl="1" fileid="1" /></BranchPoints>
             </Method></Methods></Class></Classes></Module></Modules></CoverageSession>
             """);
-        report.Descendants("File").Single().SetAttributeValue("fullPath", Path.GetFullPath(Source));
+        report.Descendants("File").Single().SetAttributeValue("fullPath",
+            Path.GetFullPath(fault == "foreign-source" ? "src/Probe/Foreign.cs" : Source));
         int lineHit = fault == "line" ? 0 : 1;
         int branchHit = fault == "branch" ? 0 : 1;
         report.Descendants("SequencePoint").Single().SetAttributeValue("vc", lineHit);

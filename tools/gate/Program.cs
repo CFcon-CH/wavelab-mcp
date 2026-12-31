@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Xml.Linq;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace WaveLab.Gate;
 
@@ -92,28 +93,65 @@ public static class Entry
         Directory.CreateDirectory(evidence);
         string revision = Revision();
         var inventory = ProjectInventory.Read();
+        var product = inventory.Where(project => !project.Test).ToArray();
+        var sources = product.SelectMany(project => project.Sources).ToDictionary(path => path, SourcePolicy.Read, StringComparer.Ordinal);
         var all = new CoverageData();
         var runs = new Dictionary<string, Counts>(StringComparer.Ordinal);
+        var measured = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        var proofs = new List<SourceProof>();
         string control = Controls.Select(Environment.GetEnvironmentVariable("GATE_HEAD_REF") ?? "");
         foreach (string runner in Runners)
         {
-            var runnerCounts = ReadRunner(Path.Combine(inputs, $"gate-raw-{runner}"), inventory, all, revision, runner, control);
+            var coverage = ReadRunner(Path.Combine(inputs, $"gate-raw-{runner}"), inventory, revision, runner, control);
+            var runnerFiles = coverage.Files.ToHashSet(StringComparer.Ordinal);
+            RecordProofs(product, runnerFiles, runner, sources, proofs);
+            measured.Add(runner, runnerFiles);
+            all.Merge(coverage);
+            var runnerCounts = coverage.Count();
             runs.Add(runner, runnerCounts);
             Write(Path.Combine(evidence, $"raw-counters-{runner}.json"), new { revision, runner, counts = runnerCounts });
         }
         var counts = all.Count();
-        var files = inventory.Where(p => !p.Test).Select(p => new
+        var provenPaths = proofs.Select(proof => proof.Path).ToHashSet(StringComparer.Ordinal);
+        var files = product.Select(p => new
         {
             project = p.Path, sourceFiles = p.Sources, runners = Runners.Where(p.RunsOn),
-            classification = p.Sources.Length != 0 ? "measured" : "no product sources",
+            classification = p.Sources.Length switch
+            {
+                0 => "no product sources",
+                _ when p.Sources.Any(provenPaths.Contains) => "contains declarations without executable lines",
+                _ => "measured",
+            },
+            measuredByRunner = Runners.Where(p.RunsOn).ToDictionary(runner => runner,
+                runner => p.Sources.Where(measured[runner].Contains), StringComparer.Ordinal),
         });
-        Write(Path.Combine(evidence, "raw-counters.json"), new { revision, counts, files, runs });
+        var noExecutableLines = proofs.Select(proof => new { path = proof.Path, runner = proof.Runner, reason = proof.Reason });
+        Write(Path.Combine(evidence, "raw-counters.json"), new { revision, counts, files, runs, noExecutableLines });
         all.ToImport().Save(Path.Combine(evidence, "coverage.xml"));
         if (counts.Lines == 0 || counts.Branches == 0 || counts.MissedLines != 0 || counts.MissedBranches != 0)
             throw new InvalidDataException($"coverage threshold: {counts.MissedLines}/{counts.Lines} missed lines; {counts.MissedBranches}/{counts.Branches} missed conditions");
     }
 
-    private static Counts ReadRunner(string raw, GateProject[] inventory, CoverageData all, string revision, string runner, string control)
+    private sealed record SourceProof(string Path, string Runner, string Reason);
+
+    private static void RecordProofs(GateProject[] product, HashSet<string> measured, string runner,
+        Dictionary<string, CompilationUnitSyntax> sources, List<SourceProof> proofs)
+    {
+        // ReadRunner already refuses files outside the report's permitted project inventory.
+        var unproven = new List<string>();
+        foreach (string path in product.Where(project => project.RunsOn(runner)).SelectMany(project => project.Sources)
+            .Where(path => !measured.Contains(path)).Order(StringComparer.Ordinal))
+        {
+            if (SourcePolicy.Proof(sources[path]) is { } reason)
+                proofs.Add(new SourceProof(path, runner, reason));
+            else
+                unproven.Add(path);
+        }
+        if (unproven.Count != 0)
+            throw new InvalidDataException($"coverage report incomplete: source inventory differs for {runner}; unproven: {string.Join(", ", unproven)}");
+    }
+
+    private static CoverageData ReadRunner(string raw, GateProject[] inventory, string revision, string runner, string control)
     {
         var receipt = JsonSerializer.Deserialize<RunnerReceipt>(File.ReadAllText(Path.Combine(raw, "receipt.json")))
             ?? throw new InvalidDataException("missing runner receipt");
@@ -135,11 +173,7 @@ public static class Entry
             var permitted = projects.Where(p => !p.Test && references.Contains(p.Path)).ToArray();
             CoverageReports.Read(report, receipt.Checkout, permitted, coverage);
         }
-        string[] files = projects.Where(p => !p.Test).SelectMany(project => project.Sources).Order(StringComparer.Ordinal).ToArray();
-        if (!files.SequenceEqual(coverage.Files))
-            throw new InvalidDataException($"coverage report incomplete: source inventory differs for {runner}");
-        all.Merge(coverage);
-        return coverage.Count();
+        return coverage;
     }
 
     private static void ValidateTests(string path)
