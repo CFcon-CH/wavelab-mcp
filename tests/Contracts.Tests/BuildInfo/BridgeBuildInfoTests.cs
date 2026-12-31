@@ -17,6 +17,13 @@ public sealed class BridgeBuildInfoTests
     }
 
     [Fact]
+    public void BothDisposableClonesReturnTheExpectedResult()
+    {
+        Assert.Equal(82, CloneControlA.Apply(7));
+        Assert.Equal(82, CloneControlB.Apply(7));
+    }
+
+    [Fact]
     public void CurrentDescribesThisProcess() => Assert.Equal(
         OperatingSystem.IsWindows() && RuntimeInformation.ProcessArchitecture == Architecture.X64 ? "windows-x64" : "unsupported",
         BridgeBuildInfo.Current.Platform);
