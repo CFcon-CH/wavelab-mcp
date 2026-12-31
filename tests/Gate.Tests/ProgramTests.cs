@@ -148,17 +148,25 @@ public sealed class ProgramTests
         VerifySource(file, source, $"src/Probe/{file}:{line}: source policy:");
 
     [Theory]
-    [InlineData("", "")]
-    [InlineData("other-suite", "misassigned: module TestDoubles")]
-    [InlineData("no-reference", "misassigned: module TestDoubles")]
-    [InlineData("empty-double", "misassigned: TestDoubles -> tests/TestDoubles/Fake.cs")]
-    [InlineData("empty-module", "")]
-    [InlineData("branch-only", "incomplete: module TestDoubles has no sequence points")]
-    [InlineData("unknown-module", "misassigned: module Unknown")]
-    [InlineData("other-double", "misassigned: module OtherDouble")]
-    [InlineData("wrong-source", "misassigned: TestDoubles -> src/Probe/Probe.cs")]
-    [InlineData("missing-product", "source inventory differs for ubuntu-24.04; unproven: src/Probe/Probe.cs")]
-    public void OnlyContractsTestsCanReportItsInventoriedDoubleWithoutCountingIt(string fault, string refusal)
+    [InlineData("Contracts", "", "")]
+    [InlineData("Transport", "", "")]
+    [InlineData("Session", "", "")]
+    [InlineData("Bridge", "", "")]
+    [InlineData("Adapter", "", "misassigned: module TestDoubles")]
+    [InlineData("Carrier", "", "misassigned: module TestDoubles")]
+    [InlineData("Other", "", "misassigned: module TestDoubles")]
+    [InlineData("Contracts", "no-reference", "misassigned: module TestDoubles")]
+    [InlineData("Transport", "no-reference", "misassigned: module TestDoubles")]
+    [InlineData("Session", "no-reference", "misassigned: module TestDoubles")]
+    [InlineData("Bridge", "no-reference", "misassigned: module TestDoubles")]
+    [InlineData("Contracts", "empty-double", "misassigned: TestDoubles -> tests/TestDoubles/Fake.cs")]
+    [InlineData("Contracts", "empty-module", "")]
+    [InlineData("Contracts", "branch-only", "incomplete: module TestDoubles has no sequence points")]
+    [InlineData("Contracts", "unknown-module", "misassigned: module Unknown")]
+    [InlineData("Bridge", "other-double", "misassigned: module OtherDouble")]
+    [InlineData("Contracts", "wrong-source", "misassigned: TestDoubles -> src/Probe/Probe.cs")]
+    [InlineData("Contracts", "missing-product", "source inventory differs for ubuntu-24.04; unproven: src/Probe/Probe.cs")]
+    public void OnlyExplicitSuitesCanReportTheirInventoriedDoubleWithoutCountingIt(string suite, string fault, string refusal)
     {
         using var checkout = new Checkout();
         Checkout.AddProjects();
@@ -169,13 +177,13 @@ public sealed class ProgramTests
         File.WriteAllText(doubleProject, "<Project />");
         if (fault is not ("empty-double" or "empty-module"))
             File.WriteAllText(DoubleSource, "class Fake { int Read() => 1; }");
-        const string otherSuite = "tests/Other.Tests/Other.Tests.csproj";
-        string reportingSuite = fault == "other-suite" ? otherSuite : Test;
-        if (reportingSuite == otherSuite)
+        string suiteDirectory = $"tests/{suite}.Tests";
+        string reportingSuite = $"{suiteDirectory}/{suite}.Tests.csproj";
+        if (reportingSuite != Test)
         {
-            Directory.CreateDirectory("tests/Other.Tests");
-            File.Move(Test, otherSuite);
-            File.Move("tests/Contracts.Tests/Tests.cs", "tests/Other.Tests/Tests.cs");
+            Directory.CreateDirectory(suiteDirectory);
+            File.Move(Test, reportingSuite);
+            File.Move("tests/Contracts.Tests/Tests.cs", $"{suiteDirectory}/Tests.cs");
         }
         if (fault != "no-reference")
         {
@@ -186,13 +194,14 @@ public sealed class ProgramTests
         }
 
         string revision = Checkout.Commit();
+        string[] built = new[] { Empty, Probe, reportingSuite, doubleProject }.Order(StringComparer.Ordinal).ToArray();
         foreach (string runner in Runners)
         {
             string raw = $"input/gate-raw-{runner}";
             string reportDir = Path.Combine(raw, Path.GetFileNameWithoutExtension(reportingSuite));
             Directory.CreateDirectory(reportDir);
             Entry.Write(Path.Combine(raw, "receipt.json"), new RunnerReceipt(revision, runner,
-                Directory.GetCurrentDirectory(), [Empty, Probe, reportingSuite, doubleProject], [reportingSuite]));
+                Directory.GetCurrentDirectory(), built, [reportingSuite]));
             WriteTrx(Path.Combine(reportDir, "tests.trx"), 1, 1);
             string report = Path.Combine(reportDir, "coverage.opencover.xml");
             WriteReport(report, "");

@@ -99,8 +99,20 @@
           "xunit.extensibility.core": "[2.9.3]"
         }
       },
-      "session": {
+      "contracts": {
         "type": "Project"
+      },
+      "session": {
+        "type": "Project",
+        "dependencies": {
+          "Contracts": "[1.0.0, )"
+        }
+      },
+      "testdoubles": {
+        "type": "Project",
+        "dependencies": {
+          "Contracts": "[1.0.0, )"
+        }
       }
     }
   }

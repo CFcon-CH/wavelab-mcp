@@ -12,6 +12,13 @@ public static class Entry
     private const string CoverageFile = "coverage.opencover.xml";
     private const string ContractsTests = "tests/Contracts.Tests/Contracts.Tests.csproj";
     private const string TestDoubles = "tests/TestDoubles/TestDoubles.csproj";
+    private static readonly HashSet<string> TestDoubleSuites = new(StringComparer.Ordinal)
+    {
+        ContractsTests,
+        "tests/Bridge.Tests/Bridge.Tests.csproj",
+        "tests/Session.Tests/Session.Tests.csproj",
+        "tests/Transport.Tests/Transport.Tests.csproj",
+    };
 
     public static int Main(string[] args) => Run(args, Console.Error);
 
@@ -173,7 +180,7 @@ public static class Entry
                 report = Controls.Report(control, report);
             var references = ProjectInventory.References(test.Path);
             var permitted = projects.Where(p => !p.Test && references.Contains(p.Path)).ToArray();
-            var testDouble = test.Path == ContractsTests && references.Contains(TestDoubles)
+            var testDouble = TestDoubleSuites.Contains(test.Path) && references.Contains(TestDoubles)
                 ? projects.SingleOrDefault(p => p.Path == TestDoubles) : null;
             CoverageReports.Read(report, receipt.Checkout, permitted, coverage, testDouble: testDouble);
         }

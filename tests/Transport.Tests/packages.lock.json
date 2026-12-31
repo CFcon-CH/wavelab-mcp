@@ -99,8 +99,20 @@
           "xunit.extensibility.core": "[2.9.3]"
         }
       },
-      "transport": {
+      "contracts": {
         "type": "Project"
+      },
+      "testdoubles": {
+        "type": "Project",
+        "dependencies": {
+          "Contracts": "[1.0.0, )"
+        }
+      },
+      "transport": {
+        "type": "Project",
+        "dependencies": {
+          "Contracts": "[1.0.0, )"
+        }
       }
     }
   }
