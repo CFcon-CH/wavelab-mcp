@@ -57,7 +57,11 @@ public sealed class SonarAnalysisTests
     {
         using var client = new HttpClient(new Api(_ => JsonSerializer.Serialize(new { task = new { status } })));
         int pauses = 0;
-        var ex = Assert.Throws<InvalidDataException>(() => SonarAnalysis.WaitForAnalysis(client, "", "task", "7", () => pauses++, 2));
+        var ex = Assert.Throws<InvalidDataException>(() => SonarAnalysis.WaitForAnalysis(client, "", "task", "7", delay =>
+        {
+            Assert.Equal(TimeSpan.FromSeconds(5), delay);
+            pauses++;
+        }, 2));
         Assert.Contains(diagnosis, ex.Message);
         Assert.Equal(status == "FAILED" ? 0 : 2, pauses);
     }
@@ -72,7 +76,7 @@ public sealed class SonarAnalysisTests
         {
             task = new { status = "SUCCESS", id, componentKey = project, pullRequest = pr, analysisId = "analysis" },
         })));
-        var ex = Assert.Throws<InvalidDataException>(() => SonarAnalysis.WaitForAnalysis(client, "", "task", "7", () => { }));
+        var ex = Assert.Throws<InvalidDataException>(() => SonarAnalysis.WaitForAnalysis(client, "", "task", "7", _ => { }));
         Assert.Contains("different project or PR", ex.Message);
     }
 
@@ -139,8 +143,9 @@ public sealed class SonarAnalysisTests
             using var client = new HttpClient(new Api(Response, fault == "not-found" ? "/api/measures/component" : ""));
             const string name = "analysis.json";
             string evidence = Path.Combine(directory.FullName, name);
-            void Read() => SonarAnalysis.ReadEvidence(client, "fixture", directory.FullName, Revision, pr, "task",
-                new Counts(3, 0, 2, 0), isPr ? new Counts(0, 0, 0, 0) : null, () => throw new InvalidOperationException());
+            void Read() => SonarAnalysis.ReadEvidence(client, "fixture", new SonarScope(Revision, pr, "", "", ""),
+                new ScannerResult(directory.FullName, "task", new Counts(3, 0, 2, 0), isPr ? new Counts(0, 0, 0, 0) : null),
+                _ => throw new InvalidOperationException());
             if (fault.Length == 0)
             {
                 Read();

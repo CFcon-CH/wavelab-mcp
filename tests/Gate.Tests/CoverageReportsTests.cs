@@ -30,6 +30,96 @@ public sealed class CoverageReportsTests
     }
 
     [Theory]
+    [InlineData("empty", "empty: no modules")]
+    [InlineData("shape", "empty: no modules")]
+    [InlineData("summary", "incomplete: missing summary")]
+    [InlineData("branches", "incomplete: point counts")]
+    [InlineData("visited-sequence", "incomplete: point counts")]
+    [InlineData("visited-branch", "incomplete: point counts")]
+    [InlineData("no-name", "incomplete: no module name")]
+    [InlineData("test", "misassigned: module P")]
+    [InlineData("no-source", "misassigned: module P")]
+    [InlineData("wrong-source", "misassigned: P ->")]
+    [InlineData("no-points", "incomplete: module P has no sequence points")]
+    [InlineData("no-method", "incomplete: branch without method")]
+    [InlineData("orphan-point", "incomplete: branch without method")]
+    [InlineData("missing-attribute", "incomplete: missing offset")]
+    [InlineData("fileid", "misassigned: unknown file ID")]
+    [InlineData("line-zero", "misassigned: invalid source coordinate")]
+    [InlineData("line-large", "misassigned: invalid source coordinate")]
+    [InlineData("visit-negative", "incomplete: invalid visit count")]
+    [InlineData("visit-null", "incomplete: invalid visit count")]
+    [InlineData("outside", "misassigned: source outside checkout")]
+    [InlineData("", "")]
+    public void OpenCoverValidatesTheInventoryAndCountersIndependently(string fault, string diagnostic)
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            const string source = "src/P/Code.cs";
+            const string checkout = "c:\\work\\repo\\";
+            string path = Path.Combine(root.FullName, source);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, "code\n");
+            var xml = XElement.Parse("""
+                <CoverageSession><Summary numSequencePoints="1" numBranchPoints="1" visitedSequencePoints="1" visitedBranchPoints="0" />
+                <Modules><Module><ModuleName>P</ModuleName><Files><File uid="1" fullPath="C:\WORK\REPO\src\P\Code.cs" /></Files>
+                <Classes><Class><Methods><Method><Name>Probe</Name><SequencePoints><SequencePoint vc="1" sl="1" fileid="1" />
+                </SequencePoints><BranchPoints><BranchPoint vc="0" sl="1" fileid="1" offset="1" path="0" ordinal="0" />
+                </BranchPoints></Method></Methods></Class></Classes></Module></Modules></CoverageSession>
+                """);
+            XElement Element(string name) => xml.Descendants(name).Single();
+            void Attr(string name, string key, object? value) => Element(name).SetAttributeValue(key, value);
+            switch (fault)
+            {
+                case "empty": Element("Module").Remove(); break;
+                case "shape": xml.Name = "Other"; break;
+                case "summary": Element("Summary").Remove(); break;
+                case "branches": Attr("Summary", "numBranchPoints", 0); break;
+                case "visited-sequence": Attr("Summary", "visitedSequencePoints", 0); break;
+                case "visited-branch": Attr("Summary", "visitedBranchPoints", 1); break;
+                case "no-name": Element("ModuleName").Remove(); break;
+                case "wrong-source": Attr("File", "fullPath", "C:/Work/Repo/src/Other.cs"); break;
+                case "no-points":
+                    Element("SequencePoint").Remove();
+                    Attr("Summary", "numSequencePoints", 0);
+                    Attr("Summary", "visitedSequencePoints", 0);
+                    break;
+                case "no-method": Element("Name").Remove(); break;
+                case "orphan-point":
+                    var point = Element("BranchPoint");
+                    point.Remove();
+                    Element("Module").Add(point);
+                    break;
+                case "missing-attribute": Attr("BranchPoint", "offset", null); break;
+                case "fileid": Attr("SequencePoint", "fileid", 2); break;
+                case "line-zero": Attr("SequencePoint", "sl", 0); break;
+                case "line-large": Attr("SequencePoint", "sl", 2); break;
+                case "visit-negative": Attr("SequencePoint", "vc", -1); break;
+                case "visit-null": Attr("SequencePoint", "vc", null); break;
+                case "outside": Attr("File", "fullPath", "C:/Work/Repo-backup/src/P/Code.cs"); break;
+            }
+            string report = Path.Combine(root.FullName, "report.xml");
+            xml.Save(report);
+            GateProject[] inventory = [new("src/P/P.csproj", fault == "no-source" ? [] : [source], fault == "test", false)];
+            var data = new CoverageData();
+            void Read() => CoverageReports.Read(report, checkout, inventory, data, root.FullName);
+            if (diagnostic.Length == 0)
+            {
+                Read();
+                var merged = new CoverageData();
+                merged.Merge(data);
+                Assert.Equal(new Counts(1, 0, 1, 1), merged.Count());
+            }
+            else
+            {
+                Assert.Contains(diagnostic, Assert.Throws<InvalidDataException>(Read).Message);
+            }
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Theory]
     [InlineData("", "")]
     [InlineData("report-missing", "coverage report missing")]
     [InlineData("report-empty", "coverage report empty")]

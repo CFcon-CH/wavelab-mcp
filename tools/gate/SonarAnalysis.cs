@@ -5,6 +5,9 @@ using System.Xml.Linq;
 
 namespace WaveLab.Gate;
 
+public sealed record SonarScope(string Revision, string PullRequest, string HeadRef, string BaseRef, string BaseSha);
+public sealed record ScannerResult(string EvidenceDirectory, string TaskId, Counts Overall, Counts? NewCode);
+
 public static class SonarAnalysis
 {
     private const string Project = "CFcon-CH_wavelab-mcp";
@@ -16,40 +19,56 @@ public static class SonarAnalysis
     public static void Run(string evidence, string revision)
     {
         string token = Env("SONAR_TOKEN");
+        var scope = new SonarScope(revision, Env("GATE_PR"), Env("GATE_HEAD_REF"), Env("GATE_BASE_REF"), Env("GATE_BASE_SHA"));
+        Run(evidence, scope, token);
+    }
+
+    public static void Run(string evidence, SonarScope scope, string token,
+        HttpMessageHandler? transport = null, Func<string, string[], bool, string>? command = null)
+    {
+        using var client = new HttpClient(transport ?? new HttpClientHandler { AllowAutoRedirect = false })
+            { Timeout = TimeSpan.FromSeconds(30) };
+        var scan = Scan(evidence, scope, token, "tools/gate/tool-versions.json", OperatingSystem.IsWindows(),
+            command ?? ExternalCalls.Run, BuildProjects);
+        ReadEvidence(client, token, scope, scan, Thread.Sleep);
+    }
+
+    private static void BuildProjects() => Entry.Build(ProjectInventory.Read(), scan: true, Entry.Dotnet);
+
+    public static ScannerResult Scan(string evidence, SonarScope scope, string token, string pins, bool windows,
+        Func<string, string[], bool, string> command, Action build)
+    {
         if (string.IsNullOrWhiteSpace(token))
             throw new InvalidDataException("SONAR_TOKEN unavailable; quality gate cannot be evaluated");
-        string pr = Env("GATE_PR");
-        string[] options = PullRequestOptions(pr, Env("GATE_HEAD_REF"), Env("GATE_BASE_REF"));
+        string[] options = PullRequestOptions(scope.PullRequest, scope.HeadRef, scope.BaseRef);
         string import = Path.Combine(evidence, "coverage.xml");
         var coverage = XDocument.Load(import);
         Counts overall = CountImport(coverage, _ => _ => true);
         Counts? newCode = null;
-        if (pr.Length != 0)
+        if (scope.PullRequest.Length != 0)
         {
-            string baseline = BaseRevision(Env("GATE_BASE_SHA"));
-            newCode = CountImport(coverage, file => NewLines(ExternalCalls.Run("git",
-                ["diff", "--no-ext-diff", "--no-renames", "--unified=0", $"{baseline}...HEAD", "--", file])));
+            string baseline = BaseRevision(scope.BaseSha);
+            newCode = CountImport(coverage, file => NewLines(command("git",
+                ["diff", "--no-ext-diff", "--no-renames", "--unified=0", $"{baseline}...HEAD", "--", file], false)));
         }
         string sonar = Path.Combine(evidence, "scanner");
         Directory.CreateDirectory(sonar);
         string taskFile = Path.Combine(sonar, "report-task.txt");
-        string scanner = InstallScanner(Path.Combine(Path.GetDirectoryName(evidence)!, "gate-scanner-tool"));
-        ExternalCalls.Run(scanner, ["begin", $"/k:{Project}", $"/o:{Organization}", "/d:sonar.host.url=https://sonarcloud.io",
-            $"/d:sonar.token={token}", $"/d:sonar.scm.revision={revision}", $"/d:sonar.coverageReportPaths={import}",
+        string scanner = InstallScanner(Path.Combine(Path.GetDirectoryName(evidence)!, "gate-scanner-tool"), pins, windows, command);
+        command(scanner, ["begin", $"/k:{Project}", $"/o:{Organization}", "/d:sonar.host.url=https://sonarcloud.io",
+            $"/d:sonar.token={token}", $"/d:sonar.scm.revision={scope.Revision}", $"/d:sonar.coverageReportPaths={import}",
             $"/d:sonar.scanner.metadataFilePath={taskFile}", .. options], true);
-        Entry.Build(ProjectInventory.Read(), scan: true, Entry.Dotnet);
-        ExternalCalls.Run(scanner, ["end", $"/d:sonar.token={token}"], true);
-        string taskId = TaskId(File.ReadLines(taskFile));
-        using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(30) };
-        ReadEvidence(client, token, sonar, revision, pr, taskId, overall, newCode, () => Thread.Sleep(TimeSpan.FromSeconds(5)));
+        build();
+        command(scanner, ["end", $"/d:sonar.token={token}"], true);
+        return new ScannerResult(sonar, TaskId(File.ReadLines(taskFile)), overall, newCode);
     }
 
-    private static string InstallScanner(string directory)
+    private static string InstallScanner(string directory, string pinPath, bool windows, Func<string, string[], bool, string> command)
     {
-        using var pins = JsonDocument.Parse(File.ReadAllText("tools/gate/tool-versions.json"));
-        ExternalCalls.Run("dotnet", ["tool", "install", "dotnet-sonarscanner", "--tool-path", directory, "--version",
-            Value(pins.RootElement, "sonarScanner"), "--source", "https://api.nuget.org/v3/index.json"]);
-        return Path.Combine(directory, OperatingSystem.IsWindows() ? "dotnet-sonarscanner.exe" : "dotnet-sonarscanner");
+        using var pins = JsonDocument.Parse(File.ReadAllText(pinPath));
+        command("dotnet", ["tool", "install", "dotnet-sonarscanner", "--tool-path", directory, "--version",
+            Value(pins.RootElement, "sonarScanner"), "--source", "https://api.nuget.org/v3/index.json"], false);
+        return Path.Combine(directory, windows ? "dotnet-sonarscanner.exe" : "dotnet-sonarscanner");
     }
 
     public static string[] PullRequestOptions(string pr, string branch, string baseRef)
@@ -63,9 +82,11 @@ public static class SonarAnalysis
 
     public static string TaskId(IEnumerable<string> metadata) => metadata.Single(line => line.StartsWith("ceTaskId=", StringComparison.Ordinal))[9..];
 
-    public static void ReadEvidence(HttpClient client, string token, string sonar, string revision, string pr,
-        string taskId, Counts overall, Counts? newCode, Action pause)
+    public static void ReadEvidence(HttpClient client, string token, SonarScope target, ScannerResult scan, Action<TimeSpan> pause)
     {
+        string pr = target.PullRequest;
+        string revision = target.Revision;
+        var (sonar, taskId, overall, newCode) = scan;
         var scope = pr.Length == 0 ? ("branch", "main") : ("pullRequest", pr);
         string analysisId = WaitForAnalysis(client, token, taskId, pr, pause);
         string snapshot = RevisionSnapshot(client, scope, revision, analysisId);
@@ -112,7 +133,7 @@ public static class SonarAnalysis
             throw new InvalidDataException("sonar quality gate not OK or unresolved issues present");
     }
 
-    public static string WaitForAnalysis(HttpClient client, string token, string taskId, string pr, Action pause, int attempts = 90)
+    public static string WaitForAnalysis(HttpClient client, string token, string taskId, string pr, Action<TimeSpan> pause, int attempts = 90)
     {
         for (int i = 0; i < attempts; i++)
         {
@@ -126,7 +147,7 @@ public static class SonarAnalysis
             }
             if (status is not ("PENDING" or "IN_PROGRESS"))
                 throw new InvalidDataException($"sonar compute engine did not succeed: {status}");
-            pause();
+            pause(TimeSpan.FromSeconds(5));
         }
         throw new InvalidDataException("sonar compute engine timeout");
     }

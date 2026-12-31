@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using System.Xml.Linq;
 using WaveLab.Gate;
@@ -12,7 +13,8 @@ public sealed class ProgramTests
 {
     private const string Source = "src/Probe/Probe.cs";
     private const string Probe = "src/Probe/Probe.csproj";
-    private const string Test = "tests/Probe.Tests/Probe.Tests.csproj";
+    private const string Test = "tests/Contracts.Tests/Contracts.Tests.csproj";
+    private const string Empty = "src/Empty/Empty.csproj";
     private static readonly string[] Runners = ["ubuntu-24.04", "macos-15", "windows-2025"];
 
     [Fact]
@@ -44,7 +46,7 @@ public sealed class ProgramTests
     public void CollectionRecordsOnlyProjectsAndTestsActuallySelected(int total, int passed, string refusal)
     {
         using var checkout = new Checkout();
-        var inventory = ProjectInventory.Discover([Probe, Source, Test, "tests/Probe.Tests/Tests.cs", "src/Windows/Windows.csproj"]);
+        var inventory = ProjectInventory.Discover([Probe, Source, Test, "tests/Contracts.Tests/Tests.cs", "src/Windows/Windows.csproj"]);
         string raw = Path.GetFullPath("raw");
         var commands = new List<string>();
         void Run() => Entry.CollectForRunner(raw, "fixture", "ubuntu-24.04", inventory, args =>
@@ -76,10 +78,13 @@ public sealed class ProgramTests
     [InlineData("branch", "0/1 missed lines; 1/2 missed conditions")]
     [InlineData("line", "1/1 missed lines; 0/2 missed conditions")]
     [InlineData("receipt", "runner receipt misassigned or incomplete")]
+    [InlineData("null-receipt", "missing runner receipt")]
     [InlineData("runner", "runner receipt misassigned or incomplete")]
     [InlineData("built", "runner receipt misassigned or incomplete")]
     [InlineData("tested", "runner receipt misassigned or incomplete")]
     [InlineData("inventory", "source inventory differs")]
+    [InlineData("missing-report", "coverage report missing")]
+    [InlineData("no-reference", "ProjectReference has no path")]
     [InlineData("no-tests", "0/0 missed lines; 0/0 missed conditions")]
     public void ReconciliationWritesEvidenceAndDoesNotHideMissingCoverage(string fault, string refusal)
     {
@@ -87,19 +92,24 @@ public sealed class ProgramTests
         bool noTests = fault == "no-tests";
         if (!noTests)
             checkout.AddProjects(fault == "inventory");
+        Directory.CreateDirectory("src/Empty");
+        File.WriteAllText(Empty, "<Project />\n");
+        if (fault == "no-reference")
+            File.WriteAllText(Test, "<Project><ItemGroup><ProjectReference /></ItemGroup></Project>\n");
         string revision = checkout.Commit();
+        Environment.SetEnvironmentVariable("GATE_HEAD_REF", fault == "missing-report" ? "control/s0a-report-missing" : "feature");
         foreach (string runner in Runners)
         {
             string folder = $"input/gate-raw-{runner}";
             Directory.CreateDirectory(folder);
-            string[] built = noTests || fault == "built" ? [] : [Probe, Test];
+            string[] built = fault == "built" ? [] : noTests ? [Empty] : [Empty, Probe, Test];
             string[] tested = noTests || fault == "tested" ? [] : [Test];
             var receipt = new RunnerReceipt(fault == "receipt" ? "other" : revision, fault == "runner" ? "other" : runner,
                 Directory.GetCurrentDirectory(), built, tested);
-            File.WriteAllText(Path.Combine(folder, "receipt.json"), JsonSerializer.Serialize(receipt));
+            File.WriteAllText(Path.Combine(folder, "receipt.json"), fault == "null-receipt" ? "null" : JsonSerializer.Serialize(receipt));
             if (!noTests)
             {
-                folder = Path.Combine(folder, "Probe.Tests");
+                folder = Path.Combine(folder, "Contracts.Tests");
                 Directory.CreateDirectory(folder);
                 WriteTrx(Path.Combine(folder, "tests.trx"), 1, 1);
                 WriteReport(Path.Combine(folder, "coverage.opencover.xml"), fault);
@@ -113,6 +123,7 @@ public sealed class ProgramTests
             using var evidence = JsonDocument.Parse(File.ReadAllText("evidence/raw-counters.json"));
             Assert.Equal(revision, evidence.RootElement.GetProperty("revision").GetString());
             Assert.Equal(2, evidence.RootElement.GetProperty("counts").GetProperty("Branches").GetInt32());
+            Assert.Equal("no product sources", evidence.RootElement.GetProperty("files")[0].GetProperty("classification").GetString());
             Assert.Single(XDocument.Load("evidence/coverage.xml").Descendants("lineToCover"));
         }
         else
@@ -150,6 +161,46 @@ public sealed class ProgramTests
         Environment.SetEnvironmentVariable("GATE_RUNNER", "other");
         Assert.Equal(1, Entry.Run(["collect", "other"], output));
         Assert.Contains("unknown runner", output.ToString());
+    }
+
+    [Fact]
+    public void SonarOrchestrationBuildsTheCheckoutBeforeQueryingItsTask()
+    {
+        using var checkout = new Checkout();
+        Directory.CreateDirectory("src/Probe");
+        File.WriteAllText(Probe, """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>""");
+        File.WriteAllText(Source, "public class Probe { public int Read() => 1; }\n");
+        File.WriteAllText("src/Probe/packages.lock.json", """{"version":1,"dependencies":{"net10.0":{}}}""");
+        Directory.CreateDirectory("tools/gate");
+        File.WriteAllText("tools/gate/tool-versions.json", """{"sonarScanner":"12.2.0"}""");
+        string revision = checkout.Commit();
+        const string dll = "src/Probe/bin/Release/net10.0/Probe.dll";
+        string evidence = Directory.CreateDirectory("evidence").FullName;
+        File.WriteAllText(Path.Combine(evidence, "coverage.xml"), "<coverage version=\"1\" />");
+        const string task = "evidence/scanner/report-task.txt";
+        var failure = Assert.Throws<InvalidDataException>(() => SonarAnalysis.Run(evidence,
+            new SonarScope(revision, "", "", "", ""), "fixture", new RefuseTask(), (_, args, _) =>
+            {
+                if (args[0] == "end")
+                {
+                    Assert.True(File.Exists(dll));
+                    File.WriteAllText(task, "ceTaskId=task\n");
+                }
+                return "";
+            }));
+        Assert.Contains("api/ce/task: HTTP 404", failure.Message);
+    }
+
+    private sealed class RefuseTask : HttpMessageHandler
+    {
+        protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken token)
+        {
+            Assert.Equal("https://sonarcloud.io/api/ce/task?id=task", request.RequestUri?.AbsoluteUri);
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
+            Task.FromResult(Send(request, token));
     }
 
     private static void WriteTrx(string path, int total, int passed) =>
@@ -195,12 +246,12 @@ public sealed class ProgramTests
         public void AddProjects(bool secondSource = false)
         {
             Directory.CreateDirectory("src/Probe");
-            Directory.CreateDirectory("tests/Probe.Tests");
+            Directory.CreateDirectory("tests/Contracts.Tests");
             File.WriteAllText(Source, "class Probe { static int Value() => 1; }\n");
             if (secondSource)
                 File.WriteAllText("src/Probe/Unaccounted.cs", "class Unaccounted { }\n");
             File.WriteAllText(Probe, "<Project />\n");
-            File.WriteAllText("tests/Probe.Tests/Tests.cs", "class Tests { }\n");
+            File.WriteAllText("tests/Contracts.Tests/Tests.cs", "class Tests { }\n");
             File.WriteAllText(Test, "<Project><ItemGroup><ProjectReference Include=\"../../src/Probe/Probe.csproj\" /></ItemGroup></Project>\n");
         }
 
