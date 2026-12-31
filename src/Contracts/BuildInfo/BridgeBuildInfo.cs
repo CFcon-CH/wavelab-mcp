@@ -12,5 +12,5 @@ public sealed record BridgeBuildInfo(string Version, string Platform)
 
     public static BridgeBuildInfo ForPlatform(bool isWindowsX64) => new(
         typeof(BridgeBuildInfo).Assembly.GetName().Version!.ToString(),
-        isWindowsX64 ? "windows-x64" : "unsupported");
+        isWindowsX64 ? "windows-x64" : RuntimeInformation.ProcessArchitecture == Architecture.Wasm ? "wasm" : "unsupported");
 }
