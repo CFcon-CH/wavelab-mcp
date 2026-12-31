@@ -2,6 +2,8 @@ using System.Reflection;
 using System.Text.Json;
 using WaveLab.Mcp.Contracts.Errors;
 using WaveLab.Mcp.Contracts.Messages;
+using WaveLab.Mcp.Contracts.Ports;
+using WaveLab.Mcp.Contracts.States;
 using WaveLab.Mcp.Transport.Client;
 using WaveLab.Mcp.Transport.Wire;
 
@@ -9,6 +11,97 @@ namespace WaveLab.Mcp.Transport.Tests.Client;
 
 public sealed class ClientConnectionTests
 {
+    [Fact]
+    public async Task CancellationBeforeSendingStatusDoesNotCloseOrWriteToIdleConnection()
+    {
+        var request = new StatusRequest(Guid.NewGuid());
+        using var stream = new Transcript(await FramesAsync(Report(request)));
+        using var connection = Connect(stream);
+        using var canceled = new CancellationTokenSource();
+        await canceled.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => connection.RequestStatusAsync(request, canceled.Token));
+        Assert.Empty(stream.Written);
+        Assert.Equal((Report(request), null), await connection.RequestStatusAsync(request, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ConcurrentStatusCallsUseSeparateCorrelationsAndOrdersNeverEnterTheirExchange()
+    {
+        var first = new StatusRequest(Guid.NewGuid());
+        var canceled = new StatusRequest(Guid.NewGuid());
+        var next = new StatusRequest(Guid.NewGuid());
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var stream = new Transcript(await FramesAsync(Report(first), Report(next)),
+            beforeFirstPayload: token => release.Task.WaitAsync(token));
+        using var connection = Connect(stream);
+        using var queued = new CancellationTokenSource();
+        Task<(StatusReport?, ConnectionFailure?)> started = connection.RequestStatusAsync(first, CancellationToken.None);
+        var waiting = connection.RequestStatusAsync(canceled, queued.Token);
+        var second = connection.RequestStatusAsync(next, CancellationToken.None);
+        try
+        {
+            Assert.False(waiting.IsCompleted);
+            Assert.False(second.IsCompleted);
+            var order = Request(0);
+            Assert.Equal(new OrderFailed(order.CorrelationId, ErrorCode.NotDispatched),
+                await connection.SendOrderAsync(order, CancellationToken.None));
+            await queued.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
+            Assert.Equal(sizeof(uint), stream.Written.Length);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+        Assert.Equal((Report(first), null), await started);
+        Assert.Equal((Report(next), null), await second);
+        using var writes = new MemoryStream(stream.Written);
+        Assert.Equal(first, BridgeMessageCodec.Decode(await TransportFrame.ReadAsync(writes, CancellationToken.None)).Message);
+        Assert.Equal(next, BridgeMessageCodec.Decode(await TransportFrame.ReadAsync(writes, CancellationToken.None)).Message);
+        Assert.Equal(writes.Length, writes.Position);
+    }
+
+    [Theory]
+    [InlineData("wrong correlation", ConnectionFinding.InvalidReply)]
+    [InlineData("wrong type", ConnectionFinding.InvalidReply)]
+    [InlineData("bad frame", ConnectionFinding.InvalidReply)]
+    [InlineData("eof", ConnectionFinding.ClosedEarly)]
+    [InlineData("deadline", ConnectionFinding.SilentUntilDeadline)]
+    public async Task FailedStatusNeverReportsUnknownOrderOutcomeAndRetiresTheStream(string fixture, ConnectionFinding expected)
+    {
+        var request = new StatusRequest(Guid.NewGuid());
+        byte[] reply = fixture switch
+        {
+            "wrong correlation" => await FramesAsync(Report(new StatusRequest(Guid.NewGuid()))),
+            "wrong type" => await FramesAsync(new Hello()),
+            "bad frame" => new byte[sizeof(uint)],
+            _ => [],
+        };
+        using var deadline = new CancellationTokenSource();
+        using var stream = new Transcript(reply, fixture == "deadline" ? deadline.Cancel : null);
+        using var connection = Connect(stream);
+        Assert.Equal((null, ConnectionErrors.BeforeFirstOrder(expected)), await connection.RequestStatusAsync(request, deadline.Token));
+        Assert.Equal((null, ConnectionErrors.BeforeFirstOrder(ConnectionFinding.ClosedEarly)),
+            await connection.RequestStatusAsync(request, CancellationToken.None));
+        using var writes = new MemoryStream(stream.Written);
+        Assert.Equal(request, BridgeMessageCodec.Decode(await TransportFrame.ReadAsync(writes, CancellationToken.None)).Message);
+        Assert.Equal(writes.Length, writes.Position);
+    }
+
+    private static StatusReport Report(StatusRequest request) => new(request.CorrelationId,
+        new SessionStatus(SessionState.Disconnected, TimeSpan.Zero, 0, 0, BlockScope.None, new("test", "synthetic")));
+
+    private static async Task<byte[]> FramesAsync(params BridgeMessage[] replies)
+    {
+        using var wire = new MemoryStream();
+        foreach (BridgeMessage reply in replies)
+        {
+            Assert.True(BridgeMessageCodec.TryEncode(reply, out byte[] payload));
+            await TransportFrame.WriteAsync(wire, payload, CancellationToken.None);
+        }
+        return wire.ToArray();
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -116,13 +209,15 @@ public sealed class ClientConnectionTests
         return Assert.IsType<ClientConnection>(constructor!.Invoke([stream, Guid.NewGuid()]));
     }
 
-    private sealed class Transcript(byte[] bytes, Action? afterPayload = null) : MemoryStream(bytes)
+    private sealed class Transcript(byte[] bytes, Action? afterPayload = null, Func<CancellationToken, Task>? beforeFirstPayload = null) : MemoryStream(bytes)
     {
         private readonly MemoryStream output = new();
         public byte[] Written => output.ToArray();
         public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
         {
             await output.WriteAsync(buffer, cancellationToken);
+            if (output.Length == sizeof(uint) && beforeFirstPayload is not null)
+                await beforeFirstPayload(cancellationToken);
             if (output.Length > sizeof(uint))
                 afterPayload?.Invoke();
         }

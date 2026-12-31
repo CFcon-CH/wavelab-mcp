@@ -8,7 +8,7 @@ namespace WaveLab.Mcp.Transport.Client;
 public sealed class ClientConnection : IDisposable
 {
     private Stream? stream;
-    private int exchanging;
+    private TaskCompletionSource? exchanging;
 
     internal ClientConnection(Stream stream, Guid id)
     {
@@ -22,7 +22,8 @@ public sealed class ClientConnection : IDisposable
     {
         if (!BridgeMessageCodec.TryEncode(request, out byte[] payload))
             return new OrderFailed(request.CorrelationId, ErrorCode.PayloadTooLarge);
-        if (Interlocked.Exchange(ref exchanging, 1) != 0)
+        var exchange = NewExchange();
+        if (Interlocked.CompareExchange(ref exchanging, exchange, null) is not null)
             return new OrderFailed(request.CorrelationId, ErrorCode.NotDispatched);
         try
         {
@@ -37,8 +38,70 @@ public sealed class ClientConnection : IDisposable
         }
         finally
         {
-            Volatile.Write(ref exchanging, 0);
+            ReleaseExchange(exchange);
         }
+    }
+
+    /// <summary>Requests a correlated status once. The caller's deadline includes waiting for the stream.</summary>
+    public async Task<(StatusReport? Report, ConnectionFailure? Failure)> RequestStatusAsync(StatusRequest request,
+        CancellationToken cancellationToken)
+    {
+        var exchange = NewExchange();
+        while (Interlocked.CompareExchange(ref exchanging, exchange, null) is { } pending)
+            await pending.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Stream? active = Volatile.Read(ref stream);
+            if (active is null)
+                return (null, ConnectionErrors.BeforeFirstOrder(ConnectionFinding.ClosedEarly));
+
+            return await ExchangeStatusAsync(active, request, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            ReleaseExchange(exchange);
+        }
+    }
+
+    private async Task<(StatusReport?, ConnectionFailure?)> ExchangeStatusAsync(Stream active, StatusRequest request,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await TransportHandshake.WriteMessageAsync(active, request, cancellationToken).ConfigureAwait(false);
+            var reply = await TransportHandshake.ReadMessageAsync(active, cancellationToken).ConfigureAwait(false);
+            if (reply.Message is StatusReport report && report.CorrelationId == request.CorrelationId)
+                return (report, null);
+            return DisconnectStatus(ConnectionFinding.InvalidReply);
+        }
+        catch (OperationCanceledException)
+        {
+            return DisconnectStatus(ConnectionFinding.SilentUntilDeadline);
+        }
+        catch (InvalidDataException)
+        {
+            return DisconnectStatus(ConnectionFinding.InvalidReply);
+        }
+        catch (Exception error) when (error is IOException or ObjectDisposedException)
+        {
+            return DisconnectStatus(ConnectionFinding.ClosedEarly);
+        }
+    }
+
+    private (StatusReport?, ConnectionFailure?) DisconnectStatus(ConnectionFinding reason)
+    {
+        Dispose();
+        return (null, ConnectionErrors.BeforeFirstOrder(reason));
+    }
+
+    private static TaskCompletionSource NewExchange() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private void ReleaseExchange(TaskCompletionSource exchange)
+    {
+        Volatile.Write(ref exchanging, null);
+        exchange.SetResult();
     }
 
     private static async Task<OrderAnswer?> ExchangeAsync(Stream active, byte[] payload, CancellationToken cancellationToken)
