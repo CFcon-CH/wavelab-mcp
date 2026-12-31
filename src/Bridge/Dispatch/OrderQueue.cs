@@ -15,6 +15,7 @@ public sealed class OrderQueue : IOrderQueue, IStatusSource
     private const int DetachedLimit = 20;
     private static readonly TimeSpan WaitLimit = DeadlineTable.Get(DeadlineKind.QueueWait).Limit;
     private static readonly JsonElement Connecting = JsonSerializer.SerializeToElement(new { state = "connecting" });
+    private static readonly JsonElement Ready = JsonSerializer.SerializeToElement(new { state = "ready" });
     private readonly Lock gate = new();
     private readonly ICapabilityRegistry capabilities;
     private readonly TimeProvider clock;
@@ -72,7 +73,7 @@ public sealed class OrderQueue : IOrderQueue, IStatusSource
             bool connect = request.Capability == "connect";
             if (!CanAccept(connect))
                 return Refusal(request, ErrorCode.NotReady);
-            if (waiting.Count == Capacity)
+            if (!connect && waiting.Count == Capacity)
                 return Refusal(request, ErrorCode.QueueFull);
             if (request.Arguments.ValueKind == JsonValueKind.Undefined || capabilities.Find(request.Capability) is not { } capability)
                 return Refusal(request, ErrorCode.InvalidArguments);
@@ -81,7 +82,9 @@ public sealed class OrderQueue : IOrderQueue, IStatusSource
                 request.Arguments.Clone());
             var item = new QueuedOrder(request, order, capability, clock.GetUtcNow(), clock.GetTimestamp());
             admitted.Add(order.OperationId, item);
-            if (active is null)
+            if (connect && snapshot.State != SessionState.Disconnected)
+                CompleteConnect(item);
+            else if (active is null)
             {
                 if (Start(item) && connect)
                     return Acknowledge(request);
@@ -126,9 +129,24 @@ public sealed class OrderQueue : IOrderQueue, IStatusSource
         return Task.CompletedTask;
     }
 
-    private bool CanAccept(bool connect) => connect
-        ? active is null && snapshot.State is SessionState.Disconnected or SessionState.Ready
-        : snapshot.State is SessionState.Ready or SessionState.Busy;
+    private bool CanAccept(bool connect) => snapshot.State switch
+    {
+        SessionState.Ready or SessionState.Busy => true,
+        SessionState.Disconnected => connect,
+        _ => false,
+    };
+
+    private void CompleteConnect(QueuedOrder item)
+    {
+        // While busy, the open intent belongs to the current execution, not a second activation.
+        if (snapshot.State == SessionState.Ready && dispatch.FindBlock() is { } refusal)
+        {
+            UpdateBlock(BlockScope.Session);
+            item.Refuse(refusal);
+            return;
+        }
+        item.Finish(new OrderCompleted(item.CorrelationId, Ready));
+    }
 
     private static Task<OrderAnswer> Refusal(OrderRequest request, ErrorCode code) =>
         Task.FromResult<OrderAnswer>(new OrderFailed(request.CorrelationId, code));
@@ -156,8 +174,7 @@ public sealed class OrderQueue : IOrderQueue, IStatusSource
                 admitted[item.Order.OperationId] = null;
             // Low space can refuse this intent before the journal latches a defect.
             var block = refusal == ErrorCode.JournalUnwritable ? BlockScope.Session : Scope(dispatch.FindBlock());
-            if (snapshot.Block != block)
-                Update(snapshot with { Block = block, Stamp = clock.GetTimestamp() });
+            UpdateBlock(block);
             item.Refuse(refusal);
             return false;
         }
@@ -258,6 +275,12 @@ public sealed class OrderQueue : IOrderQueue, IStatusSource
     };
 
     private void RefreshView() => Update(snapshot);
+
+    private void UpdateBlock(BlockScope block)
+    {
+        if (snapshot.Block != block)
+            Update(snapshot with { Block = block, Stamp = clock.GetTimestamp() });
+    }
 
     private void Update(Snapshot current) => Volatile.Write(ref snapshot, current with
     {

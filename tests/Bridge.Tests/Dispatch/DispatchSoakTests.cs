@@ -1,10 +1,94 @@
 using System.Collections.Concurrent;
+using WaveLab.Mcp.Contracts.Errors;
 using WaveLab.Mcp.Contracts.Messages;
+using static WaveLab.Mcp.Bridge.Tests.Dispatch.OrderQueueTests;
 
 namespace WaveLab.Mcp.Bridge.Tests.Dispatch;
 
 public sealed class DispatchSoakTests
 {
+    [Fact]
+    public async Task MixedOutcomesBalanceWhileDisconnectCompetesWithHandoff()
+    {
+        var timeout = TimeSpan.FromSeconds(5);
+        var random = new Random(20261231);
+        for (int round = 0; round < 16; round++)
+        {
+            var fixture = new DispatchFixture();
+            var queue = fixture.Create();
+            var requests = Enumerable.Range(0, 6).Select(_ => NewRequest()).ToArray();
+            var peers = requests.Select(_ => Guid.NewGuid()).ToArray();
+            Task<OrderAnswer> Submit(int index) => queue.SubmitAsync(requests[index], peers[index]);
+
+            var active = Submit(0);
+            await fixture.Entered.Task.WaitAsync(timeout);
+            var expiring = Submit(1);
+            fixture.Clock.Advance(TimeSpan.FromSeconds(1));
+            var replies = new[] { active, expiring, Submit(2), Submit(3), Submit(4), Submit(5) };
+            var overflowing = await replies[5].WaitAsync(timeout);
+            Assert.Equal(new OrderFailed(requests[5].CorrelationId, ErrorCode.QueueFull), overflowing);
+            Assert.Equal(replies.Length, replies.Count(reply => !reply.IsCompleted) + 1);
+            Assert.Equal(4, queue.Depth);
+
+            fixture.Clock.Advance(TimeSpan.FromSeconds(19));
+            int cancelled = random.Next(2, 4);
+            int racing = 5 - cancelled;
+            queue.Abandon(peers[cancelled]);
+            var aborted = await replies[cancelled].WaitAsync(timeout);
+            var expired = await expiring.WaitAsync(timeout);
+            Assert.Equal(new OrderFailed(requests[cancelled].CorrelationId, ErrorCode.NotDispatched), aborted);
+            Assert.Equal(new OrderFailed(requests[1].CorrelationId, ErrorCode.ExpiredBeforeDispatch), expired);
+            int open = replies.Count(reply => !reply.IsCompleted);
+            Assert.Equal(3, open);
+            AssertOutcomeCounts([overflowing, aborted, expired], replies.Length - open, 1);
+
+            using var handoff = new Barrier(2);
+            fixture.Publication = entry =>
+            {
+                if (entry.Evidence.ExecutionEnded && entry.OperationId == requests[0].OperationId)
+                    Assert.True(handoff.SignalAndWait(timeout));
+                return null;
+            };
+            var disconnect = Task.Run(() =>
+            {
+                Assert.True(handoff.SignalAndWait(timeout));
+                queue.Abandon(peers[racing]);
+            });
+            fixture.Release.SetResult();
+            var answers = await Task.WhenAll(replies).WaitAsync(timeout);
+            await disconnect.WaitAsync(timeout);
+
+            Assert.Equal(requests.Select(request => request.CorrelationId), answers.Select(answer => answer.CorrelationId));
+            var expectedStarts = new List<Guid> { requests[0].OperationId };
+            bool raceAborted = answers[racing] is OrderFailed { Code: ErrorCode.NotDispatched };
+            if (!raceAborted)
+            {
+                Assert.True(answers[racing] is OrderCompleted or OrderFailed { Code: ErrorCode.ResultNotAvailable });
+                expectedStarts.Add(requests[racing].OperationId);
+            }
+            expectedStarts.Add(requests[4].OperationId);
+            Assert.Equal(expectedStarts, fixture.Started.Select(order => order.OperationId));
+            Assert.Equal(expectedStarts, fixture.Published.Where(entry => entry.Evidence.ExecutionEnded).Select(entry => entry.OperationId));
+            Assert.IsType<OrderCompleted>(answers[0]);
+            Assert.IsType<OrderCompleted>(answers[4]);
+            AssertOutcomeCounts(answers, replies.Length, raceAborted ? 2 : 1);
+            Assert.Equal(0, queue.Depth);
+            Assert.Null(queue.ReadView().Running);
+        }
+    }
+
+    private static void AssertOutcomeCounts(OrderAnswer[] answers, int total, int expectedAborted)
+    {
+        int rejected = answers.Count(answer => answer is OrderFailed { Code: ErrorCode.QueueFull });
+        int expired = answers.Count(answer => answer is OrderFailed { Code: ErrorCode.ExpiredBeforeDispatch });
+        int aborted = answers.Count(answer => answer is OrderFailed { Code: ErrorCode.NotDispatched });
+        int ended = answers.Count(answer => answer is OrderCompleted or OrderFailed { Code: ErrorCode.ResultNotAvailable });
+        Assert.Equal(1, rejected);
+        Assert.Equal(1, expired);
+        Assert.Equal(expectedAborted, aborted);
+        Assert.Equal(total, rejected + expired + aborted + ended);
+    }
+
     [Fact]
     public async Task TenThousandOrdersFromFourSourcesHaveExactlyOneAnswerAndOneExecution()
     {
