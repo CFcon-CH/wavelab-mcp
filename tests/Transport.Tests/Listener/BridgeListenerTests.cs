@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
@@ -42,7 +43,7 @@ public sealed class BridgeListenerTests
         ValueTask<BridgeMessage> Dispatch(Guid _, BridgeMessage __, CancellationToken ___) =>
             throw new InvalidOperationException("Unexpected dispatch");
         var fixture = new TransportFixture();
-        Assert.Equal(ErrorCode.SessionInUse, await BridgeListener.ServeAsync(ownership, Dispatch, TimeProvider.System, CancellationToken.None));
+        Assert.Equal(ErrorCode.SessionInUse, await BridgeListener.ServeAsync(ownership, Dispatch, new(_ => { }, _ => { }), TimeProvider.System, CancellationToken.None));
         Assert.Equal(ErrorCode.SessionInUse, await StartSynthetic(ownership, fixture, Dispatch, CancellationToken.None));
         Assert.False(fixture.Ready.IsCompleted);
     }
@@ -78,8 +79,11 @@ public sealed class BridgeListenerTests
         using var slot = new SemaphoreSlim(1);
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var fixture = new TransportFixture();
+        var began = new ConcurrentQueue<Guid>();
+        var ended = new ConcurrentQueue<Guid>();
+        Guid admitted;
         Task<ErrorCode?> serving = StartSynthetic(new FakeSessionOwnership(slot), fixture,
-            (_, _, _) => throw new InvalidOperationException("Unexpected dispatch"), limit.Token);
+            (_, _, _) => throw new InvalidOperationException("Unexpected dispatch"), limit.Token, reports: new(began.Enqueue, ended.Enqueue));
         try
         {
             await fixture.Ready.WaitAsync(limit.Token);
@@ -93,12 +97,15 @@ public sealed class BridgeListenerTests
             var (connection, failure) = await new BridgeClient(fixture, TimeProvider.System).ConnectOnceAsync(limit.Token);
             using var connected = Assert.IsType<ClientConnection>(connection);
             Assert.Null(failure);
+            admitted = connected.Id;
         }
         finally
         {
             await limit.CancelAsync();
             Assert.Null(await serving.WaitAsync(TimeSpan.FromSeconds(5)));
         }
+        Assert.Equal([admitted], began);
+        Assert.Equal([admitted], ended);
     }
 
     [Fact]
@@ -189,7 +196,7 @@ public sealed class BridgeListenerTests
         using var slot = new SemaphoreSlim(1);
         var ownership = new FakeSessionOwnership(slot);
         ErrorCode? failure = await BridgeListener.ServeAsync(ownership,
-            (_, _, _) => throw new InvalidOperationException("Unexpected dispatch"), TimeProvider.System, CancellationToken.None);
+            (_, _, _) => throw new InvalidOperationException("Unexpected dispatch"), new(_ => { }, _ => { }), TimeProvider.System, CancellationToken.None);
         Assert.Equal(ErrorCode.InstallationUnproven, failure);
         Assert.False(ownership.IsHeld);
         Assert.DoesNotContain(SocketEvidence.Listeners(), endpoint => endpoint.Port == 7730);
@@ -203,8 +210,13 @@ public sealed class BridgeListenerTests
         using var slot = new SemaphoreSlim(1);
         var ownership = new FakeSessionOwnership(slot);
         int dispatches = 0;
-        ValueTask<BridgeMessage> Dispatch(Guid _, BridgeMessage message, CancellationToken token)
+        var began = new ConcurrentQueue<Guid>();
+        var ended = new ConcurrentQueue<Guid>();
+        var reports = new ConnectionReports(began.Enqueue, ended.Enqueue);
+        var identities = new HashSet<Guid>();
+        ValueTask<BridgeMessage> Dispatch(Guid connection, BridgeMessage message, CancellationToken token)
         {
+            Assert.Contains(connection, began);
             token.ThrowIfCancellationRequested();
             var order = Assert.IsType<OrderRequest>(message);
             Interlocked.Increment(ref dispatches);
@@ -212,14 +224,13 @@ public sealed class BridgeListenerTests
         }
         bool native = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS();
         var fixture = new TransportFixture();
-        var serving = native ? BridgeListener.ServeAsync(ownership, Dispatch, TimeProvider.System, budget.Token)
-            : StartSynthetic(ownership, fixture, Dispatch, budget.Token);
+        var serving = native ? BridgeListener.ServeAsync(ownership, Dispatch, reports, TimeProvider.System, budget.Token)
+            : StartSynthetic(ownership, fixture, Dispatch, budget.Token, reports: reports);
         try
         {
             if (!native)
                 await fixture.Ready.WaitAsync(budget.Token);
             var adapter = native ? new BridgeClient(TimeProvider.System) : new BridgeClient(fixture, TimeProvider.System);
-            var identities = new HashSet<Guid>();
             for (int i = 0; i < 10; i++)
             {
                 var result = await adapter.ConnectSeriesAsync(budget.Token);
@@ -239,10 +250,122 @@ public sealed class BridgeListenerTests
             Assert.Null(await serving.WaitAsync(TimeSpan.FromSeconds(5)));
         }
         Assert.False(ownership.IsHeld);
+        Assert.Equal(identities.Order(), began.Order());
+        Assert.Equal(identities.Order(), ended.Order());
+    }
+
+    [Fact]
+    public async Task AVanishedClientIsReportedWhileItsOrderIsStillRunning()
+    {
+        using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var slot = new SemaphoreSlim(1);
+        var fixture = new TransportFixture();
+        var running = new TaskCompletionSource<Guid>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gone = new TaskCompletionSource<Guid>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finished = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        async ValueTask<BridgeMessage> Dispatch(Guid connection, BridgeMessage message, CancellationToken token)
+        {
+            running.SetResult(connection);
+            await release.Task;
+            finished.SetResult(token.IsCancellationRequested);
+            return new OrderFailed(Assert.IsType<OrderRequest>(message).CorrelationId, ErrorCode.NotDispatched);
+        }
+        var serving = StartSynthetic(new FakeSessionOwnership(slot), fixture, Dispatch, budget.Token, reports: new(_ => { }, gone.SetResult));
+        try
+        {
+            await fixture.Ready.WaitAsync(budget.Token);
+            var (connection, _) = await new BridgeClient(fixture, TimeProvider.System).ConnectOnceAsync(budget.Token);
+            using var client = Assert.IsType<ClientConnection>(connection);
+            var sent = client.SendOrderAsync(new OrderRequest(Guid.NewGuid(), Guid.NewGuid(), "synthetic",
+                JsonSerializer.SerializeToElement(1)), budget.Token);
+            Assert.Equal(client.Id, await running.Task.WaitAsync(budget.Token));
+            Assert.False(gone.Task.IsCompleted);
+            client.Dispose();
+            Assert.Equal(client.Id, await gone.Task.WaitAsync(budget.Token));
+            Assert.Equal(ErrorCode.OutcomeUnknown, Assert.IsType<OrderFailed>(await sent).Code);
+            release.SetResult();
+            Assert.False(await finished.Task.WaitAsync(budget.Token));
+        }
+        finally
+        {
+            release.TrySetResult();
+            await budget.CancelAsync();
+            Assert.Null(await serving.WaitAsync(TimeSpan.FromSeconds(5)));
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnAnswerStillReachesTheClientWhenTheBridgeStops(bool answeredBeforeTheStop)
+    {
+        using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(budget.Token);
+        using var slot = new SemaphoreSlim(1);
+        var fixture = new TransportFixture();
+        async ValueTask<BridgeMessage> Dispatch(Guid _, BridgeMessage message, CancellationToken token)
+        {
+            await stop.CancelAsync();
+            if (!answeredBeforeTheStop)
+                await Task.Delay(TimeSpan.FromMilliseconds(200), CancellationToken.None);
+            return new OrderFailed(Assert.IsType<OrderRequest>(message).CorrelationId, ErrorCode.NotDispatched);
+        }
+        var serving = StartSynthetic(new FakeSessionOwnership(slot), fixture, Dispatch, stop.Token);
+        await fixture.Ready.WaitAsync(budget.Token);
+        var (connection, _) = await new BridgeClient(fixture, TimeProvider.System).ConnectOnceAsync(budget.Token);
+        using var client = Assert.IsType<ClientConnection>(connection);
+        var order = new OrderRequest(Guid.NewGuid(), Guid.NewGuid(), "synthetic", JsonSerializer.SerializeToElement(1));
+        Assert.Equal(new OrderFailed(order.CorrelationId, ErrorCode.NotDispatched), await client.SendOrderAsync(order, budget.Token));
+        Assert.Null(await serving.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARequestThatNeverFinishesCannotHoldUpTheStop(bool clientVanished)
+    {
+        using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(budget.Token);
+        using var slot = new SemaphoreSlim(1);
+        var fixture = new TransportFixture();
+        var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var never = new TaskCompletionSource<BridgeMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gone = new TaskCompletionSource<Guid>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ValueTask<BridgeMessage> Dispatch(Guid connection, BridgeMessage message, CancellationToken token)
+        {
+            running.SetResult();
+            return new ValueTask<BridgeMessage>(never.Task);
+        }
+        var serving = StartSynthetic(new FakeSessionOwnership(slot), fixture, Dispatch, stop.Token, reports: new(_ => { }, gone.SetResult));
+        try
+        {
+            await fixture.Ready.WaitAsync(budget.Token);
+            var (connection, _) = await new BridgeClient(fixture, TimeProvider.System).ConnectOnceAsync(budget.Token);
+            using var client = Assert.IsType<ClientConnection>(connection);
+            var sent = client.SendOrderAsync(new OrderRequest(Guid.NewGuid(), Guid.NewGuid(), "synthetic",
+                JsonSerializer.SerializeToElement(1)), budget.Token);
+            await running.Task.WaitAsync(budget.Token);
+            if (clientVanished)
+            {
+                client.Dispose();
+                await gone.Task.WaitAsync(budget.Token);
+            }
+            await stop.CancelAsync();
+            Assert.Null(await serving.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Equal(client.Id, await gone.Task.WaitAsync(budget.Token));
+            Assert.Equal(ErrorCode.OutcomeUnknown, Assert.IsType<OrderFailed>(await sent).Code);
+        }
+        finally
+        {
+            never.TrySetResult(new Hello());
+        }
     }
 
     [Theory]
     [InlineData(SocketError.ConnectionReset)]
+
+
     [InlineData(SocketError.ConnectionAborted)]
     public async Task AcceptContinuesAfterAPendingPeerIsLost(SocketError error)
     {
@@ -471,12 +594,13 @@ public sealed class BridgeListenerTests
         };
 
     private static Task<ErrorCode?> StartSynthetic(ISessionOwnership ownership, TransportFixture fixture,
-        Func<Guid, BridgeMessage, CancellationToken, ValueTask<BridgeMessage>> dispatch, CancellationToken token, TimeProvider? clock = null)
+        Func<Guid, BridgeMessage, CancellationToken, ValueTask<BridgeMessage>> dispatch, CancellationToken token, TimeProvider? clock = null,
+        ConnectionReports? reports = null)
     {
         var start = typeof(BridgeListener).GetMethod("ServeWithLocalIdentityAsync", BindingFlags.NonPublic | BindingFlags.Static);
         Assert.NotNull(start);
         return (Task<ErrorCode?>)start.Invoke(null,
-            [ownership, fixture, (Func<X509Certificate2>)TransportFixture.Certificate, dispatch, clock ?? TimeProvider.System, token])!;
+            [ownership, fixture, (Func<X509Certificate2>)TransportFixture.Certificate, dispatch, reports ?? new(_ => { }, _ => { }), clock ?? TimeProvider.System, token])!;
     }
 
     private static (IDisposable?, ErrorCode?) Reserve(ISessionOwnership ownership) => BridgeListener.Reserve(ownership);
