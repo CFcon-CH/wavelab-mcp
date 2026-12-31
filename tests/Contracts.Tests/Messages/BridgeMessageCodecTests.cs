@@ -23,6 +23,7 @@ public sealed class BridgeMessageCodecTests
             new Hello(),
             new Refused(ErrorCode.ProtocolMismatch),
             new StatusRequest(Correlation),
+            new DiagnosticsRequest(Correlation),
             new StatusReport(Correlation, new SessionStatus(SessionState.ConnectingBlocked, TimeSpan.FromSeconds(1), 3, 4,
                 BlockScope.Capability, new BridgeBuildInfo("1.0.0.0", "windows-x64"))),
             new OrderFailed(Correlation, ErrorCode.QueueFull),
@@ -30,6 +31,42 @@ public sealed class BridgeMessageCodecTests
 
         Assert.All(messages, message => Assert.Equal(message, RoundTrip(message)));
     }
+
+    [Fact]
+    public void DiagnosticsNameEveryCapabilityAndKeepAMissingReasonApart()
+    {
+        CapabilityFinding[] findings = [.. Enum.GetValues<CapabilityName>().Select(name => new CapabilityFinding(name, name switch
+        {
+            CapabilityName.Connect => null,
+            CapabilityName.MontageOverview => new BlockFinding(ErrorCode.ProfileMismatch),
+            _ => new BlockFinding(null),
+        }))];
+        var sent = new DiagnosticsReport(Correlation, new BlockFinding(ErrorCode.JournalMissing), findings);
+
+        var received = Assert.IsType<DiagnosticsReport>(RoundTrip(sent));
+        var free = Assert.IsType<DiagnosticsReport>(RoundTrip(new DiagnosticsReport(Correlation, null, [])));
+
+        Assert.Equal((Correlation, sent.SessionBlock), (received.CorrelationId, received.SessionBlock));
+        Assert.Equal(findings, received.Capabilities);
+        Assert.Null(free.SessionBlock);
+        Assert.Equal(["connect", "check_ready", "carrier_selftest", "montage_overview", "list_clips", "inspect_clip", "plan_clip_move",
+            "apply_clip_move", "verify_change", "render_copy"], JsonElement.Parse(Encode(sent)).GetProperty("capabilities").EnumerateArray()
+            .Select(entry => entry.GetProperty("name").GetString()));
+    }
+
+    [Theory]
+    [InlineData("""{"reason":"Kundenprojekt.mon"}""", "[]")]
+    [InlineData("""{"reason":null,"text":"Kundenprojekt.mon"}""", "[]")]
+    [InlineData("{}", "[]")]
+    [InlineData("null", """[{"name":"Kundenprojekt.mon","block":null}]""")]
+    [InlineData("null", """[{"name":"connect","block":{"reason":"Kundenprojekt.mon"}}]""")]
+    [InlineData("null", """[{"name":"connect"}]""")]
+    [InlineData("null", """[{"block":null}]""")]
+    [InlineData("null", "[null]")]
+    [InlineData("null", "null")]
+    public void DiagnosticsCarryNothingOutsideTheFixedLists(string sessionBlock, string capabilities) =>
+        AssertRefused(DecodeFailure.Invalid, Encoding.UTF8.GetBytes("{\"type\":\"diagnostics_report\",\"protocol_version\":1,\"correlation_id\":\"" +
+            Id + "\",\"session_block\":" + sessionBlock + ",\"capabilities\":" + capabilities + "}"));
 
     [Fact]
     public void OrderDataSurvivesTheRoundTrip()

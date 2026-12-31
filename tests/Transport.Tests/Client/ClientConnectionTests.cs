@@ -88,6 +88,22 @@ public sealed class ClientConnectionTests
         Assert.Equal(writes.Length, writes.Position);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OnlyACorrelatedDiagnosisIsReported(bool matching)
+    {
+        var request = new DiagnosticsRequest(Guid.NewGuid());
+        var answer = new DiagnosticsReport(matching ? request.CorrelationId : Guid.NewGuid(), new BlockFinding(ErrorCode.JournalMissing), []);
+        using var stream = new Transcript(await FramesAsync(answer));
+        using var connection = Connect(stream);
+        var (report, failure) = await connection.RequestDiagnosticsAsync(request, CancellationToken.None);
+        Assert.Equal(matching ? ErrorCode.JournalMissing : null, report?.SessionBlock?.Reason);
+        Assert.Equal(matching ? null : ConnectionErrors.BeforeFirstOrder(ConnectionFinding.InvalidReply), failure);
+        using var writes = new MemoryStream(stream.Written);
+        Assert.Equal(request, BridgeMessageCodec.Decode(await TransportFrame.ReadAsync(writes, CancellationToken.None)).Message);
+    }
+
     private static StatusReport Report(StatusRequest request) => new(request.CorrelationId,
         new SessionStatus(SessionState.Disconnected, TimeSpan.Zero, 0, 0, BlockScope.None, new("test", "synthetic")));
 

@@ -20,7 +20,7 @@ public static class BridgeConnection
             {
                 return;
             }
-            if (message is not (StatusRequest or OrderRequest))
+            if (message is not (StatusRequest or DiagnosticsRequest or OrderRequest))
                 return;
             BridgeMessage reply = await dispatch(connection, message, cancellationToken).ConfigureAwait(false);
             await TransportHandshake.WriteMessageAsync(stream, reply, cancellationToken).ConfigureAwait(false);

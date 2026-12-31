@@ -22,7 +22,10 @@ public static class BridgeMessageCodec
     private static readonly JsonSerializerOptions Strict = new(JsonSerializerOptions.Strict)
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
-        Converters = { new ExactNames<ErrorCode>(), new ExactNames<BlockScope>(), new ExactNames<SessionState>() },
+        Converters =
+        {
+            new ExactNames<ErrorCode>(), new ExactNames<BlockScope>(), new ExactNames<SessionState>(), new ExactNames<CapabilityName>(),
+        },
     };
 
     // Reads the version of a message whose remaining content may be unknown.

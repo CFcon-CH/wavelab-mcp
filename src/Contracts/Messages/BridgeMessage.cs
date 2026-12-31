@@ -11,6 +11,8 @@ namespace WaveLab.Mcp.Contracts.Messages;
 [JsonDerivedType(typeof(Refused), "refused")]
 [JsonDerivedType(typeof(StatusRequest), "status_request")]
 [JsonDerivedType(typeof(StatusReport), "status_report")]
+[JsonDerivedType(typeof(DiagnosticsRequest), "diagnostics_request")]
+[JsonDerivedType(typeof(DiagnosticsReport), "diagnostics_report")]
 [JsonDerivedType(typeof(OrderRequest), "order_request")]
 [JsonDerivedType(typeof(OrderCompleted), "order_completed")]
 [JsonDerivedType(typeof(OrderFailed), "order_failed")]

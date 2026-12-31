@@ -43,8 +43,17 @@ public sealed class ClientConnection : IDisposable
     }
 
     /// <summary>Requests a correlated status once. The caller's deadline includes waiting for the stream.</summary>
-    public async Task<(StatusReport? Report, ConnectionFailure? Failure)> RequestStatusAsync(StatusRequest request,
-        CancellationToken cancellationToken)
+    public Task<(StatusReport? Report, ConnectionFailure? Failure)> RequestStatusAsync(StatusRequest request,
+        CancellationToken cancellationToken) =>
+        RequestAsync<StatusReport>(request, report => report.CorrelationId == request.CorrelationId, cancellationToken);
+
+    /// <summary>Like <see cref="RequestStatusAsync"/>, for the reasons of all blocks.</summary>
+    public Task<(DiagnosticsReport? Report, ConnectionFailure? Failure)> RequestDiagnosticsAsync(DiagnosticsRequest request,
+        CancellationToken cancellationToken) =>
+        RequestAsync<DiagnosticsReport>(request, report => report.CorrelationId == request.CorrelationId, cancellationToken);
+
+    private async Task<(T?, ConnectionFailure?)> RequestAsync<T>(BridgeMessage request, Func<T, bool> answers,
+        CancellationToken cancellationToken) where T : BridgeMessage
     {
         var exchange = NewExchange();
         while (Interlocked.CompareExchange(ref exchanging, exchange, null) is { } pending)
@@ -57,7 +66,11 @@ public sealed class ClientConnection : IDisposable
             if (active is null)
                 return (null, ConnectionErrors.BeforeFirstOrder(ConnectionFinding.ClosedEarly));
 
-            return await ExchangeStatusAsync(active, request, cancellationToken).ConfigureAwait(false);
+            (T? report, ConnectionFinding finding) = await ExchangeReportAsync(active, request, answers, cancellationToken).ConfigureAwait(false);
+            if (report is not null)
+                return (report, null);
+            Dispose();
+            return (null, ConnectionErrors.BeforeFirstOrder(finding));
         }
         finally
         {
@@ -65,35 +78,28 @@ public sealed class ClientConnection : IDisposable
         }
     }
 
-    private async Task<(StatusReport?, ConnectionFailure?)> ExchangeStatusAsync(Stream active, StatusRequest request,
-        CancellationToken cancellationToken)
+    /// <summary>The finding counts only without a report.</summary>
+    private static async Task<(T?, ConnectionFinding)> ExchangeReportAsync<T>(Stream active, BridgeMessage request, Func<T, bool> answers,
+        CancellationToken cancellationToken) where T : BridgeMessage
     {
         try
         {
             await TransportHandshake.WriteMessageAsync(active, request, cancellationToken).ConfigureAwait(false);
             var reply = await TransportHandshake.ReadMessageAsync(active, cancellationToken).ConfigureAwait(false);
-            if (reply.Message is StatusReport report && report.CorrelationId == request.CorrelationId)
-                return (report, null);
-            return DisconnectStatus(ConnectionFinding.InvalidReply);
+            return (reply.Message is T report && answers(report) ? report : null, ConnectionFinding.InvalidReply);
         }
         catch (OperationCanceledException)
         {
-            return DisconnectStatus(ConnectionFinding.SilentUntilDeadline);
+            return (null, ConnectionFinding.SilentUntilDeadline);
         }
         catch (InvalidDataException)
         {
-            return DisconnectStatus(ConnectionFinding.InvalidReply);
+            return (null, ConnectionFinding.InvalidReply);
         }
         catch (Exception error) when (error is IOException or ObjectDisposedException)
         {
-            return DisconnectStatus(ConnectionFinding.ClosedEarly);
+            return (null, ConnectionFinding.ClosedEarly);
         }
-    }
-
-    private (StatusReport?, ConnectionFailure?) DisconnectStatus(ConnectionFinding reason)
-    {
-        Dispose();
-        return (null, ConnectionErrors.BeforeFirstOrder(reason));
     }
 
     private static TaskCompletionSource NewExchange() => new(TaskCreationOptions.RunContinuationsAsynchronously);

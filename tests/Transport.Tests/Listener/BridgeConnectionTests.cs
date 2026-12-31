@@ -44,6 +44,24 @@ public sealed class BridgeConnectionTests
         Assert.Equal(correlation, report.CorrelationId);
     }
 
+    [Fact]
+    public async Task DiagnosticsRequestReachesTheDispatcherAndIsAnswered()
+    {
+        var request = new DiagnosticsRequest(Guid.NewGuid());
+        using var encoded = new MemoryStream();
+        Assert.True(BridgeMessageCodec.TryEncode(request, out byte[] payload));
+        await TransportFrame.WriteAsync(encoded, payload, CancellationToken.None);
+        using var duplex = new Transcript(encoded.ToArray());
+        await ServeAsync(duplex, Guid.NewGuid(), (_, message, _) =>
+        {
+            Assert.Equal(request, message);
+            return ValueTask.FromResult<BridgeMessage>(new DiagnosticsReport(request.CorrelationId, null, []));
+        });
+        using var reply = new MemoryStream(duplex.Written);
+        Assert.Equal(request.CorrelationId, Assert.IsType<DiagnosticsReport>(
+            BridgeMessageCodec.Decode(await TransportFrame.ReadAsync(reply, CancellationToken.None)).Message).CorrelationId);
+    }
+
     private static Task ServeAsync(Stream stream, Guid id, Func<Guid, BridgeMessage, CancellationToken, ValueTask<BridgeMessage>> dispatch)
     {
         Type? type = typeof(TransportFrame).Assembly.GetType("WaveLab.Mcp.Transport.Listener.BridgeConnection");
