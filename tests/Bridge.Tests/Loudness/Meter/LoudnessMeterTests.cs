@@ -18,8 +18,11 @@ public sealed class LoudnessMeterTests(ITestOutputHelper output)
     {
         int frames = rate / 10 + 13; // Includes a partial analysis hop.
         using var wave = WaveFixture.Create(tag, bits, channels, rate, extended, new double[frames * channels]);
-        var result = LoudnessMeter.Measure(wave);
-        Assert.Equal(new LoudnessSource(TimeSpan.FromSeconds((double)frames / rate), rate, channels, format), result.Source);
+        LoudnessSource source = LoudnessMeter.Measure(wave).Source;
+        Assert.Equal(TimeSpan.FromSeconds((double)frames / rate), source.Duration);
+        Assert.Equal(rate, source.SampleRate);
+        Assert.Equal(channels, source.Channels);
+        Assert.Equal(format, source.SampleFormat);
     }
 
     [Theory]
