@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using WaveLab.Mcp.Adapter.Host;
+using WaveLab.Mcp.Adapter.Tools;
 using WaveLab.Mcp.Contracts.Errors;
 using WaveLab.Mcp.Contracts.Messages;
 using WaveLab.Mcp.Transport.Client;
@@ -15,24 +16,92 @@ public sealed class BridgeLinkTests
     public async Task WithoutAListenerTheBridgeIsReportedAsNotRunning()
     {
         await using var client = TestClient.Start(TestBridge.CreateLonelyClient());
-        await AssertFailureAsync(client, "bridge_not_running", "no_listener", retrying: true);
+        await AssertFailureAsync(client, "bridge_not_running", "no_listener");
         await client.EndAsync();
         Assert.StartsWith("wavelab-mcp: bridge_not_running (NoListener)", client.Errors.ToString(), StringComparison.Ordinal);
     }
 
     [Theory]
-    [InlineData(Peer.Foreign, "port_in_use", "foreign_listener", false)]
-    [InlineData(Peer.WrongTicket, "client_not_authorized", "credential_rejected", false)]
-    [InlineData(Peer.WrongVersion, "protocol_mismatch", "version_mismatch", false)]
-    [InlineData(Peer.Silent, "disconnected", "silent_until_deadline", true)]
-    [InlineData(Peer.ClosesEarly, "disconnected", "closed_early", true)]
-    [InlineData(Peer.AnswersInvalid, "disconnected", "invalid_reply", true)]
-    public async Task EveryFailedCheckKeepsItsOwnCode(Peer peer, string code, string reason, bool retrying)
+    [InlineData(Peer.Foreign, "port_in_use", "foreign_listener")]
+    [InlineData(Peer.WrongTicket, "client_not_authorized", "credential_rejected")]
+    [InlineData(Peer.WrongVersion, "protocol_mismatch", "version_mismatch")]
+    [InlineData(Peer.Silent, "disconnected", "silent_until_deadline")]
+    [InlineData(Peer.ClosesEarly, "disconnected", "closed_early")]
+    [InlineData(Peer.AnswersInvalid, "disconnected", "invalid_reply")]
+    public async Task EveryFailedCheckKeepsItsOwnCode(Peer peer, string code, string reason)
     {
         await using var bridge = new TestBridge(peer);
         await using var client = TestClient.Start(bridge.CreateClient());
-        await AssertFailureAsync(client, code, reason, retrying);
+        await AssertFailureAsync(client, code, reason);
         Assert.Empty(bridge.Received);
+    }
+
+    [Fact]
+    public Task ABridgeThatStartsAfterTheFirstSeriesIsFoundByTheNextCall() =>
+        Task.WhenAll(AssertFindsALateBridgeAsync("tools/list"), AssertFindsALateBridgeAsync("wavelab_status"), AssertFindsALateBridgeAsync("diagnostics"));
+
+    [Fact]
+    public async Task ManyCallsStartOneSeriesAndDoNotWaitForIt()
+    {
+        var failure = ConnectionErrors.BeforeFirstOrder(ConnectionFinding.ForeignListener);
+        int attempts = 0;
+        bool ended = false;
+        async Task<(ClientConnection?, ConnectionFailure?)> Connect(CancellationToken token)
+        {
+            // The first series ends at once, the second one stays in its first attempt and takes a while to stop.
+            if (Interlocked.Increment(ref attempts) > 1)
+            {
+                await Task.Delay(Timeout.Infinite, token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                await Task.Delay(300, CancellationToken.None);
+                Volatile.Write(ref ended, true);
+            }
+            return (null, failure);
+        }
+        var link = new BridgeLink(Connect, TimeProvider.System, new ErrorLog(TextWriter.Null));
+        await WaitUntilAsync(() => Volatile.Read(ref attempts) == 1);
+        await Task.Delay(200);
+
+        var taken = Stopwatch.StartNew();
+        var calls = Enumerable.Range(0, 50).Select(_ => Task.Run(() =>
+        {
+            link.Renew();
+            return link.AskAsync<StatusReport>((_, _) => throw new InvalidOperationException("There is no connection"));
+        }));
+        var results = await Task.WhenAll(calls);
+        Assert.True(taken.Elapsed < TimeSpan.FromSeconds(2));
+        Assert.All(results, result =>
+        {
+            Assert.Equal(failure, result.Failure);
+            Assert.True(result.Retrying);
+            Assert.InRange(result.Age, TimeSpan.FromMilliseconds(100), TimeSpan.FromSeconds(60));
+        });
+        await WaitUntilAsync(() => Volatile.Read(ref attempts) == 2);
+        await Task.Delay(200);
+        Assert.Equal(2, Volatile.Read(ref attempts));
+        // A second series beside the running one would hide it from the end of the adapter.
+        await link.DisposeAsync();
+        Assert.True(Volatile.Read(ref ended));
+    }
+
+    [Fact]
+    public async Task ACallThatFindsTheConnectionBusyStartsNoSeries()
+    {
+        await using var bridge = new TestBridge();
+        var errors = new StringWriter();
+        await using (var link = new BridgeLink(bridge.CreateClient().ConnectOnceAsync, TimeProvider.System, new ErrorLog(errors)))
+        {
+            var exchange = await link.AskAsync<StatusReport>(async (_, token) =>
+            {
+                await Task.Delay(Timeout.Infinite, token);
+                return default;
+            });
+            Assert.Equal(ConnectionFinding.SilentUntilDeadline, exchange.Failure!.Reason);
+            Assert.Contains("nicht mehr von selbst", ConnectionView.From(exchange).Hint, StringComparison.Ordinal);
+            link.Renew();
+            await Task.Delay(300);
+            Assert.Null((await link.AskAsync((connection, token) => connection.RequestStatusAsync(new StatusRequest(Guid.NewGuid()), token))).Failure);
+        }
+        Assert.Equal("wavelab-mcp: connected", errors.ToString().TrimEnd());
     }
 
     [Fact]
@@ -114,7 +183,7 @@ public sealed class BridgeLinkTests
     public async Task AnUnexpectedErrorIsReportedWithoutItsMessage()
     {
         await using var client = TestClient.Start(_ => throw new InvalidOperationException("C:/Users/Testname/geheim-4711"));
-        await AssertFailureAsync(client, "disconnected", "closed_early", retrying: true);
+        await AssertFailureAsync(client, "disconnected", "closed_early");
         await client.EndAsync();
         Assert.Contains("wavelab-mcp: unexpected InvalidOperationException", Lines(client));
         Assert.DoesNotContain("geheim", client.Errors.ToString() + string.Concat(client.Output), StringComparison.Ordinal);
@@ -154,7 +223,7 @@ public sealed class BridgeLinkTests
         await Assert.ThrowsAsync<NotSupportedException>(() => local.OpenIssuerAsync([], null!, CancellationToken.None).AsTask());
     }
 
-    private static async Task AssertFailureAsync(TestClient client, string code, string reason, bool retrying)
+    private static async Task AssertFailureAsync(TestClient client, string code, string reason)
     {
         await client.NegotiateAsync("2025-11-25");
         foreach (string tool in Tools)
@@ -165,16 +234,58 @@ public sealed class BridgeLinkTests
             Assert.False(connection.GetProperty("verified").GetBoolean());
             Assert.Equal(code, connection.GetProperty("code").GetString());
             Assert.Equal(reason, connection.GetProperty("reason").GetString());
-            // The first answer may arrive just before the series has ended.
-            if (retrying)
-                Assert.Contains("versucht es noch", connection.GetProperty("hint").GetString(), StringComparison.Ordinal);
+            Assert.Contains("versucht es noch", connection.GetProperty("hint").GetString(), StringComparison.Ordinal);
         }
-        if (retrying)
-            return;
-        await Task.Delay(100);
-        var last = Data(await client.CallAsync(Tools[0])).GetProperty("connection");
-        Assert.Contains("nicht mehr von selbst", last.GetProperty("hint").GetString(), StringComparison.Ordinal);
-        Assert.InRange(last.GetProperty("age_ms").GetInt64(), 50, 60_000);
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        var waited = Stopwatch.StartNew();
+        while (!condition())
+        {
+            Assert.True(waited.Elapsed < TimeSpan.FromSeconds(20));
+            await Task.Delay(10);
+        }
+    }
+
+    private static async Task AssertFindsALateBridgeAsync(string trigger)
+    {
+        await using var bridge = new TestBridge();
+        bool started = false;
+        int attempts = 0;
+        Task<(ClientConnection?, ConnectionFailure?)> Connect(CancellationToken token)
+        {
+            Interlocked.Increment(ref attempts);
+            return Volatile.Read(ref started)
+                ? bridge.CreateClient().ConnectOnceAsync(token)
+                : Task.FromResult<(ClientConnection?, ConnectionFailure?)>((null, ConnectionErrors.BeforeFirstOrder(ConnectionFinding.NoListener)));
+        }
+        await using var client = TestClient.Start(Connect);
+        await client.NegotiateAsync("2025-11-25");
+        await WaitUntilAsync(() => Volatile.Read(ref attempts) == ReconnectPolicy.MaxAttempts);
+        Volatile.Write(ref started, true);
+        await Task.Delay(1000);
+        Assert.Equal(ReconnectPolicy.MaxAttempts, Volatile.Read(ref attempts));
+
+        if (trigger == "tools/list")
+        {
+            var list = (await client.RequestAsync(trigger)).GetProperty("result").GetProperty("tools");
+            Assert.Equal(Tools, list.EnumerateArray().Select(tool => tool.GetProperty("name").GetString()));
+        }
+        else
+        {
+            var connection = Data(await client.CallAsync(trigger)).GetProperty("connection");
+            Assert.Equal("bridge_not_running", connection.GetProperty("code").GetString());
+            Assert.Contains("versucht es noch", connection.GetProperty("hint").GetString(), StringComparison.Ordinal);
+        }
+        await WaitUntilAsync(() => client.Errors.ToString().Contains("connected" + Environment.NewLine, StringComparison.Ordinal));
+        Assert.Empty(bridge.Received);
+
+        var fresh = await client.CallAsync("wavelab_status");
+        Assert.True(Verified(fresh));
+        Assert.Equal(7, Data(fresh).GetProperty("session_generation").GetProperty("value").GetInt64());
+        Assert.Single(bridge.Received);
+        Assert.Equal(ReconnectPolicy.MaxAttempts + 1, Volatile.Read(ref attempts));
     }
 
     private static async Task AssertAnswersInTimeAsync(TestClient client)
