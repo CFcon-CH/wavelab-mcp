@@ -10,8 +10,10 @@ namespace WaveLab.Mcp.Adapter.Tools;
 /// <param name="Call">Gets the argument, if the tool has one, and a token that ends with the deadline, the request or the client.</param>
 internal sealed record ToolEntry(Tool Tool, CapabilityName? Needs, Func<BridgeLink, string?, CancellationToken, Task<CallToolResult>> Call)
 {
-    /// <summary>Name of the one argument, which is a required text. Null: the tool takes no arguments.</summary>
+    /// <summary>Name of the one required argument. Null: the tool takes no arguments.</summary>
     public string? Argument { get; init; }
+
+    public bool BooleanArgument { get; init; }
 
     public DeadlineKind Deadline { get; init; } = DeadlineKind.StatusAnswer;
 
@@ -21,7 +23,16 @@ internal sealed record ToolEntry(Tool Tool, CapabilityName? Needs, Func<BridgeLi
         value = null;
         if (Argument is null)
             return arguments is not { Count: > 0 };
-        if (arguments is not { Count: 1 } || !arguments.TryGetValue(Argument, out JsonElement given) || given.ValueKind != JsonValueKind.String)
+        if (arguments is not { Count: 1 } || !arguments.TryGetValue(Argument, out JsonElement given))
+            return false;
+        if (BooleanArgument)
+        {
+            if (given.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                return false;
+            value = given.GetRawText();
+            return true;
+        }
+        if (given.ValueKind != JsonValueKind.String)
             return false;
         value = given.GetString();
         return true;
@@ -46,7 +57,7 @@ internal sealed class ToolList(params ToolEntry[] further)
 
     private readonly ToolEntry[] entries = [.. Diagnosis, .. further];
 
-    public static ToolList Product { get; } = new(MeasureLoudness.Create());
+    public static ToolList Product { get; } = new(MeasureLoudness.Create(), ConnectTools.Connect(), ConnectTools.CheckReady(NoArguments));
 
     public bool CanChange => Array.Exists(entries, entry => entry.Needs is not null);
 
@@ -55,14 +66,14 @@ internal sealed class ToolList(params ToolEntry[] further)
 
     public ToolEntry? Find(string? name) => Array.Find(entries, entry => entry.Tool.Name == name);
 
-    /// <summary>A tool that only reads and reaches nothing outside this computer.</summary>
-    internal static Tool Describe<TAnswer>(string name, string title, string description, JsonElement input) => new()
+    /// <summary>A tool that reaches nothing outside this computer.</summary>
+    internal static Tool Describe<TAnswer>(string name, string title, string description, JsonElement input, bool readOnly = true) => new()
     {
         Name = name,
         Title = title,
         Description = description,
         InputSchema = input,
         OutputSchema = DiagnosticToolsJson.SchemaOf<TAnswer>(),
-        Annotations = new ToolAnnotations { ReadOnlyHint = true, OpenWorldHint = false },
+        Annotations = new ToolAnnotations { ReadOnlyHint = readOnly, OpenWorldHint = false },
     };
 }

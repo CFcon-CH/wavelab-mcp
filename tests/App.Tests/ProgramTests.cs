@@ -2,7 +2,11 @@ using System.Diagnostics;
 using System.Text.Json;
 using ModelContextProtocol.Client;
 using WaveLab.Mcp.App.Clients;
+using WaveLab.Mcp.Bridge.Composition;
 using WaveLab.Mcp.Contracts.BuildInfo;
+using WaveLab.Mcp.Contracts.Errors;
+using WaveLab.Mcp.Contracts.Messages;
+using WaveLab.Mcp.Contracts.States;
 using Xunit.Abstractions;
 
 namespace WaveLab.Mcp.App.Tests;
@@ -11,6 +15,19 @@ public sealed class ProgramTests(ITestOutputHelper report)
 {
     private const string LastStep = "reopened visible";
     private static readonly string[] Steps = ["closed hidden", LastStep];
+
+    [Fact]
+    public void ProductConnectionCompositionRegistersAnUnqualifiedBindingWithoutUnlockingReading()
+    {
+        var parts = Program.WithConnection(new HostParts(null!, null!, null!, default));
+        Assert.False(parts.ReadingUnlocked);
+        Assert.Equal(ErrorCode.ProfileMismatch, parts.Capabilities.Find("connect")!.Block);
+        Assert.False(parts.Permits!(CapabilityName.Connect));
+        Assert.False(parts.Permits!(CapabilityName.CheckReady));
+        var readiness = parts.ReadReadiness!()!;
+        Assert.Equal(SessionState.Disconnected, readiness.State);
+        Assert.Null(readiness.WaveLabVersion);
+    }
 
     [Fact]
     public async Task ClosingHidesTheWindowAndOnlyQuitEndsTheProgramAndTheBridge()
@@ -50,6 +67,7 @@ public sealed class ProgramTests(ITestOutputHelper report)
         Assert.Equal("installation_unproven", diagnosis.GetProperty("session_block").GetProperty("value").GetProperty("code").GetString());
         Assert.All(diagnosis.GetProperty("capabilities").EnumerateArray(),
             capability => Assert.True(capability.GetProperty("block").GetProperty("blocked").GetBoolean()));
+        Assert.Equal(["wavelab_status", "diagnostics"], (await client.ListToolsAsync()).Select(tool => tool.Name));
 
         // The check of the dialog starts the adapter itself, like a client does.
         Assert.Equal(ConnectionFinding.Works, await ConnectionCheck.RunAsync(ClientPlace.ForThisComputer().Adapter, ConnectionCheck.Limit));

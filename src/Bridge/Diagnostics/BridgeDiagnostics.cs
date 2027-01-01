@@ -30,6 +30,9 @@ public sealed class BridgeDiagnostics(IStatusSource status, IJournal journal, IC
 
     private CapabilityFinding Find(CapabilityName name, bool sessionFree)
     {
+        // Readiness is a status read, not an order. An unsettled start must remain observable.
+        if (name == CapabilityName.CheckReady && readReadiness is not null && permits?.Invoke(name) == true)
+            return new CapabilityFinding(name, null, true);
         if (capabilities.Find(JsonNamingPolicy.SnakeCaseLower.ConvertName(name.ToString())) is not { } capability)
             return new CapabilityFinding(name, new BlockFinding(null), false);
         if (capability.Block is { } reason)
