@@ -16,6 +16,7 @@ internal abstract class FittedWindow : Window
     private const double Highest = 900;
     private bool opened;
     private bool dragged;
+    private (double Scaling, double Height) atStart;
 
     protected FittedWindow()
     {
@@ -52,7 +53,7 @@ internal abstract class FittedWindow : Window
     internal nint OnMessage(nint window, uint message, nint wParam, nint lParam, ref bool handled)
     {
         if (message == DragStarted)
-            dragged = true;
+            StartDrag();
         if (message == DragEnded)
             Dispatcher.UIThread.Post(EndDrag, DispatcherPriority.Background);
         return 0;
@@ -68,7 +69,19 @@ internal abstract class FittedWindow : Window
 
     private PixelRect? ReadWorkArea() => Screens.ScreenFromWindow(this)?.WorkingArea;
 
-    private void EndDrag() => dragged = false;
+    private void StartDrag()
+    {
+        dragged = true;
+        atStart = (DesktopScaling, ClientSize.Height);
+    }
+
+    /// <summary>Content that grew in the meantime is corrected now. Another scaling changes the height too, that is no growth.</summary>
+    private void EndDrag()
+    {
+        dragged = false;
+        if (DesktopScaling.Equals(atStart.Scaling) && ClientSize.Height > atStart.Height)
+            MoveInside();
+    }
 
     private void OnOpened(object? sender, EventArgs e)
     {

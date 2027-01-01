@@ -82,25 +82,41 @@ public sealed class FittedWindowTests : IDisposable
         var window = OpenMain(FakeBridgeHost.Create(), Small, 1);
         var chosen = new PixelPoint(Small.Right - 100, Small.Bottom - 100);
 
-        Send(window, FittedWindow.DragStarted);
-        window.Position = chosen;
-        foreach (double scaling in new[] { 1.5, 1 })
+        foreach (double scaling in new[] { 1.5, 1, 1 })
         {
+            Send(window, FittedWindow.DragStarted);
+            window.Position = chosen;
             window.SetRenderScaling(scaling);
+            Settle();
+            Assert.Equal(chosen, window.Position);
+            Send(window, FittedWindow.DragEnded);
             Settle();
             Assert.Equal(chosen, window.Position);
         }
 
-        double before = window.ClientSize.Height;
-        window.Show(Content(FakeBridgeHost.CreateUnresolved()));
-        Send(window, FittedWindow.DragEnded);
-        Settle();
-        Assert.True(window.ClientSize.Height > before);
-        Assert.Equal(chosen, window.Position);
-
         window.SetRenderScaling(1.5);
         Settle();
         AssertInside(window);
+    });
+
+    [Fact]
+    public Task AWindowThatGrewInTheHandOfTheUserIsMovedAtTheEnd() => HeadlessApp.RunAsync(() =>
+    {
+        var window = OpenMain(FakeBridgeHost.Create(), Small, 1.5);
+        PutAtTheBottom(window);
+        AssertInside(window);
+        var before = window.Position;
+
+        Send(window, FittedWindow.DragStarted);
+        window.Show(Content(FakeBridgeHost.CreateUnresolved()));
+        Settle();
+        Assert.Equal(before, window.Position);
+        Send(window, FittedWindow.DragEnded);
+        Settle();
+
+        Assert.True(window.Position.Y < before.Y);
+        AssertInside(window);
+        AssertReachable(window, HeadlessApp.ButtonOf(window, AppTexts.Quit));
     });
 
     [Fact]
