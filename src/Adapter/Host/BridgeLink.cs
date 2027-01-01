@@ -42,12 +42,10 @@ internal sealed class BridgeLink : IAsyncDisposable
     /// <summary>Starts another series in the background if there is no connection and the last series has ended.</summary>
     public void Renew()
     {
-        lock (starting)
-        {
-            // In this order: a series stores its connection before it ends.
-            if (Volatile.Read(ref series).IsCompleted && Volatile.Read(ref current).Connection is null)
-                Volatile.Write(ref series, RunSeriesAsync(Task.CompletedTask));
-        }
+        using Lock.Scope alone = starting.EnterScope();
+        // In this order: a series stores its connection before it ends.
+        if (Volatile.Read(ref series).IsCompleted && Volatile.Read(ref current).Connection is null)
+            Volatile.Write(ref series, RunSeriesAsync(Task.CompletedTask));
     }
 
     /// <summary>
@@ -91,14 +89,12 @@ internal sealed class BridgeLink : IAsyncDisposable
     /// <summary>Several calls may notice the same loss. Only the first one starts a series.</summary>
     private void Replace(Finding lost, ConnectionFailure failure)
     {
-        lock (starting)
-        {
-            if (!ReferenceEquals(Volatile.Read(ref current), lost))
-                return;
-            Volatile.Write(ref current, new Finding(null, failure, clock.GetTimestamp()));
-            log.Write(Describe(failure));
-            Volatile.Write(ref series, RunSeriesAsync(series));
-        }
+        using Lock.Scope alone = starting.EnterScope();
+        if (!ReferenceEquals(Volatile.Read(ref current), lost))
+            return;
+        Volatile.Write(ref current, new Finding(null, failure, clock.GetTimestamp()));
+        log.Write(Describe(failure));
+        Volatile.Write(ref series, RunSeriesAsync(series));
     }
 
     private async Task RunSeriesAsync(Task previous)
