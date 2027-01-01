@@ -15,4 +15,10 @@ public enum DeadlineKind
 
     /// <summary>Activation and readiness. Runs asynchronously and is no part of a client call.</summary>
     TotalStart,
+
+    /// <summary>A measurement as seen by the bridge. The earlier of the two measurement deadlines applies.</summary>
+    MeasurementInBridge,
+
+    /// <summary>The same measurement as seen by the adapter, including both ways.</summary>
+    MeasurementInAdapter,
 }

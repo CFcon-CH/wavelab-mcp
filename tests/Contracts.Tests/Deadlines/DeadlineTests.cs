@@ -15,6 +15,8 @@ public sealed class DeadlineTests
     [InlineData(DeadlineKind.Verification)]
     [InlineData(DeadlineKind.ClientBuffer)]
     [InlineData(DeadlineKind.TotalStart)]
+    [InlineData(DeadlineKind.MeasurementInBridge)]
+    [InlineData(DeadlineKind.MeasurementInAdapter)]
     public void ExpiresExactlyAtItsEnd(DeadlineKind kind)
     {
         var clock = new ManualClock();

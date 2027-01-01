@@ -12,6 +12,8 @@ public sealed class DeadlineTableTests
     [InlineData(DeadlineKind.Verification, 10)]
     [InlineData(DeadlineKind.ClientBuffer, 10)]
     [InlineData(DeadlineKind.TotalStart, 120)]
+    [InlineData(DeadlineKind.MeasurementInBridge, 45)]
+    [InlineData(DeadlineKind.MeasurementInAdapter, 50)]
     public void StartValuesAreTheDecidedOnes(DeadlineKind kind, int seconds)
     {
         DeadlineRow row = DeadlineTable.Get(kind);
@@ -32,6 +34,13 @@ public sealed class DeadlineTableTests
     [Fact]
     public void TheBufferFillsTheGapToTheClientDeadline() => Assert.Equal(DeadlineTable.Get(DeadlineKind.ClientCall).Limit,
         DeadlineTable.WorkBudget + DeadlineTable.Get(DeadlineKind.ClientBuffer).Limit);
+
+    [Fact]
+    public void AMeasurementEndsInTheBridgeThenInTheAdapterThenAtTheClient()
+    {
+        Assert.True(DeadlineTable.Get(DeadlineKind.MeasurementInBridge).Limit < DeadlineTable.Get(DeadlineKind.MeasurementInAdapter).Limit);
+        Assert.True(DeadlineTable.Get(DeadlineKind.MeasurementInAdapter).Limit < DeadlineTable.Get(DeadlineKind.ClientCall).Limit);
+    }
 
     [Fact]
     public void EachWorkStageBeginsWhereThePreviousOneEnds()
