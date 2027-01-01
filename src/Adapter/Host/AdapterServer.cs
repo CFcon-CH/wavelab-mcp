@@ -114,7 +114,7 @@ internal static class AdapterServer
     }
 
     /// <param name="gone">The client has ended the input.</param>
-    /// <param name="cancellationToken">The client has given up this request.</param>
+    /// <param name="cancellationToken">The client has given up this request. The SDK then sends no answer.</param>
     private static async ValueTask<CallToolResult> CallAsync(RequestContext<CallToolRequestParams> request, BridgeLink link, ToolList tools,
         CancellationToken gone, CancellationToken cancellationToken)
     {
@@ -129,10 +129,7 @@ internal static class AdapterServer
             // A client may still know a tool that is gone from the list. Whether a connected bridge accepts it, the bridge says.
             if (tool.Needs is not null && (await link.DiagnoseAsync().ConfigureAwait(false)).Failure is { } failure)
                 return Refuse(TextOf(failure.Code));
-            CallToolResult result = await tool.Call(link, value, end.Token).ConfigureAwait(false);
-            // A request that was given up gets no answer.
-            cancellationToken.ThrowIfCancellationRequested();
-            return result;
+            return await tool.Call(link, value, end.Token).ConfigureAwait(false);
         }
 
         string text = TextOf(ErrorCode.InvalidArguments);
