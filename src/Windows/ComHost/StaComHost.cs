@@ -181,12 +181,10 @@ public sealed class StaComHost : IPlatformAccess, IDisposable
             }
             return new(PlatformErrors.Success, session!.CheckReady(), default);
         }
-        catch (COMException error)
+        catch (Exception error)
         {
-            return new(error.HResult, false, new(stage, CallPosition.Unknown, CallNotExecuted: false, NoEarlierEffect: false));
-        }
-        catch (Exception)
-        {
+            if (error is COMException or UnauthorizedAccessException)
+                return new(error.HResult, false, new(stage, CallPosition.Unknown, CallNotExecuted: false, NoEarlierEffect: false));
             return Unknown;
         }
     }
