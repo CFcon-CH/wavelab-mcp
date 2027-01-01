@@ -5,6 +5,7 @@ using WaveLab.Mcp.TestDoubles.Fakes;
 
 namespace WaveLab.Mcp.Bridge.Tests.Dispatch;
 
+[Collection(SerialDispatchCollection.Name)]
 public sealed class OrderQueueTests
 {
     [Fact]

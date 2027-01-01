@@ -6,6 +6,7 @@ using static WaveLab.Mcp.Bridge.Tests.Dispatch.OrderQueueTests;
 
 namespace WaveLab.Mcp.Bridge.Tests.Dispatch;
 
+[Collection(SerialDispatchCollection.Name)]
 public sealed class DispatchBoundaryTests
 {
     [Fact]
@@ -314,6 +315,31 @@ public sealed class DispatchBoundaryTests
         else
             Assert.Equal(new OrderFailed(request.CorrelationId, ErrorCode.OutcomeUnknown), await active.WaitAsync(TimeSpan.FromSeconds(5)));
         Assert.Equal(new OrderFailed(waiter.CorrelationId, ErrorCode.NotDispatched), await waiting.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Single(fixture.Started);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PublicationExceptionReportsUnknownAndBlocksTheQueue(bool final)
+    {
+        var fixture = new DispatchFixture
+        {
+            Publication = entry => entry.Evidence.ExecutionEnded == final ? throw new IOException("publication failed") : null,
+        };
+        var queue = fixture.Create();
+        var request = NewRequest();
+        var active = queue.SubmitAsync(request, Guid.NewGuid());
+        var timeout = TimeSpan.FromSeconds(5);
+        await fixture.Entered.Task.WaitAsync(timeout);
+        var waiter = NewRequest();
+        var waiting = queue.SubmitAsync(waiter, Guid.NewGuid());
+        fixture.Release.SetResult();
+
+        Assert.Equal(new OrderFailed(request.CorrelationId, ErrorCode.OutcomeUnknown), await active.WaitAsync(timeout));
+        Assert.Equal(new OrderFailed(waiter.CorrelationId, ErrorCode.NotDispatched), await waiting.WaitAsync(timeout));
+        Assert.Equal(BlockScope.Session, queue.Read().Block);
+        Assert.Null(queue.ReadView().Running);
         Assert.Single(fixture.Started);
     }
 }

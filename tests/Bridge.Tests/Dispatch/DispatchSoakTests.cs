@@ -5,6 +5,7 @@ using static WaveLab.Mcp.Bridge.Tests.Dispatch.OrderQueueTests;
 
 namespace WaveLab.Mcp.Bridge.Tests.Dispatch;
 
+[Collection(SerialDispatchCollection.Name)]
 public sealed class DispatchSoakTests
 {
     [Fact]
@@ -42,20 +43,32 @@ public sealed class DispatchSoakTests
             Assert.Equal(3, open);
             AssertOutcomeCounts([overflowing, aborted, expired], replies.Length - open, 1);
 
-            using var handoff = new Barrier(2);
+            const string missedHandoff = "Publication and disconnect did not meet at the handoff barrier.";
+            int handoffReached = 0;
+            using var handoff = new Barrier(2, _ => Volatile.Write(ref handoffReached, 1));
+
             fixture.Publication = entry =>
             {
                 if (entry.Evidence.ExecutionEnded && entry.OperationId == requests[0].OperationId)
-                    Assert.True(handoff.SignalAndWait(timeout));
+                    handoff.SignalAndWait(timeout);
                 return null;
             };
             var disconnect = Task.Run(() =>
             {
-                Assert.True(handoff.SignalAndWait(timeout));
-                queue.Abandon(peers[racing]);
+                if (handoff.SignalAndWait(timeout))
+                    queue.Abandon(peers[racing]);
             });
             fixture.Release.SetResult();
-            var answers = await Task.WhenAll(replies).WaitAsync(timeout);
+            OrderAnswer[] answers;
+            try
+            {
+                answers = await Task.WhenAll(replies).WaitAsync(timeout);
+            }
+            catch (TimeoutException failure) when (Volatile.Read(ref handoffReached) == 0)
+            {
+                throw new TimeoutException(missedHandoff, failure);
+            }
+            Assert.True(Volatile.Read(ref handoffReached) != 0, missedHandoff);
             await disconnect.WaitAsync(timeout);
 
             Assert.Equal(requests.Select(request => request.CorrelationId), answers.Select(answer => answer.CorrelationId));
