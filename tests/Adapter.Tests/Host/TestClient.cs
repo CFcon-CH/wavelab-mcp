@@ -46,13 +46,14 @@ internal sealed class TestClient : IAsyncDisposable
 
     public static TestClient Start(BridgeClient bridge) => Start(bridge.ConnectOnceAsync);
 
+    /// <param name="tools">Null: only status and diagnostics. Then the adapter asks the bridge nothing on its own, so requests can be counted.</param>
     public static TestClient Start(Func<CancellationToken, Task<(ClientConnection?, Contracts.Errors.ConnectionFailure?)>> connect,
         ToolList? tools = null)
     {
         var toAdapter = new Pipe();
         var fromAdapter = new Pipe();
         var errors = new StringWriter();
-        Task running = ServeAsync(connect, tools ?? ToolList.Product, toAdapter.Reader.AsStream(), fromAdapter.Writer.AsStream(), errors);
+        Task running = ServeAsync(connect, tools ?? new ToolList(), toAdapter.Reader.AsStream(), fromAdapter.Writer.AsStream(), errors);
         return new TestClient(toAdapter.Writer.AsStream(), fromAdapter.Reader.AsStream(), () => running) { Errors = errors };
     }
 

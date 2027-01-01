@@ -156,6 +156,8 @@ public sealed class BridgeHostTests : IDisposable
         Assert.False(parts.ReadingUnlocked);
         Assert.Equal(OperatingSystem.IsWindows(), parts.OnWindows);
         Assert.Empty(parts.Capabilities.All);
+        Assert.True(parts.Measuring.Selection.IsCancellationRequested);
+        Assert.Equal(new AudioFileOpening(null, new MeasurementFailure(ErrorCode.MeasurementOff, null)), parts.AudioFiles.Open("x", CancellationToken.None));
         Assert.Null(parts.Activations);
         Assert.Equal(ErrorCode.NotDispatched, parts.Permission.Check(order));
         Assert.Contains(Environment.ProcessId, parts.ReadProcesses().Keys);

@@ -112,6 +112,27 @@ public sealed class ToolListChangesTests(ITestOutputHelper report)
         Assert.Single(client.Notifications, IsChange);
     }
 
+    /// <summary>Only the adapter acknowledges a subscription. From a client the message means nothing, whatever it contains.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData(""","params":null""")]
+    [InlineData(""","params":{}""")]
+    [InlineData(""","params":{"notifications":{"toolsListChanged":true}}""")]
+    public async Task AnAcknowledgementFromTheClientDoesNotUseUpTheReport(string parameters)
+    {
+        await using var bridge = new TestBridge { Answer = Answer(true) };
+        await using var client = TestClient.Start(bridge.CreateClient().ConnectOnceAsync, Tools());
+        await client.NegotiateAsync(TestClient.Modern);
+        await client.SendAsync($$"""{"jsonrpc":"2.0","method":"{{NotificationMethods.SubscriptionsAcknowledgedNotification}}"{{parameters}}}""");
+        // The adapter takes in the release while nobody listens for it.
+        await client.CallAsync("diagnostics");
+
+        int? subscription = await PrepareAsync(client, TestClient.Modern);
+        AssertChange(await client.NextNotificationAsync(), subscription);
+        await client.EndAsync();
+        Assert.Single(client.Notifications, IsChange);
+    }
+
     [Fact]
     public async Task WithoutASubscriptionTheNewestVersionGetsNoMessageButTheRightList()
     {
@@ -264,7 +285,7 @@ public sealed class ToolListChangesTests(ITestOutputHelper report)
     private static ToolList Tools(Action? called = null) => new(new ToolEntry(
         new Tool { Name = Further, InputSchema = JsonSerializer.SerializeToElement(new { type = "object" }) },
         CapabilityName.ListClips,
-        _ =>
+        (_, _, _) =>
         {
             called?.Invoke();
             return Task.FromResult(new CallToolResult { Content = [new TextContentBlock { Text = "done" }] });

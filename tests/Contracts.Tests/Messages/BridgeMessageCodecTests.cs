@@ -50,7 +50,7 @@ public sealed class BridgeMessageCodecTests
         Assert.Equal(findings, received.Capabilities);
         Assert.Null(free.SessionBlock);
         Assert.Equal(["connect", "check_ready", "carrier_selftest", "montage_overview", "list_clips", "inspect_clip", "plan_clip_move",
-            "apply_clip_move", "verify_change", "render_copy"], JsonElement.Parse(Encode(sent)).GetProperty("capabilities").EnumerateArray()
+            "apply_clip_move", "verify_change", "render_copy", "measure_loudness"], JsonElement.Parse(Encode(sent)).GetProperty("capabilities").EnumerateArray()
             .Select(entry => entry.GetProperty("name").GetString()));
     }
 
