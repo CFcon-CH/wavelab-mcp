@@ -94,7 +94,8 @@ public sealed class ProbeFactory : IProbeFactory
             return PlatformErrors.AccessDenied;
         if (mode == ProbeMode.Unknown)
             return ProbeSession.Unclassified;
-        nint unknown = Marshal.GetIUnknownForObject(new ProbeDispatch());
+        object dispatch = mode == ProbeMode.IntegerReady ? new IntegerDispatch() : new ProbeDispatch(mode);
+        nint unknown = Marshal.GetIUnknownForObject(dispatch);
         try
         {
             return Marshal.QueryInterface(unknown, iid, out instance);
@@ -114,6 +115,10 @@ public interface IProbeDispatch
 {
     [DispId(1)]
     void Ping();
+
+    [DispId(2)]
+    [return: MarshalAs(UnmanagedType.VariantBool)]
+    bool IsReady();
 }
 
 [ComVisible(true)]
@@ -121,11 +126,40 @@ public interface IProbeDispatch
 [ComDefaultInterface(typeof(IProbeDispatch))]
 public sealed class ProbeDispatch : IProbeDispatch
 {
+    private readonly ProbeMode mode;
+
+    internal ProbeDispatch(ProbeMode mode) => this.mode = mode;
+
     public void Ping()
     {
         Console.WriteLine("server-ping");
         Console.Out.Flush();
     }
+
+    public bool IsReady()
+    {
+        Console.WriteLine($"ready-called={Environment.ProcessId}");
+        Console.Out.Flush();
+        if (mode == ProbeMode.InvokeDenied)
+            throw new COMException("Disposable fixture denied the invocation.", PlatformErrors.AccessDenied);
+        return mode != ProbeMode.NotReady;
+    }
+}
+
+[ComVisible(true)]
+[InterfaceType(ComInterfaceType.InterfaceIsIDispatch)]
+public interface IIntegerDispatch
+{
+    [DispId(2)]
+    int IsReady();
+}
+
+[ComVisible(true)]
+[ClassInterface(ClassInterfaceType.None)]
+[ComDefaultInterface(typeof(IIntegerDispatch))]
+public sealed class IntegerDispatch : IIntegerDispatch
+{
+    public int IsReady() => 1;
 }
 
 public enum ProbeMode
@@ -134,6 +168,9 @@ public enum ProbeMode
     Denied,
     Unknown,
     Blocked,
+    NotReady,
+    IntegerReady,
+    InvokeDenied,
 }
 
 internal sealed class ProbeSession(nint instance, Action<string> report) : IComSession

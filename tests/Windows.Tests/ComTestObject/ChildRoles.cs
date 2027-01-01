@@ -11,10 +11,11 @@ internal static class ChildRoles
     private static int Main(string[] args) => args is [Server, var id, var mode]
         ? RunServer(Guid.Parse(id), Enum.Parse<ProbeMode>(mode)) : 64;
 
-    public static Process StartServer(Guid clsid, ProbeMode mode)
+    public static Process StartServer(Guid clsid, ProbeMode mode, string? appHost = null)
     {
         string dotnet = Path.GetFullPath("../../../dotnet.exe", RuntimeEnvironment.GetRuntimeDirectory());
-        return Process.Start(new ProcessStartInfo(dotnet, [typeof(ChildRoles).Assembly.Location, Server, clsid.ToString("D"), mode.ToString()])
+        string[] role = [Server, clsid.ToString("D"), mode.ToString()];
+        return Process.Start(new ProcessStartInfo(appHost ?? dotnet, appHost is null ? [typeof(ChildRoles).Assembly.Location, .. role] : role)
         {
             RedirectStandardOutput = true,
             RedirectStandardInput = true,
