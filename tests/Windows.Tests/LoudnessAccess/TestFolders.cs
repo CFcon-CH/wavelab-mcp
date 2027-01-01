@@ -20,7 +20,7 @@ internal sealed class TestFolders : IChosenFolder, IDisposable
         Directory.CreateDirectory(Outside);
         File.WriteAllBytes(AudioFile, Inside);
         File.WriteAllBytes(Path.Combine(Outside, FileName), Secret);
-        Current = LoudnessFileAccess.Choose(Chosen);
+        Current = LoudnessFileAccess.Choose(Chosen).Folder;
     }
 
     public static byte[] Inside => [1, 2, 3, 4, 5];

@@ -10,6 +10,7 @@ public sealed class ProcessWorkingDirectory { }
 [Collection("Process working directory")]
 public sealed class ProgramTests
 {
+    private const string WindowsTest = "tests/Windows.Tests/Windows.Tests.csproj";
     private const string Source = "src/Probe/Probe.cs";
     private const string Probe = "src/Probe/Probe.csproj";
     private const string Test = "tests/Contracts.Tests/Contracts.Tests.csproj";
@@ -47,7 +48,8 @@ public sealed class ProgramTests
     public void CollectionRecordsOnlyProjectsAndTestsActuallySelected(int total, int passed, string refusal)
     {
         using var checkout = new Checkout();
-        var inventory = ProjectInventory.Discover([Probe, Source, Test, "tests/Contracts.Tests/Tests.cs", "src/Windows/Windows.csproj"]);
+        var inventory = ProjectInventory.Discover([Probe, Source, Test, "tests/Contracts.Tests/Tests.cs",
+            WindowsTest, "tests/Windows.Tests/Tests.cs"]);
         string raw = Path.GetFullPath("raw");
         var commands = new List<string>();
         void Run() => Entry.CollectForRunner(raw, "fixture", "ubuntu-24.04", inventory, args =>
@@ -90,6 +92,7 @@ public sealed class ProgramTests
     [InlineData("suppression", "src/Probe/Probe.cs:2:")]
     [InlineData("suppression-string", "")]
     [InlineData("missing-report", "coverage report missing")]
+    [InlineData("missing-windows-report", "coverage report missing")]
     [InlineData("no-reference", "ProjectReference has no path")]
     [InlineData("no-tests", "0/0 missed lines; 0/0 missed conditions")]
     public void ReconciliationWritesEvidenceAndDoesNotHideMissingCoverage(string fault, string refusal)
@@ -119,6 +122,12 @@ public sealed class ProgramTests
         File.WriteAllText(Empty, "<Project />\n");
         if (fault == "no-reference")
             File.WriteAllText(Test, "<Project><ItemGroup><ProjectReference /></ItemGroup></Project>\n");
+        if (fault == "missing-windows-report")
+        {
+            Directory.CreateDirectory("tests/Windows.Tests");
+            File.WriteAllText(WindowsTest, File.ReadAllText(Test));
+            File.WriteAllText("tests/Windows.Tests/Tests.cs", "class WindowsTests { }\n");
+        }
         string revision = Checkout.Commit();
         AddReports(revision, fault);
         using var output = new StringWriter();
@@ -282,6 +291,14 @@ public sealed class ProgramTests
             Directory.CreateDirectory(folder);
             string[] built = fault == "built" ? [] : noTests ? [Empty] : [Empty, Probe, Test];
             string[] tested = noTests || fault == "tested" ? [] : [Test];
+            if (fault == "missing-windows-report" && runner == "windows-2025")
+            {
+                built = [.. built, WindowsTest];
+                tested = [.. tested, WindowsTest];
+                string windows = Path.Combine(folder, "Windows.Tests");
+                Directory.CreateDirectory(windows);
+                WriteTrx(Path.Combine(windows, "tests.trx"), 1, 1);
+            }
             var receipt = new RunnerReceipt(fault == "receipt" ? "other" : revision, fault == "runner" ? "other" : runner,
                 Directory.GetCurrentDirectory(), built, tested);
             File.WriteAllText(Path.Combine(folder, "receipt.json"), fault == "null-receipt" ? "null" : JsonSerializer.Serialize(receipt));

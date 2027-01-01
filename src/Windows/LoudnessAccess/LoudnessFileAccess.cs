@@ -1,10 +1,12 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Runtime.Versioning;
 using Microsoft.Win32.SafeHandles;
 using WaveLab.Mcp.Contracts.Errors;
 using WaveLab.Mcp.Contracts.Ports;
 
 [assembly: InternalsVisibleTo("Windows.Tests")]
+[assembly: SupportedOSPlatform("windows")]
 
 namespace WaveLab.Mcp.Windows.LoudnessAccess;
 
@@ -34,17 +36,40 @@ public sealed class LoudnessFileAccess : IAudioFileAccess
         this.files = files;
     }
 
-    /// <summary>For the folder dialog of the bridge app. Null if the folder cannot be used, for example a drive, a link or a network folder.</summary>
-    public static ChosenFolder? Choose(string path) => Choose(path, new WindowsFiles());
+    /// <summary>For the bridge app's folder dialog only. Returns either the checked folder or the reason it was refused.</summary>
+    public static (ChosenFolder? Folder, FolderChoiceFailure? Failure) Choose(string path) => Choose(path, new WindowsFiles());
 
-    internal static ChosenFolder? Choose(string path, WindowsFiles files)
+    internal static (ChosenFolder? Folder, FolderChoiceFailure? Failure) Choose(string path, WindowsFiles files)
     {
-        string trimmed = Path.TrimEndingDirectorySeparator(path);
-        if (LocalPath.Parse(trimmed) is not { } chosen)
-            return null;
-        using Entry entry = OpenFromVolume(files, chosen, CancellationToken.None);
-        return entry.Identity is { } identity ? new ChosenFolder(trimmed, identity) : null;
+        string normalized = path.Replace('/', '\\');
+        if (IsUnc(normalized))
+            return (null, FolderChoiceFailure.Network);
+        string trimmed = Path.TrimEndingDirectorySeparator(normalized);
+        LocalPath? chosen = LocalPath.Parse(trimmed);
+        if (chosen is null && !IsDriveRoot(normalized))
+            return (null, FolderChoiceFailure.Unusable);
+
+        // Query the DOS device mapping, not the filesystem. Use this same target if we open the local volume.
+        string volume = files.ReadDriveTarget(chosen?.Drive ?? normalized[..2].ToUpperInvariant());
+        if (IsNetworkTarget(volume))
+            return (null, FolderChoiceFailure.Network);
+        if (chosen is null)
+            return (null, FolderChoiceFailure.WholeDrive);
+        using Entry entry = OpenFromVolume(files, chosen, volume, CancellationToken.None);
+        return entry.Identity is { } identity ? (new ChosenFolder(trimmed, identity), null) : (null, FolderChoiceFailure.Unusable);
     }
+
+    private static bool IsUnc(string path) => path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)
+        || (path.StartsWith(@"\\", StringComparison.Ordinal) && !path.StartsWith(@"\\?\", StringComparison.Ordinal)
+            && !path.StartsWith(@"\\.\", StringComparison.Ordinal));
+
+    private static bool IsDriveRoot(string path) => path.Length == 3 && path[2] == '\\'
+        && char.IsAsciiLetter(path[0]) && path[1] == ':';
+
+    private static bool IsNetworkTarget(string volume) => volume.StartsWith(@"\Device\Mup\", StringComparison.OrdinalIgnoreCase)
+        || volume.StartsWith(@"\Device\LanmanRedirector\", StringComparison.OrdinalIgnoreCase)
+        || volume.StartsWith(@"\Device\WebDavRedirector\", StringComparison.OrdinalIgnoreCase)
+        || volume.StartsWith(@"\??\UNC\", StringComparison.OrdinalIgnoreCase);
 
     public AudioFileOpening Open(string path, CancellationToken cancellationToken)
     {
@@ -55,7 +80,7 @@ public sealed class LoudnessFileAccess : IAudioFileAccess
             return new AudioFileOpening(null, NotAllowed);
 
         // Gone, no longer usable or another folder than the user chose: measuring is off. The details are only for the bridge app.
-        Entry start = OpenFromVolume(files, chosen, cancellationToken);
+        Entry start = OpenFromVolume(files, chosen, files.ReadDriveTarget(chosen.Drive), cancellationToken);
         if (start.Identity != current.Identity)
         {
             start.Dispose();
@@ -69,10 +94,9 @@ public sealed class LoudnessFileAccess : IAudioFileAccess
 
     private static MeasurementFailure NotAllowed => new(ErrorCode.PathNotAllowed, null);
 
-    private static Entry OpenFromVolume(WindowsFiles files, LocalPath path, CancellationToken cancellationToken)
+    private static Entry OpenFromVolume(WindowsFiles files, LocalPath path, string volume, CancellationToken cancellationToken)
     {
         // The volume itself is opened by its name, so a drive letter that changes its meaning later has no influence.
-        string volume = files.ReadDriveTarget(path.Drive);
         bool local = volume.StartsWith(LocalVolume, StringComparison.OrdinalIgnoreCase)
             && int.TryParse(volume.AsSpan(LocalVolume.Length), NumberStyles.None, CultureInfo.InvariantCulture, out _);
         return local
