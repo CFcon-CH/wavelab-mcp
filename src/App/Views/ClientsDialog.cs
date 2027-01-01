@@ -40,6 +40,7 @@ internal sealed class ClientsDialog : Window
         var root = new DockPanel();
         root.Children.AddRange([footer, new ScrollViewer { Content = sections }]);
         Content = root;
+        Closing += OnClosing;
     }
 
     private static StackPanel CreateClient(Client client, string scope, EventHandler<RoutedEventArgs> add, EventHandler<RoutedEventArgs> remove)
@@ -77,6 +78,13 @@ internal sealed class ClientsDialog : Window
     }
 
     private void OnClose(object? sender, RoutedEventArgs e) => Close();
+
+    /// <summary>
+    /// A second dialog could start another step, so this one stays until its step has ended, also if the main window closes.
+    /// The end of the app or of the login session is not held back.
+    /// </summary>
+    private void OnClosing(object? sender, WindowClosingEventArgs e) =>
+        e.Cancel = !sections.IsEnabled && e.CloseReason != WindowCloseReason.OSShutdown;
 
     /// <summary>Files and commands may take a while, for example on a network drive. Only one step runs at a time.</summary>
     private async Task ShowAsync(Client client, Func<Task<ClientResult>> change)

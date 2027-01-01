@@ -105,6 +105,11 @@ public sealed class CodexClientTests : IDisposable
         };
 
         Assert.Equal(expected, (await codex.AddAsync()).Outcome.ToString());
+
+        fixture.Calls.Clear();
+        Assert.Equal(ClientOutcome.NoProof, (await codex.RemoveAsync()).Outcome);
+        Assert.Empty(fixture.Calls);
+        Assert.Equal(written, await File.ReadAllTextAsync(fixture.CodexSettings));
     }
 
     [Fact]

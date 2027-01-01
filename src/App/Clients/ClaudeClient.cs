@@ -20,8 +20,10 @@ internal sealed class ClaudeClient(ClientPlace place) : Client(place, "claude", 
         await ChangeAsync(command, AddArguments).ConfigureAwait(false);
         if (ReadEntry() is not { } entry)
             return Result(ClientOutcome.Refused);
+        if (!ClaudeSources.Starts(entry, Place.Adapter))
+            return Result(ClientOutcome.Unclear);
         StoreProof(entry.GetRawText());
-        return Result(ClaudeSources.Starts(entry, Place.Adapter) ? ClientOutcome.Added : ClientOutcome.Unclear);
+        return Result(ClientOutcome.Added);
     }
 
     protected override async Task<ClientResult> RemoveAsync(string command, string proof)

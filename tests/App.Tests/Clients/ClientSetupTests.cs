@@ -46,6 +46,25 @@ public sealed class ClientSetupTests : IDisposable
         Assert.EndsWith(ClientTexts.StaysAfterUninstall, text, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task AProofThatCannotBeReadKeepsItsEntryAndTheOtherClientIsStillRemoved()
+    {
+        await setup.AddClaudeAsync(DesktopAnswer.Absent);
+        string settings = await File.ReadAllTextAsync(fixture.ClaudeSettings);
+        fixture.Answer = CodexRecordings.Play(CodexRecordings.Removed["unchanged"], fixture);
+        Assert.Equal(ClientOutcome.Added, (await setup.Codex.AddAsync()).Outcome);
+        fixture.Calls.Clear();
+
+        string text;
+        await using (File.Open(Path.Combine(fixture.Place.Data, "claude.txt"), FileMode.Open, FileAccess.Read, FileShare.None))
+            text = await setup.RemoveAllAsync();
+
+        Assert.Contains($"Er bleibt stehen. Von Hand entfernen: {setup.Claude.RemoveCommand}", text, StringComparison.Ordinal);
+        Assert.Contains("Codex: Der Eintrag ist entfernt.", text, StringComparison.Ordinal);
+        Assert.All(fixture.Calls, call => Assert.Equal("codex", call.File));
+        Assert.Equal(settings, await File.ReadAllTextAsync(fixture.ClaudeSettings));
+    }
+
     /// <summary>This goes through the real start of the program. It ends before any client is looked at.</summary>
     [Fact]
     public void WithoutAReportNothingIsRemoved() => Assert.Throws<DirectoryNotFoundException>(

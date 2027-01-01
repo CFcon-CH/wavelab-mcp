@@ -28,9 +28,11 @@ internal sealed class CodexClient(ClientPlace place) : Client(place, "codex", Ho
         string added = Surplus(ReadSettings(), before);
         if (added.Length == 0)
             return Result(ClientOutcome.Refused);
-        StoreProof(added);
         var servers = await ListAsync(command).ConfigureAwait(false);
-        return Result(servers.GetValueOrDefault(Entry) == Place.Adapter ? ClientOutcome.Added : ClientOutcome.Unclear);
+        if (servers.GetValueOrDefault(Entry) != Place.Adapter)
+            return Result(ClientOutcome.Unclear);
+        StoreProof(added);
+        return Result(ClientOutcome.Added);
     }
 
     protected override async Task<ClientResult> RemoveAsync(string command, string proof)

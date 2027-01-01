@@ -71,6 +71,11 @@ public sealed class ClaudeClientTests : IDisposable
         };
 
         Assert.Equal(expected, (await claude.AddAsync()).Outcome.ToString());
+
+        fixture.Calls.Clear();
+        Assert.Equal(ClientOutcome.NoProof, (await claude.RemoveAsync()).Outcome);
+        Assert.Empty(fixture.Calls);
+        Assert.Equal(written, await File.ReadAllTextAsync(fixture.ClaudeSettings));
     }
 
     [Theory]

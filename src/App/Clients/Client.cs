@@ -31,9 +31,21 @@ internal abstract class Client(ClientPlace place, string name, string folderVari
 
     public Task<ClientResult> AddAsync() => GuardAsync(AddAsync, ClientOutcome.Unreadable);
 
-    public async Task<ClientResult> RemoveAsync() => place.ReadProof(name) is { } proof
-        ? await GuardAsync(command => RemoveAsync(command, proof), ClientOutcome.Changed).ConfigureAwait(false)
-        : new ClientResult(ClientOutcome.NoProof);
+    public async Task<ClientResult> RemoveAsync()
+    {
+        string? proof;
+        try
+        {
+            proof = place.ReadProof(name);
+        }
+        catch (Exception)
+        {
+            return new ClientResult(ClientOutcome.Changed);
+        }
+        if (proof is null)
+            return new ClientResult(ClientOutcome.NoProof);
+        return await GuardAsync(command => RemoveAsync(command, proof), ClientOutcome.Changed).ConfigureAwait(false);
+    }
 
     protected abstract Task<ClientResult> AddAsync(string command);
 
@@ -50,6 +62,7 @@ internal abstract class Client(ClientPlace place, string name, string folderVari
     /// <summary>After a change the outcome names the copy.</summary>
     protected ClientResult Result(ClientOutcome outcome) => new(outcome, Settings, backup);
 
+    /// <summary>Only for an entry that is confirmed to start this adapter. Until then, also after a break, it counts as foreign.</summary>
     protected void StoreProof(string entry) => place.StoreProof(name, entry);
 
     protected ClientResult Finish(ClientOutcome outcome)

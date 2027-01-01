@@ -12,6 +12,7 @@ namespace WaveLab.Mcp.App.Tests.Views;
 
 public sealed class ClientsDialogTests : IDisposable
 {
+    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(30);
     private readonly ClientFixture fixture = new();
 
     public void Dispose() => fixture.Dispose();
@@ -81,6 +82,42 @@ public sealed class ClientsDialogTests : IDisposable
         Assert.StartsWith("Der Adapter antwortet nicht.", After(dialog, ClientTexts.Check), StringComparison.Ordinal);
     });
 
+    /// <summary>The entry is already written, but the command has not ended. If the app broke off here, nothing would claim the entry.</summary>
+    [Fact]
+    public Task TheDialogStaysUntilItsStepHasEnded() => HeadlessApp.RunAsync(() =>
+    {
+        using var written = new ManualResetEventSlim();
+        using var end = new ManualResetEventSlim();
+        fixture.Answer = call =>
+        {
+            var result = fixture.PlayClaude(call);
+            written.Set();
+            return end.Wait(Limit) ? result : null;
+        };
+        var window = new MainWindow(new FakeBridgeHost(), AppIcon.ForThisComputer(permitted: false), () => { }, new ClientSetup(fixture.Place));
+        window.Show(WindowContent.From(FakeBridgeHost.Create(), TimeZoneInfo.Utc));
+        window.Show();
+        HeadlessApp.Click(window, ClientTexts.Title);
+        var dialog = Assert.Single(window.OwnedWindows);
+        Choose(dialog, 0, 3);
+        HeadlessApp.Click(dialog, "Bei Claude Code eintragen");
+        Assert.True(written.Wait(Limit));
+
+        HeadlessApp.Click(dialog, ClientTexts.Close);
+        window.Close();
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Same(dialog, Assert.Single(window.OwnedWindows));
+        Assert.Equal((true, true), (window.IsVisible, dialog.IsVisible));
+        Assert.Null(fixture.Place.ReadProof("claude"));
+        end.Set();
+        Assert.StartsWith("Claude Code: WaveLab ist eingetragen.", ResultOf(dialog), StringComparison.Ordinal);
+        Assert.NotNull(fixture.Place.ReadProof("claude"));
+        HeadlessApp.Click(dialog, ClientTexts.Close);
+        Assert.Empty(window.OwnedWindows);
+        Assert.Single(fixture.Calls);
+    });
+
     private static RadioButton[] OptionsOf(Window dialog) => [.. dialog.GetLogicalDescendants().OfType<RadioButton>()];
 
     /// <summary>Three options per list: absent, present, unsure.</summary>
@@ -93,18 +130,25 @@ public sealed class ClientsDialogTests : IDisposable
     /// <summary>Clicks, waits for the end of the step and returns its result.</summary>
     private static string After(Window dialog, string button)
     {
-        var result = dialog.GetLogicalDescendants().OfType<TextBlock>().Single(text => text.Name == "result");
         HeadlessApp.Click(dialog, button);
-        Assert.Equal(ClientTexts.Working, result.Text);
         Assert.False(HeadlessApp.ButtonOf(dialog, button).IsEffectivelyEnabled);
+        string result = ResultOf(dialog);
+        Assert.True(HeadlessApp.ButtonOf(dialog, button).IsEffectivelyEnabled);
+        return result;
+    }
+
+    /// <summary>Waits for the end of the step that is running.</summary>
+    private static string ResultOf(Window dialog)
+    {
+        var result = dialog.GetLogicalDescendants().OfType<TextBlock>().Single(text => text.Name == "result");
+        Assert.Equal(ClientTexts.Working, result.Text);
         var waited = Stopwatch.StartNew();
         while (result.Text == ClientTexts.Working)
         {
-            Assert.True(waited.Elapsed < TimeSpan.FromSeconds(30));
+            Assert.True(waited.Elapsed < Limit);
             Thread.Sleep(10);
             Dispatcher.UIThread.RunJobs();
         }
-        Assert.True(HeadlessApp.ButtonOf(dialog, button).IsEffectivelyEnabled);
         return result.Text!;
     }
 
