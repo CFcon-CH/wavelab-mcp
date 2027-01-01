@@ -43,6 +43,18 @@ public sealed class LoudnessFileAccessTests : IDisposable
     }
 
     [Fact]
+    public void EveryFolderFromTheVolumeDownIsOpenedOnItsOwn()
+    {
+        var files = new StagedFiles();
+
+        LoudnessFileAccess.Choose(folders.Folder, files);
+
+        string[] names = folders.Folder[3..].Split('\\');
+        Assert.Equal(names.Select(name => name + " 00000000"), files.Statuses.Skip(1));
+        Assert.Matches(@"^\\Device\\HarddiskVolume[0-9]+\\ 00000000$", files.Statuses[0]);
+    }
+
+    [Fact]
     public void AnotherSpellingOfAPathInsideIsTheSameFile()
     {
         using AudioFileStream? file = Open(folders.AudioFile.ToUpperInvariant().Replace('\\', '/')).File;

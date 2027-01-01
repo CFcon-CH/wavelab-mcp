@@ -23,11 +23,13 @@ internal class WindowsFiles
     private const uint ShareRead = 0x1;
     private const uint ShareWrite = 0x2;
     private const uint IsFolder = 0x1;
-    private const uint IsNoFolder = 0x40;
     private const uint IgnoreCase = 0x40;
 
-    // Synchronous, the link itself instead of its target, and no fetching of content that is stored elsewhere.
-    private const uint AlwaysSet = 0x20 | 0x200000 | 0x400000;
+    // No folder, and no fetching of content that is stored elsewhere. Windows refuses the second one for folders.
+    private const uint IsFile = 0x40 | 0x400000;
+
+    // Synchronous, and the link itself instead of its target.
+    private const uint AlwaysSet = 0x20 | 0x200000;
     private const int StandardInfo = 1;
     private const int AttributeTagInfo = 9;
     private const int IdInfo = 18;
@@ -50,7 +52,7 @@ internal class WindowsFiles
     {
         uint access = ReadAttributes | Synchronize | (isFolder ? Traverse : ReadData);
         uint share = isFolder ? ShareRead | ShareWrite : ShareRead;
-        uint options = AlwaysSet | (isFolder ? IsFolder : IsNoFolder);
+        uint options = AlwaysSet | (isFolder ? IsFolder : IsFile);
         var root = new SafeHandleMarshaller<SafeFileHandle>.ManagedToUnmanagedIn();
         nint text = Marshal.StringToHGlobalUni(name);
         nint counted = Marshal.AllocHGlobal(Marshal.SizeOf<CountedText>());

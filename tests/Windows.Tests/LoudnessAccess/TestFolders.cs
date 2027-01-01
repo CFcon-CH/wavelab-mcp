@@ -83,6 +83,9 @@ internal sealed class StagedFiles : WindowsFiles
 
     public List<string> Opened { get; } = [];
 
+    /// <summary>The name and the status of each opening, as Windows reports it.</summary>
+    public List<string> Statuses { get; } = [];
+
     public override string ReadDriveTarget(string drive) => DriveTarget is { } target ? target(drive) : base.ReadDriveTarget(drive);
 
     public override int Open(SafeFileHandle? parent, string name, bool isFolder, out SafeFileHandle handle)
@@ -90,6 +93,7 @@ internal sealed class StagedFiles : WindowsFiles
         BeforeOpen(name);
         Opened.Add(name);
         int status = base.Open(parent, name, isFolder, out handle);
+        Statuses.Add($"{name} {status:X8}");
         AfterOpen(name);
         return status;
     }
