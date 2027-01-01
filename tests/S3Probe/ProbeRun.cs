@@ -19,7 +19,7 @@ internal sealed record ProbeReport(string Status, Candidate[]? Candidates = null
 [SupportedOSPlatform("windows")]
 internal sealed record ProbeSystem(Func<Candidate[]> Census, Func<int, ProcessLease> Pin, Func<ProcessLease> Launch,
     Func<DispatchComSession> Activate, Func<nint, int?> ProxyPid, Func<int, bool> UniquePidHint,
-    Func<int, bool> HasDcomParent, Func<Version?> ReadVersion);
+    Func<int, bool?> HasDcomParent, Func<Version?> ReadVersion);
 
 [SupportedOSPlatform("windows")]
 internal sealed class ProbeRun(ProbeSystem system, Version approvedVersion, ProbeDeadline deadline,

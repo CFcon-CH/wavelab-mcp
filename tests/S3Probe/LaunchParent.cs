@@ -1,5 +1,3 @@
-using System.ComponentModel;
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Microsoft.Win32.SafeHandles;
@@ -23,27 +21,26 @@ internal static class LaunchParent
     private static readonly StatusCall Status = Bind<StatusCall>(Services, "QueryServiceStatusEx");
     private static readonly CloseCall CloseService = Bind<CloseCall>(Services, "CloseServiceHandle");
 
-    public static bool IsDcomLaunch(int pid)
+    public static bool? IsDcomLaunch(int pid)
     {
-        try
-        {
-            using var manager = OpenManager(0, 0, Connect);
-            if (manager.IsInvalid)
-                return false;
-            using var service = OpenService(manager, "DcomLaunch", QueryStatus);
-            if (service.IsInvalid || !Status(service, 0, out var status, (uint)Marshal.SizeOf<ServiceStatus>(), out _)
-                || status.State != Running || status.Pid == 0 || ParentOf(pid) != status.Pid)
-                return false;
-            using var parent = Process.GetProcessById((int)status.Pid);
-            using var child = Process.GetProcessById(pid);
-            return string.Equals(parent.ProcessName, "svchost", StringComparison.OrdinalIgnoreCase)
-                && parent.StartTime < child.StartTime && !parent.HasExited;
-        }
-        catch (Exception error) when (error is Win32Exception or ArgumentException or InvalidOperationException)
-        {
-            return false;
-        }
+        using var manager = OpenManager(0, 0, Connect);
+        if (manager.IsInvalid)
+            return null;
+        using var service = OpenService(manager, "DcomLaunch", QueryStatus);
+        if (service.IsInvalid || RunningPid(service) is not uint before)
+            return null;
+
+        // The service status is readable without opening the protected service process.
+        var parent = ParentOf(pid);
+        var after = RunningPid(service);
+        if (after != before || parent is null or 0)
+            return null;
+        return parent == before;
     }
+
+    private static uint? RunningPid(ServiceHandle service) =>
+        Status(service, 0, out var status, (uint)Marshal.SizeOf<ServiceStatus>(), out _)
+        && status.State == Running && status.Pid != 0 ? status.Pid : null;
 
     private static uint? ParentOf(int pid)
     {

@@ -46,6 +46,7 @@ public sealed class S3ProbeTests
     [InlineData("start-normal", "quit\nquit", "quit", "factory-entered", "quit-called")]
     [InlineData("start-normal", "release", "released")]
     [InlineData("start", "quit", "quit_refused", "factory-entered", "ready")]
+    [InlineData("start-unknown-parent", "quit", "quit_refused", "factory-entered", "ready")]
     [InlineData("start", "release", "released", "factory-entered", "ready")]
     [InlineData("start-qualified", "quit\nquit", "quit", "factory-entered", "ready,quit-called")]
     [InlineData("wrong-proof", "quit", "quit_refused", "factory-entered")]
@@ -54,15 +55,11 @@ public sealed class S3ProbeTests
         string? first = null, string? second = null)
     {
         await using var fixture = new Fixture();
-        ProcessLease Launch()
-        {
-            var child = fixture.Start();
-            Assert.False(LaunchParent.IsDcomLaunch(child.Id));
-            return ProcessLease.Pin(child.Id, fixture.Path);
-        }
+        bool startCom = scenario is "start" or "start-qualified" or "start-unknown-parent";
+        ProcessLease Launch() => ProcessLease.Pin(fixture.Start().Id, fixture.Path);
         DispatchComSession Open()
         {
-            if (scenario.StartsWith("start", StringComparison.Ordinal) && scenario != "start-normal")
+            if (startCom)
                 fixture.Start();
             if (scenario == "second-process")
                 fixture.Start(Guid.NewGuid());
@@ -73,12 +70,14 @@ public sealed class S3ProbeTests
             system = system with { ProxyPid = proxy => DispatchNative.ProxyPid(proxy) + 1 };
         if (scenario == "start-qualified")
             system = system with { HasDcomParent = _ => true }; // Inject only the provenance that this fixture cannot have.
+        if (scenario == "start-unknown-parent")
+            system = system with { HasDcomParent = _ => null };
 
         var deadline = new ProbeDeadline(TimeSpan.FromSeconds(4));
         using var line = new StringReader(input);
         var observed = new List<ProbeReport>();
         var result = ProbeDeadline.RunBounded(deadline, () => new ProbeRun(system, fixture.Version, deadline, line, observed.Add)
-            .Execute(scenario is "start" or "start-qualified" ? "start" : "start-normal"));
+            .Execute(startCom ? "start" : "start-normal"));
         Assert.Equal(status, result.Status);
         Assert.False(result.ProcessEnded);
         Assert.Single(observed);
@@ -87,10 +86,11 @@ public sealed class S3ProbeTests
         Assert.Equal(expected, await fixture.EndFirstAsync());
         if (scenario == "second-process")
             Assert.Equal(2, result.MatchingCount);
-        if (scenario is "start" or "start-qualified")
+        if (startCom)
         {
             Assert.True(result.Ready);
-            Assert.Equal(scenario == "start-qualified", result.DcomParent);
+            bool? parent = scenario switch { "start-qualified" => true, "start-unknown-parent" => null, _ => false };
+            Assert.Equal(parent, result.DcomParent);
             Assert.True(result.StartedAfterActivation);
         }
     }
