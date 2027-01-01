@@ -21,7 +21,11 @@ internal static class AdapterServer
         {
             ServerInfo = new Implementation { Name = Name, Version = BridgeBuildInfo.Current.Version },
         };
-        options.Handlers.ListToolsHandler = (_, _) => ValueTask.FromResult(new ListToolsResult { Tools = ToolList.Tools });
+        options.Handlers.ListToolsHandler = (_, _) =>
+        {
+            link.Renew();
+            return ValueTask.FromResult(new ListToolsResult { Tools = ToolList.Tools });
+        };
         options.Handlers.CallToolHandler = (request, _) => CallAsync(request, link);
         options.Filters.Message.IncomingFilters.Add(next => (context, token) =>
         {
