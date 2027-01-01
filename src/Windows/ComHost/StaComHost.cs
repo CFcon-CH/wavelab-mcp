@@ -1,0 +1,199 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using WaveLab.Mcp.Contracts.Errors;
+using WaveLab.Mcp.Contracts.Ports;
+
+namespace WaveLab.Mcp.Windows.ComHost;
+
+/// <summary>One Windows STA and one activation attempt. An unknown outcome retires this host.</summary>
+[SupportedOSPlatform("windows")]
+public sealed class StaComHost : IPlatformAccess, IDisposable
+{
+    private static readonly PlatformReply NotSent = new(PlatformErrors.CallRejected, false,
+        new(CallStage.Invocation, CallPosition.First, CallNotExecuted: true, NoEarlierEffect: true));
+    // E_FAIL is a synthetic failure when the STA cannot give a definitive reply.
+    private static readonly PlatformReply Unknown = new(unchecked((int)0x80004005), false, default);
+    private readonly object sync = new();
+    private readonly AutoResetEvent wake = new(false);
+    private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly Func<IComSession> open;
+    private readonly TimeProvider clock;
+    private readonly TimeSpan deadline;
+    private Work? active;
+    private bool attempted;
+    private bool opened;
+    private bool stopping;
+
+    // Only the owning STA reads or writes this reference.
+    private IComSession? session;
+
+    public StaComHost(Func<IComSession> open, TimeProvider clock, TimeSpan deadline)
+    {
+        this.open = open;
+        this.clock = clock;
+        this.deadline = deadline;
+        var worker = new Thread(Run) { IsBackground = true, Name = "COM STA" };
+        worker.SetApartmentState(ApartmentState.STA);
+        worker.Start();
+    }
+
+    /// <summary>Completes after STA cleanup. A blocked call is not interrupted by disposal.</summary>
+    public Task Completion => completion.Task;
+
+    public Task<PlatformReply> ActivateAsync() => Submit(CallStage.Activation);
+
+    public Task<PlatformReply> CheckReadyAsync() => Submit(CallStage.Invocation);
+
+    // No order invocation is implemented in this slice.
+    public Task<PlatformReply> ExecuteAsync(Order order) => Task.FromResult(NotSent);
+
+    public void Dispose()
+    {
+        lock (sync)
+        {
+            if (!stopping)
+                Stop();
+        }
+    }
+
+    private Task<PlatformReply> Submit(CallStage stage)
+    {
+        lock (sync)
+        {
+            if (stopping)
+                return Task.FromResult(Unknown);
+            if (active is not null)
+                return Task.FromResult(NotSent);
+            if (stage == CallStage.Activation)
+            {
+                if (attempted)
+                    return Task.FromResult(NotSent);
+                attempted = true;
+            }
+            else if (!opened)
+            {
+                return Task.FromResult(new PlatformReply(PlatformErrors.Success, false, default));
+            }
+
+            var work = new Work(stage, clock.GetTimestamp());
+            work.Timer = clock.CreateTimer(Expire, work, deadline, Timeout.InfiniteTimeSpan);
+            active = work;
+            wake.Set();
+            return work.Reply.Task;
+        }
+    }
+
+    private void Expire(object? state)
+    {
+        lock (sync)
+        {
+            if (ReferenceEquals(active, state))
+                Stop();
+        }
+    }
+
+    private void Stop()
+    {
+        stopping = true;
+        if (active is { } work)
+            Finish(work, Unknown);
+        wake.Set();
+    }
+
+    private void Finish(Work work, PlatformReply reply)
+    {
+        active = null;
+        work.Timer.Dispose();
+        work.Reply.SetResult(reply);
+    }
+
+    private void Run()
+    {
+        try
+        {
+            try
+            {
+                StaMessageLoop.Run(wake, RunOne);
+            }
+            finally
+            {
+                Dispose();
+                try
+                {
+                    session?.Dispose();
+                }
+                finally
+                {
+                    wake.Dispose();
+                }
+            }
+            completion.SetResult();
+        }
+        catch (Exception error)
+        {
+            completion.SetException(error);
+        }
+    }
+
+    private bool RunOne()
+    {
+        Work work;
+        lock (sync)
+        {
+            if (stopping)
+                return false;
+            work = active!;
+            if (Expired(work))
+            {
+                Stop();
+                return false;
+            }
+            // Dispatch is committed here, but never hold this lock across COM.
+        }
+
+        PlatformReply reply = Invoke(work.Stage);
+        lock (sync)
+        {
+            if (stopping)
+                return false;
+            if (Expired(work))
+            {
+                Stop();
+                return false;
+            }
+            opened = session is not null;
+            stopping = reply.Error == ErrorCode.OutcomeUnknown;
+            Finish(work, reply);
+            return !stopping;
+        }
+    }
+
+    private bool Expired(Work work) => clock.GetElapsedTime(work.Started) >= deadline;
+
+    private PlatformReply Invoke(CallStage stage)
+    {
+        try
+        {
+            if (stage == CallStage.Activation)
+            {
+                session = open();
+                return new(PlatformErrors.Success, true, default);
+            }
+            return new(PlatformErrors.Success, session!.CheckReady(), default);
+        }
+        catch (Exception error)
+        {
+            if (error is COMException or UnauthorizedAccessException)
+                return new(error.HResult, false, new(stage, CallPosition.Unknown, CallNotExecuted: false, NoEarlierEffect: false));
+            return Unknown;
+        }
+    }
+
+    private sealed class Work(CallStage stage, long started)
+    {
+        public CallStage Stage { get; } = stage;
+        public long Started { get; } = started;
+        public TaskCompletionSource<PlatformReply> Reply { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public ITimer Timer { get; set; } = null!;
+    }
+}
