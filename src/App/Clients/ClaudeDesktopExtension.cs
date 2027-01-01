@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -26,6 +27,7 @@ internal sealed class ClaudeDesktopExtension(ClientPlace place, Client claude)
     private const string PreparedName = "claude-desktop-prepared";
     private const string ManifestName = "manifest.json";
     private const string TextName = "liesmich.txt";
+    private static readonly SearchValues<char> MarkDigits = SearchValues.Create("0123456789ABCDEF");
 
     public string Package { get; } = Path.Combine(place.Data, "WaveLabMcpBridge.mcpb");
 
@@ -146,7 +148,7 @@ internal sealed class ClaudeDesktopExtension(ClientPlace place, Client claude)
         var manifest = JsonElement.Parse(proof.Manifest);
         bool valid = proof.Name.StartsWith($"{ListName} ", StringComparison.Ordinal)
             && proof.Name.Length == ListName.Length + 1 + MarkLength
-            && !proof.Name.AsSpan(ListName.Length + 1).ContainsAnyExcept("0123456789ABCDEF")
+            && !proof.Name.AsSpan(ListName.Length + 1).ContainsAnyExcept(MarkDigits)
             && Version.TryParse(proof.Version, out _)
             && Convert.FromHexString(proof.Sha256).Length == SHA256.HashSizeInBytes
             && manifest.GetProperty("display_name").GetString() == proof.Name
