@@ -62,6 +62,44 @@ public sealed class StaComHostTests
     }
 
     [Fact]
+    public async Task RejectsAnOverlappingReadinessCheckWithoutDispatchingIt()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        int calls = 0;
+        using var host = new StaComHost(() => new Session(() =>
+        {
+            Interlocked.Increment(ref calls);
+            entered.TrySetResult();
+            Assert.True(release.Wait(Watchdog));
+        }), new ManualTimeProvider(), Limit);
+        Assert.True((await host.ActivateAsync().WaitAsync(Watchdog)).Value);
+
+        Task<PlatformReply> first = host.CheckReadyAsync();
+        try
+        {
+            await entered.Task.WaitAsync(Watchdog);
+            var overlapping = host.CheckReadyAsync();
+            Assert.True(overlapping.IsCompletedSuccessfully);
+            Assert.Equal(ErrorCode.NotDispatched, (await overlapping).Error);
+            Assert.False(first.IsCompleted);
+            Assert.Equal(1, Volatile.Read(ref calls));
+            release.Set();
+            var reply = await first.WaitAsync(Watchdog);
+            Assert.Null(reply.Error);
+            Assert.True(reply.Value);
+        }
+        finally
+        {
+            host.Dispose();
+            release.Set();
+            await host.Completion.WaitAsync(Watchdog);
+        }
+
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
     public async Task BlockedActivationExpiresWithoutStartingAnotherAndLateReturnIsOnlyReleased()
     {
         var clock = new ManualTimeProvider();
@@ -224,7 +262,7 @@ public sealed class StaComHostTests
         public void Dispose() => throw failure;
     }
 
-    private sealed class Session : IComSession
+    private sealed class Session(Action? onCheckReady = null) : IComSession
     {
         public int CallThread { get; private set; }
         public int ReleaseThread { get; private set; }
@@ -232,6 +270,7 @@ public sealed class StaComHostTests
         public bool CheckReady()
         {
             CallThread = Environment.CurrentManagedThreadId;
+            onCheckReady?.Invoke();
             return true;
         }
 

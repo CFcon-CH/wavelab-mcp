@@ -158,9 +158,5 @@ internal sealed class ProbeSession(nint instance, Action<string> report) : IComS
 
     public void Dispose() => Marshal.Release(instance);
 
-    private static void RequireSuccess(int result)
-    {
-        if (result < 0)
-            throw new COMException("COM probe returned a failure.", result);
-    }
+    private static void RequireSuccess(int result) => Marshal.ThrowExceptionForHR(result, new IntPtr(-1));
 }
