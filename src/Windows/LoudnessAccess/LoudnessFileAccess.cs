@@ -6,7 +6,6 @@ using WaveLab.Mcp.Contracts.Errors;
 using WaveLab.Mcp.Contracts.Ports;
 
 [assembly: InternalsVisibleTo("Windows.Tests")]
-[assembly: SupportedOSPlatform("windows")]
 
 namespace WaveLab.Mcp.Windows.LoudnessAccess;
 
@@ -14,6 +13,7 @@ namespace WaveLab.Mcp.Windows.LoudnessAccess;
 /// Opens files inside the chosen folder. It starts at the volume and opens every folder on its own, relative to the folder checked
 /// before it. What is read comes only from the checked handle. There is no second way over the full path.
 /// </summary>
+[SupportedOSPlatform("windows")]
 public sealed class LoudnessFileAccess : IAudioFileAccess
 {
     private const string LocalVolume = @"\Device\HarddiskVolume";

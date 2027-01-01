@@ -2,7 +2,9 @@ using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.LogicalTree;
 using Avalonia.Threading;
+using WaveLab.Mcp.App.Tests.Loudness;
 using WaveLab.Mcp.App.Texts;
 using WaveLab.Mcp.App.Views;
 
@@ -18,6 +20,9 @@ internal static class ChildRoles
     public const string Real = "real";
     public const string Headless = "headless";
 
+    /// <summary>No window, only the adapter with fewer rights.</summary>
+    public const string LowIntegrityAdapter = "low";
+
     /// <summary>Long enough for one refresh of the window.</summary>
     private static readonly TimeSpan Pause = TimeSpan.FromSeconds(1.5);
 
@@ -26,6 +31,8 @@ internal static class ChildRoles
     {
         if (Environment.GetEnvironmentVariable(Variable) is not { } role)
             return;
+        if (role == LowIntegrityAdapter && OperatingSystem.IsWindows())
+            Environment.Exit(LowIntegrity.RunAdapter());
         Control.LoadedEvent.AddClassHandler<MainWindow>(Play);
         var host = new FakeBridgeHost();
         int code = role == Real ? Program.Main([]) : Program.Run(host, HeadlessApp.UseHeadless, []);
@@ -39,6 +46,7 @@ internal static class ChildRoles
         var steps = new Queue<Action>(
         [
             () => Report("start"),
+            () => Console.WriteLine($"measuring {window.GetLogicalDescendants().OfType<FolderSection>().Count()}"),
             window.Close,
             () => Report("closed"),
             () => TrayActions.Click(tray, AppTexts.OpenWindow),

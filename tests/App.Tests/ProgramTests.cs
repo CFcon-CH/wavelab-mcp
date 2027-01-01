@@ -10,13 +10,13 @@ namespace WaveLab.Mcp.App.Tests;
 public sealed class ProgramTests(ITestOutputHelper report)
 {
     private const string LastStep = "reopened visible";
-    private static readonly string[] Steps = ["start visible", "closed hidden", LastStep];
+    private static readonly string[] Steps = ["closed hidden", LastStep];
 
     [Fact]
     public async Task ClosingHidesTheWindowAndOnlyQuitEndsTheProgramAndTheBridge()
     {
         string[] observed = await RunAsync(ChildRoles.Headless, () => Task.CompletedTask);
-        Assert.Equal([.. Steps, "ended 1"], observed);
+        Assert.Equal(["start visible", "measuring 0", .. Steps, "ended 1"], observed);
     }
 
     /// <summary>Program, bridge, port, proof of identity and adapter are the real ones. Nothing is set up on the runner.</summary>
@@ -29,7 +29,7 @@ public sealed class ProgramTests(ITestOutputHelper report)
             return;
         }
         string[] observed = await RunAsync(ChildRoles.Real, AskThroughTheAdapterAsync);
-        Assert.Equal([.. Steps, "ended 0"], observed);
+        Assert.Equal(["start visible", OperatingSystem.IsWindows() ? "measuring 1" : "measuring 0", .. Steps, "ended 0"], observed);
     }
 
     private async Task AskThroughTheAdapterAsync()

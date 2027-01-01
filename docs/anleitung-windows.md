@@ -41,6 +41,19 @@ Die Bridge ändert in Claude Desktop nichts. Sie bereitet eine Erweiterung vor, 
 
 Danach den Client neu starten. „Verbindung prüfen“ zeigt, ob Adapter und Bridge antworten. Ob der Client sie benutzt, zeigt ein Aufruf von `wavelab_status` im Client.
 
+## Lautheit messen
+
+Ein Client kann mit `measure_loudness` die Lautheit einer gespeicherten WAV-Datei messen. WaveLab braucht es dafür nicht. Am Anfang ist das Messen ausgeschaltet.
+
+1. Im Fenster der Bridge unter „Lautheit messen“ auf „Ordner wählen …“ klicken.
+2. Einen Ordner wählen. Seine Unterordner gehören dazu. Das Fenster zeigt danach „Eingeschaltet“ und den Ordner.
+3. Dem Client den vollständigen Pfad der Datei nennen. Bietet er das Werkzeug noch nicht an, hilft eine neue Sitzung.
+
+- Die Bridge liest nur und ändert keine Datei. Ein Client kann den Ordner nicht ändern und erfährt ihn nicht.
+- Es geht nur ein Ordner auf einer lokalen Platte, kein ganzes Laufwerk. Ordner auf einem NAS oder Netzlaufwerk gehen nicht, egal wie das Laufwerk verbunden ist. Bitte die Datei auf eine lokale Platte kopieren. Auch Verknüpfungen zu anderen Ordnern, mit `subst` zugeordnete Laufwerke und Ordner aus einer Cloud lehnt die Bridge ab. Die bisherige Auswahl bleibt dann bestehen.
+- „Ausschalten“ und ein neuer Ordner gelten sofort. Das Ergebnis einer laufenden Messung wird verworfen.
+- Die Auswahl gilt auch nach einem Neustart, wenn es noch derselbe Ordner ist. Sonst ist das Messen aus, und das Fenster sagt es. Gespeichert ist sie in `%LOCALAPPDATA%\CFcon\WaveLabMcpMeasuring\folder.txt`. „Ausschalten“ löscht diese Datei, das Deinstallieren nicht. Gelingt das Löschen nicht, sagt es das Fenster. Dann bitte nochmals ausschalten, sonst kann die Auswahl nach einem Neustart wieder gelten.
+
 ## Aktualisieren
 
 1. Die Bridge beenden, ebenso Claude und Codex, auch im Infobereich. Solange ein Adapter läuft, wartet das Setup.
