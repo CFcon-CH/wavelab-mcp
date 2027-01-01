@@ -113,9 +113,9 @@ public sealed class DispatchProcessTests
             Assert.Null(profile.Block);
             Assert.Null(profile.VerifyProcess());
             var parts = HostParts.ForThisComputer();
-            using var ownership = Assert.IsAssignableFrom<IDisposable>(parts.Ownership);
+            using var ownership = parts.Ownership;
             parts = ConnectionTools.Register(parts, profile.Block, host, profile.VerifyProcess);
-            var capability = Assert.IsAssignableFrom<ICapability>(parts.Capabilities.Find("connect"));
+            var capability = Assert.IsType<ICapability>(parts.Capabilities.Find("connect"), exactMatch: false);
             var order = new Order(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 1, "connect", EffectClass.None,
                 JsonSerializer.SerializeToElement(new { allow_start = false }));
             Assert.Equal(ErrorCode.StartForbidden, parts.Permission.Check(order));
