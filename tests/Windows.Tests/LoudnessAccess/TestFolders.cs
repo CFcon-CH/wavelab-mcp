@@ -1,0 +1,98 @@
+using System.Diagnostics;
+using Microsoft.Win32.SafeHandles;
+using WaveLab.Mcp.Windows.LoudnessAccess;
+
+namespace WaveLab.Mcp.Windows.Tests.LoudnessAccess;
+
+/// <summary>
+/// Real folders: the chosen one with one file in a folder below it, and beside it a folder nobody chose with a file of the same name.
+/// </summary>
+internal sealed class TestFolders : IChosenFolder, IDisposable
+{
+    public const string FileName = "Titel.wav";
+    public const string FolderName = "Album";
+    private readonly List<string> drives = [];
+
+    public TestFolders()
+    {
+        Directory.CreateDirectory(Folder);
+        Directory.CreateDirectory(Outside);
+        File.WriteAllBytes(AudioFile, Inside);
+        File.WriteAllBytes(Path.Combine(Outside, FileName), Secret);
+        Current = LoudnessFileAccess.Choose(Chosen);
+    }
+
+    public static byte[] Inside => [1, 2, 3, 4, 5];
+
+    public static byte[] Secret => [9, 9, 9];
+
+    public string Root { get; } = Path.Combine(Path.GetTempPath(), $"wavelab-l2-{Guid.NewGuid():N}");
+
+    public string Chosen => Path.Combine(Root, "Musik");
+
+    public string Folder => Path.Combine(Chosen, FolderName);
+
+    public string AudioFile => Path.Combine(Folder, FileName);
+
+    public string Outside => Path.Combine(Root, "Privat");
+
+    public ChosenFolder? Current { get; set; }
+
+    public static void Junction(string link, string target) => Run("cmd.exe", "/c", "mklink", "/J", link, target);
+
+    public static void HardLink(string link, string target) => Run("cmd.exe", "/c", "mklink", "/H", link, target);
+
+    /// <summary>Another drive letter for the root.</summary>
+    public string Substitute()
+    {
+        var used = Environment.GetLogicalDrives().Select(drive => drive[0]).ToHashSet();
+        string letter = $"{Enumerable.Range('G', 20).Select(code => (char)code).First(code => !used.Contains(code))}:";
+        Run("subst.exe", letter, Root);
+        drives.Add(letter);
+        return letter + '\\';
+    }
+
+    public void Dispose()
+    {
+        foreach (string drive in drives)
+            Run("subst.exe", drive, "/D");
+        // Removes links, never what they point to.
+        Directory.Delete(Root, recursive: true);
+    }
+
+    private static void Run(string tool, params string[] arguments)
+    {
+        var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, tool), arguments) { RedirectStandardOutput = true };
+        using var process = Process.Start(start)!;
+        process.StandardOutput.ReadToEnd();
+        process.WaitForExit();
+        Assert.Equal(0, process.ExitCode);
+    }
+}
+
+/// <summary>The real system calls, with something happening between them or with one answer replaced.</summary>
+internal sealed class StagedFiles : WindowsFiles
+{
+    public Action<string> BeforeOpen { get; init; } = _ => { };
+
+    public Action<string> AfterOpen { get; init; } = _ => { };
+
+    public Func<string, string>? DriveTarget { get; init; }
+
+    public Func<FileFacts, FileFacts> Facts { get; init; } = facts => facts;
+
+    public List<string> Opened { get; } = [];
+
+    public override string ReadDriveTarget(string drive) => DriveTarget is { } target ? target(drive) : base.ReadDriveTarget(drive);
+
+    public override int Open(SafeFileHandle? parent, string name, bool isFolder, out SafeFileHandle handle)
+    {
+        BeforeOpen(name);
+        Opened.Add(name);
+        int status = base.Open(parent, name, isFolder, out handle);
+        AfterOpen(name);
+        return status;
+    }
+
+    public override FileFacts Inspect(SafeFileHandle handle) => Facts(base.Inspect(handle));
+}
