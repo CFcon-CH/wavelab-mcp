@@ -13,6 +13,9 @@ internal sealed class FolderChoice : IChosenFolder, IMeasurementSwitch
     private readonly Func<string, (ChosenFolder? Folder, FolderChoiceFailure? Failure)> check;
     private ChosenFolder? current;
 
+    // False only if the file is known to be missing. File.Exists would also say so when the access is denied.
+    private bool mayBeStored = true;
+
     // Not disposed, because a measurement may still use its token. Without a timer there is nothing to release.
     private CancellationTokenSource? selection;
 
@@ -33,8 +36,8 @@ internal sealed class FolderChoice : IChosenFolder, IMeasurementSwitch
 
     CancellationToken IMeasurementSwitch.Selection => Volatile.Read(ref selection)?.Token ?? new CancellationToken(canceled: true);
 
-    /// <summary>Measuring is off although a choice is stored. It may count again at the next start, for example with its drive.</summary>
-    public bool HasUnusableStore => Current is null && File.Exists(file);
+    /// <summary>Measuring is off although a choice is or may be stored. It may count again at the next start, for example with its drive.</summary>
+    public bool HasUnusableStore => Current is null && mayBeStored;
 
     /// <summary>The last change could not be stored, so the next start does not know it.</summary>
     public bool IsUnsaved { get; private set; }
@@ -77,21 +80,29 @@ internal sealed class FolderChoice : IChosenFolder, IMeasurementSwitch
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
+            mayBeStored = error is not (FileNotFoundException or DirectoryNotFoundException);
             return null;
         }
     }
 
     private void Write(ChosenFolder folder)
     {
+        mayBeStored = true;
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         File.WriteAllLines(file, [folder.Path, folder.Identity]);
     }
 
     private void Delete()
     {
-        // Without its folder the deletion would fail, although nothing is stored.
-        if (File.Exists(file))
+        try
+        {
             File.Delete(file);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            // Without its folder the file is missing as well, so nothing is stored.
+        }
+        mayBeStored = false;
     }
 
     private void Store(Action change)

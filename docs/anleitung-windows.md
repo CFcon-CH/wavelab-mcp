@@ -52,7 +52,7 @@ Ein Client kann mit `measure_loudness` die Lautheit einer gespeicherten WAV-Date
 - Die Bridge liest nur und ändert keine Datei. Ein Client kann den Ordner nicht ändern und erfährt ihn nicht.
 - Es geht nur ein Ordner auf einer lokalen Platte, kein ganzes Laufwerk. Ordner auf einem NAS oder Netzlaufwerk gehen nicht, egal wie das Laufwerk verbunden ist. Bitte die Datei auf eine lokale Platte kopieren. Auch Verknüpfungen zu anderen Ordnern, mit `subst` zugeordnete Laufwerke und Ordner aus einer Cloud lehnt die Bridge ab. Die bisherige Auswahl bleibt dann bestehen.
 - „Ausschalten“ und ein neuer Ordner gelten sofort. Das Ergebnis einer laufenden Messung wird verworfen.
-- Die Auswahl gilt auch nach einem Neustart, wenn es noch derselbe Ordner ist. Sonst ist das Messen aus, und das Fenster sagt es. Gespeichert ist sie in `%LOCALAPPDATA%\CFcon\WaveLabMcpMeasuring\folder.txt`. „Ausschalten“ löscht diese Datei, das Deinstallieren nicht.
+- Die Auswahl gilt auch nach einem Neustart, wenn es noch derselbe Ordner ist. Sonst ist das Messen aus, und das Fenster sagt es. Gespeichert ist sie in `%LOCALAPPDATA%\CFcon\WaveLabMcpMeasuring\folder.txt`. „Ausschalten“ löscht diese Datei, das Deinstallieren nicht. Gelingt das Löschen nicht, sagt es das Fenster. Dann bitte nochmals ausschalten, sonst kann die Auswahl nach einem Neustart wieder gelten.
 
 ## Aktualisieren
 

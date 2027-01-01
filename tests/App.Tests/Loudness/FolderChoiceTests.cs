@@ -120,16 +120,53 @@ public sealed class FolderChoiceTests : IDisposable
     {
         Directory.CreateDirectory(fixture.Store);
         var folders = fixture.Start();
-        AssertOff(folders, unusableStore: false);
+        AssertOff(folders, unusableStore: true);
 
         Assert.Null(folders.Choose(FolderFixture.Music));
 
         Assert.True(folders.IsUnsaved);
         AssertOn(FolderFixture.Music, folders);
-        AssertOff(fixture.Start(), unusableStore: false);
+        AssertOff(fixture.Start(), unusableStore: true);
         Directory.Delete(fixture.Store);
         folders.Choose(FolderFixture.Music);
         Assert.False(folders.IsUnsaved);
+    }
+
+    /// <summary>The stored choice survives, so the window has to say it and the deletion can be repeated.</summary>
+    [Fact]
+    public void AFailedDeletionIsNoticedBecauseTheChoiceCountsAgainLater()
+    {
+        var folders = fixture.Start();
+        folders.Choose(FolderFixture.Music);
+        var selection = TokenOf(folders);
+        fixture.DenyAccess();
+
+        folders.TurnOff();
+
+        Assert.True(selection.IsCancellationRequested);
+        Assert.True(folders.IsUnsaved);
+        AssertOff(folders, unusableStore: true);
+        AssertOff(fixture.Start(), unusableStore: true);
+
+        fixture.AllowAccess();
+        AssertOn(FolderFixture.Music, fixture.Start());
+        folders.TurnOff();
+        Assert.False(folders.IsUnsaved);
+        AssertOff(folders, unusableStore: false);
+        AssertOff(fixture.Start(), unusableStore: false);
+    }
+
+    [Fact]
+    public void TurningOffWithoutTheFolderOfTheStoreIsNoFailure()
+    {
+        var folders = fixture.Start();
+        folders.Choose(FolderFixture.Music);
+        Directory.Delete(Path.GetDirectoryName(fixture.Store)!, recursive: true);
+
+        folders.TurnOff();
+
+        Assert.False(folders.IsUnsaved);
+        AssertOff(folders, unusableStore: false);
     }
 
     [Fact]
@@ -176,6 +213,22 @@ internal sealed class FolderFixture : IDisposable
     public string Identity { get; set; } = Number;
 
     public FolderChoice Start() => new(Store, path => Refusal is null ? (new ChosenFolder(path, Identity), null) : (null, Refusal));
+
+    /// <summary>
+    /// A folder takes the place of the stored file. Every access to it is denied, on all systems and for every user,
+    /// and <see cref="File.Exists"/> says false as it does without access to the profile.
+    /// </summary>
+    public void DenyAccess()
+    {
+        File.Move(Store, Store + ".kept");
+        Directory.CreateDirectory(Store);
+    }
+
+    public void AllowAccess()
+    {
+        Directory.Delete(Store);
+        File.Move(Store + ".kept", Store);
+    }
 
     public void Dispose() => Directory.Delete(root, recursive: true);
 }

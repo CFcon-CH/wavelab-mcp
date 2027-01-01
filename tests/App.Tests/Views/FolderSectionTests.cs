@@ -82,6 +82,28 @@ public sealed class FolderSectionTests : IDisposable
     });
 
     [Fact]
+    public Task AFailedDeletionIsSaidAndCanBeRepeated() => HeadlessApp.RunAsync(() =>
+    {
+        var window = Open(new FakeBridgeHost(), fixture.Start());
+        Pick(window, FolderFixture.Music);
+        fixture.DenyAccess();
+
+        After(window, FolderTexts.TurnOff);
+
+        Assert.Contains(FolderTexts.Off, HeadlessApp.TextsOf(window));
+        Assert.Contains(FolderTexts.Unsaved, HeadlessApp.TextsOf(window));
+        Assert.Contains(FolderTexts.UnusableStore, HeadlessApp.TextsOf(Open(new FakeBridgeHost(), fixture.Start())));
+
+        fixture.AllowAccess();
+        After(window, FolderTexts.TurnOff);
+
+        Assert.Contains(FolderTexts.Off, HeadlessApp.TextsOf(window));
+        Assert.DoesNotContain(FolderTexts.Unsaved, HeadlessApp.TextsOf(window));
+        Assert.False(HeadlessApp.ButtonOf(window, FolderTexts.TurnOff).IsEffectivelyEnabled);
+        Assert.False(File.Exists(fixture.Store));
+    });
+
+    [Fact]
     public Task AStoredFolderThatIsGoneIsSaidAndCanBeForgotten() => HeadlessApp.RunAsync(() =>
     {
         fixture.Start().Choose(FolderFixture.Music);

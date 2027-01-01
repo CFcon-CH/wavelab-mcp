@@ -52,9 +52,10 @@ internal sealed class FolderSection : StackPanel
     private void Update(string? refusal)
     {
         bool unusable = folders.HasUnusableStore;
-        string off = unusable ? FolderTexts.UnusableStore : FolderTexts.Off;
+        // After a failed deletion the note says what is stored.
+        string off = unusable && !folders.IsUnsaved ? FolderTexts.UnusableStore : FolderTexts.Off;
         state.Text = folders.Current is { } current ? FolderTexts.On(current.Path) : off;
-        // An unusable choice can be deleted as well. Otherwise it could count again one day.
+        // An unusable choice can be deleted as well, and a failed deletion can be repeated. Otherwise it could count again one day.
         turnOff.IsEnabled = unusable || folders.Current is not null;
         note.Text = refusal ?? (folders.IsUnsaved ? FolderTexts.Unsaved : null);
         note.IsVisible = note.Text is not null;
