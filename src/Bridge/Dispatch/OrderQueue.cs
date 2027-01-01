@@ -18,6 +18,7 @@ public sealed class OrderQueue : IOrderQueue, IStatusSource
     private static readonly JsonElement Ready = JsonSerializer.SerializeToElement(new { state = "ready" });
     private readonly Lock gate = new();
     private readonly ICapabilityRegistry capabilities;
+    private readonly IDispatchPermission permission;
     private readonly TimeProvider clock;
     private readonly OrderDispatch dispatch;
     private readonly BridgeBuildInfo build = BridgeBuildInfo.Current;
@@ -32,6 +33,7 @@ public sealed class OrderQueue : IOrderQueue, IStatusSource
         SessionState initialState, long generation)
     {
         this.capabilities = capabilities;
+        this.permission = permission;
         this.clock = clock;
         dispatch = new OrderDispatch(journal, permission, clock);
         snapshot = new Snapshot(initialState, generation, Scope(dispatch.FindBlock()), clock.GetTimestamp(), new QueueView(Capacity, null, [], []));
@@ -143,6 +145,12 @@ public sealed class OrderQueue : IOrderQueue, IStatusSource
         {
             UpdateBlock(BlockScope.Session);
             item.Refuse(refusal);
+            return;
+        }
+        // Check the capability and permission just as before handoff, but do not record another intent or activate.
+        if ((item.Capability.Block ?? permission.Check(item.Order)) is { } denied)
+        {
+            item.Refuse(denied);
             return;
         }
         item.Finish(new OrderCompleted(item.CorrelationId, Ready));

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using WaveLab.Mcp.Contracts.Errors;
 using WaveLab.Mcp.Contracts.Messages;
+using WaveLab.Mcp.Contracts.States;
 using WaveLab.Mcp.TestDoubles.Fakes;
 
 namespace WaveLab.Mcp.Bridge.Tests.Dispatch;
@@ -8,6 +9,56 @@ namespace WaveLab.Mcp.Bridge.Tests.Dispatch;
 [Collection(SerialDispatchCollection.Name)]
 public sealed class OrderQueueTests
 {
+    [Theory]
+    [InlineData(ErrorCode.JournalMissing, ErrorCode.ProfileMismatch, ErrorCode.StartForbidden, ErrorCode.JournalMissing)]
+    [InlineData(null, ErrorCode.ProfileMismatch, ErrorCode.StartForbidden, ErrorCode.ProfileMismatch)]
+    [InlineData(null, null, ErrorCode.StartForbidden, ErrorCode.StartForbidden)]
+    [InlineData(null, null, null, null)]
+    public async Task CachedReadyRequiresPreflightButNeverStartsAgain(ErrorCode? journal, ErrorCode? capability, ErrorCode? permission,
+        ErrorCode? expected)
+    {
+        var fixture = new DispatchFixture { CapabilityBlock = capability, Permission = permission };
+        var queue = fixture.Create();
+        fixture.Block = journal;
+        var request = NewRequest("connect");
+
+        var answer = await queue.SubmitAsync(request, Guid.NewGuid());
+
+        if (expected is { } code)
+            Assert.Equal(new OrderFailed(request.CorrelationId, code), answer);
+        else
+            Assert.Equal("ready", Assert.IsType<OrderCompleted>(answer).Data.GetProperty("state").GetString());
+        Assert.Equal(journal is null ? BlockScope.None : BlockScope.Session, queue.Read().Block);
+        Assert.Empty(fixture.Started);
+        Assert.Equal(0, fixture.Intents);
+    }
+
+    [Fact]
+    public async Task StartForbiddenAlsoRefusesCachedReadyWhileAnOrderRuns()
+    {
+        var fixture = new DispatchFixture();
+        var queue = fixture.Create();
+        var connection = Guid.NewGuid();
+        var running = queue.SubmitAsync(NewRequest(), connection);
+        try
+        {
+            await fixture.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            fixture.Block = ErrorCode.PredecessorUnresolved;
+            fixture.Permission = ErrorCode.StartForbidden;
+            var request = NewRequest("connect");
+
+            Assert.Equal(new OrderFailed(request.CorrelationId, ErrorCode.StartForbidden), await queue.SubmitAsync(request, connection));
+            Assert.Equal(BlockScope.None, queue.Read().Block);
+            Assert.Single(fixture.Started);
+            Assert.Equal(1, fixture.Intents);
+        }
+        finally
+        {
+            fixture.Release.TrySetResult();
+            await running.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
     [Fact]
     public async Task DoesNotHandOffAWaitingOrderAfterItsConnectionEnds()
     {

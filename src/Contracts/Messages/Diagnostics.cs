@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using WaveLab.Mcp.Contracts.Errors;
+using WaveLab.Mcp.Contracts.States;
 
 namespace WaveLab.Mcp.Contracts.Messages;
 
@@ -31,6 +32,15 @@ public readonly record struct CapabilityFinding(CapabilityName Name, BlockFindin
 /// <summary>Answered by the bridge itself, never through the queue.</summary>
 public sealed record DiagnosticsRequest(Guid CorrelationId) : BridgeMessage;
 
+/// <summary>The last observed WaveLab readiness, not the current state or build of the bridge.</summary>
+/// <param name="WaveLabVersion">Null: the WaveLab version has not been verified.</param>
+public sealed record ReadinessFinding(SessionState State, DateTimeOffset ObservedAt, Version? WaveLabVersion);
+
 /// <param name="SessionBlock">Null: the session is not blocked.</param>
 public sealed record DiagnosticsReport(Guid CorrelationId, BlockFinding? SessionBlock, IReadOnlyList<CapabilityFinding> Capabilities)
-    : BridgeMessage;
+    : BridgeMessage
+{
+    /// <summary>Absent when no readiness observation is available.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ReadinessFinding? Readiness { get; init; }
+}

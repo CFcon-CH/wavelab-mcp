@@ -55,6 +55,31 @@ public sealed class BridgeMessageCodecTests
     }
 
     [Theory]
+    [InlineData("\"13.0.40\"")]
+    [InlineData("null")]
+    public void DiagnosticsRoundTripTheReadinessObservation(string version)
+    {
+        var payload = "{\"type\":\"diagnostics_report\",\"protocol_version\":1,\"correlation_id\":\"" + Id +
+            "\",\"session_block\":null,\"capabilities\":[],\"readiness\":{\"state\":\"ready\",\"observed_at\":\"2026-12-31T12:00:00+00:00\",\"wave_lab_version\":" + version + "}}";
+
+        var report = Assert.IsType<DiagnosticsReport>(BridgeMessageCodec.Decode(Encoding.UTF8.GetBytes(payload)).Message);
+        var observed = JsonElement.Parse(Encode(report)).GetProperty("readiness");
+
+        Assert.True(JsonElement.DeepEquals(JsonElement.Parse(payload).GetProperty("readiness"), observed));
+    }
+
+    [Fact]
+    public void DiagnosticsWithoutAnObservationKeepTheOldWireFormat()
+    {
+        var payload = "{\"type\":\"diagnostics_report\",\"protocol_version\":1,\"correlation_id\":\"" + Id +
+            "\",\"session_block\":null,\"capabilities\":[]}";
+
+        var report = Assert.IsType<DiagnosticsReport>(BridgeMessageCodec.Decode(Encoding.UTF8.GetBytes(payload)).Message);
+
+        Assert.True(JsonElement.DeepEquals(JsonElement.Parse(payload), JsonElement.Parse(Encode(report))));
+    }
+
+    [Theory]
     [InlineData("""{"reason":"Kundenprojekt.mon"}""", "[]")]
     [InlineData("""{"reason":null,"text":"Kundenprojekt.mon"}""", "[]")]
     [InlineData("{}", "[]")]
