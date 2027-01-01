@@ -47,7 +47,7 @@ internal static class ConnectTools
             }).WaitAsync(cancellationToken).ConfigureAwait(false);
             return exchange.Report switch
             {
-                OrderCompleted completed => Show(completed.Data),
+                OrderCompleted completed => Confirm(completed.Data),
                 OrderFailed failed => Refuse(failed.Code),
                 _ => Refuse(exchange.Failure!.Code),
             };
@@ -57,6 +57,13 @@ internal static class ConnectTools
             // At the answer deadline the write might already have happened. Never send it again.
             return Refuse(ErrorCode.OutcomeUnknown);
         }
+    }
+
+    private static CallToolResult Confirm(JsonElement data)
+    {
+        if (data.ValueKind != JsonValueKind.Object || !data.TryGetProperty("state", out var state) || state.ValueKind != JsonValueKind.String)
+            return Refuse(ErrorCode.OutcomeUnknown);
+        return Show(DiagnosticToolsJson.ToElement(new ConnectAnswer(state.GetString()!)));
     }
 
     private static async Task<CallToolResult> ReadAsync(BridgeLink link, string? _, CancellationToken cancellationToken)

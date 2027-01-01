@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using WaveLab.Mcp.Adapter.Host;
 using WaveLab.Mcp.Adapter.Tests.Host;
 using WaveLab.Mcp.Adapter.Tools;
+using WaveLab.Mcp.Contracts.Errors;
 using WaveLab.Mcp.Contracts.Messages;
 using WaveLab.Mcp.Contracts.States;
 
@@ -58,13 +59,33 @@ public sealed class ConnectToolsTests
     }
 
     [Theory]
+    [InlineData("[]")]
+    [InlineData("{}")]
+    [InlineData("{\"state\":false}")]
+    public async Task ACompletionWithoutAStateDoesNotConfirmTheStart(string data)
+    {
+        await using var bridge = new TestBridge();
+        var diagnose = TestBridge.AnswerWith(TestBridge.Status, null, new CapabilityFinding(CapabilityName.Connect, null, true));
+        bridge.Answer = message => message is OrderRequest order
+            ? TestBridge.Encode(new OrderCompleted(order.CorrelationId, JsonSerializer.Deserialize<JsonElement>(data)))
+            : diagnose(message);
+        await using var client = TestClient.Start(bridge.CreateClient().ConnectOnceAsync, ToolList.Product);
+        await client.NegotiateAsync("2025-11-25");
+        var reply = (await client.CallAsync("connect", new JsonObject { ["allow_start"] = true })).GetProperty("result");
+        Assert.True(reply.GetProperty("isError").GetBoolean());
+        Assert.StartsWith("outcome_unknown:", reply.GetProperty("content")[0].GetProperty("text").GetString());
+        Assert.Single(bridge.Received.OfType<OrderRequest>());
+    }
+
+    [Theory]
     [InlineData(null)]
     [InlineData("13.0.40")]
     public async Task ReadinessUsesTheObservationAndDoesNotSendAnOrder(string? version)
     {
         await using var bridge = new TestBridge();
-        bridge.Answer = message => TestBridge.Encode(new DiagnosticsReport(((DiagnosticsRequest)message).CorrelationId, null,
-            [new(CapabilityName.CheckReady, null, true)])
+        var sessionBlock = version is null ? new BlockFinding(ErrorCode.OutcomeUnknown) : null;
+        bridge.Answer = message => TestBridge.Encode(new DiagnosticsReport(((DiagnosticsRequest)message).CorrelationId, sessionBlock,
+            [new(CapabilityName.CheckReady, null, true), new(CapabilityName.Connect, new BlockFinding(null), false)])
         {
             Readiness = new ReadinessFinding(SessionState.Connecting, DateTimeOffset.UtcNow.AddSeconds(-2), version is null ? null : Version.Parse(version)),
         });
@@ -76,6 +97,7 @@ public sealed class ConnectToolsTests
         Assert.True(finding.GetProperty("age_ms").GetInt64() >= 1900);
         Assert.Equal(version, finding.GetProperty("wavelab_version").GetString());
         Assert.Equal(version is not null, finding.GetProperty("version_verified").GetBoolean());
+        Assert.Equal(version is null ? "outcome_unknown" : null, finding.GetProperty("block").GetString());
         Assert.Equal("check_ready", finding.GetProperty("capabilities")[0].GetString());
         Assert.All(bridge.Received, message => Assert.IsType<DiagnosticsRequest>(message));
     }
