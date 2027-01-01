@@ -1,12 +1,16 @@
 using WaveLab.Mcp.Bridge.Composition;
+using WaveLab.Mcp.Bridge.Loudness.Service;
+using WaveLab.Mcp.Bridge.Tests.Loudness.Signals;
 using WaveLab.Mcp.Contracts.Errors;
 using WaveLab.Mcp.Contracts.Messages;
 using WaveLab.Mcp.Contracts.States;
+using WaveLab.Mcp.TestDoubles.Fakes;
 
 namespace WaveLab.Mcp.Bridge.Tests.Composition;
 
 public sealed class MessageDispatchTests : IDisposable
 {
+    private static readonly byte[] Tone = TestSignals.Tones(TestSignals.StandardRate, 2, (1, -20)).ToArray();
     private readonly HostFixture fixture = new();
 
     public void Dispose() => fixture.Dispose();
@@ -89,11 +93,88 @@ public sealed class MessageDispatchTests : IDisposable
     }
 
     [Fact]
+    public async Task WithoutAChosenFolderMeasuringIsOffAndNotReleased()
+    {
+        var host = fixture.Start();
+        var client = Begin();
+        var request = new MeasurementRequest(Guid.NewGuid(), "x");
+
+        Assert.Equal(new MeasurementFailed(request.CorrelationId, new MeasurementFailure(ErrorCode.MeasurementOff, null)),
+            await fixture.SendAsync(client, request));
+        Assert.Equal(new CapabilityFinding(CapabilityName.MeasureLoudness, new BlockFinding(ErrorCode.MeasurementOff), false), await FindMeasuringAsync());
+        await host.StopAsync();
+    }
+
+    [Fact]
+    public async Task ABlockedSessionMeasuresWithoutQueueAndJournal()
+    {
+        using var files = new FakeAudioFiles(Tone);
+        var host = StartWith(files);
+
+        var answer = await fixture.SendAsync(Begin(), new MeasurementRequest(Guid.NewGuid(), "x"));
+
+        Assert.NotNull(Assert.IsType<MeasurementCompleted>(answer).Result.Integrated.Value);
+        Assert.Equal(new CapabilityFinding(CapabilityName.MeasureLoudness, null, true), await FindMeasuringAsync());
+        Assert.Equal(1, files.Opens);
+        Assert.Equal(0, fixture.Handoffs);
+        Assert.Equal(BlockScope.Session, host.Read().Status.Block);
+        Assert.Null(host.Read().LastFailure);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(fixture.Root));
+        await host.StopAsync();
+    }
+
+    [Fact]
+    public async Task AnEndedClientTakesItsMeasurementWithIt()
+    {
+        using var files = new FakeAudioFiles(Tone) { Behaviour = ReadBehaviour.Block };
+        var host = StartWith(files);
+        var (leaving, staying) = (Begin(), Begin());
+        var running = fixture.SendAsync(leaving, new MeasurementRequest(Guid.NewGuid(), "x"));
+        await HostFixture.UntilAsync(() => files.Reads == 1);
+
+        // Another client neither waits for it nor ends it.
+        Assert.IsType<StatusReport>(await fixture.SendAsync(staying, new StatusRequest(Guid.NewGuid())));
+        Assert.Equal(ErrorCode.MeasurementBusy, await MeasureAndFailAsync(staying));
+        Assert.False(running.IsCompleted);
+
+        fixture.Reports.Ended(leaving);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
+        files.Behaviour = ReadBehaviour.Answer;
+        files.Release();
+        using var limit = new CancellationTokenSource(HostFixture.Limit);
+        while (await fixture.SendAsync(staying, new MeasurementRequest(Guid.NewGuid(), "x")) is not MeasurementCompleted)
+            await Task.Delay(10, limit.Token);
+        await host.StopAsync();
+    }
+
+    [Fact]
     public async Task AMessageThatIsNoRequestIsRefused()
     {
         var host = fixture.Start();
 
         await Assert.ThrowsAsync<InvalidDataException>(() => fixture.SendAsync(Guid.NewGuid(), new Hello()));
         await host.StopAsync();
+    }
+
+    private BridgeHost StartWith(FakeAudioFiles files) => new(fixture.Parts() with { AudioFiles = files, Measuring = new Chosen() });
+
+    private Guid Begin()
+    {
+        var connection = Guid.NewGuid();
+        fixture.Reports.Began(connection);
+        return connection;
+    }
+
+    private async Task<ErrorCode> MeasureAndFailAsync(Guid connection) =>
+        Assert.IsType<MeasurementFailed>(await fixture.SendAsync(connection, new MeasurementRequest(Guid.NewGuid(), "x"))).Failure.Code;
+
+    private async Task<CapabilityFinding> FindMeasuringAsync() =>
+        Assert.IsType<DiagnosticsReport>(await fixture.SendAsync(Guid.NewGuid(), new DiagnosticsRequest(Guid.NewGuid())))
+            .Capabilities.Single(finding => finding.Name == CapabilityName.MeasureLoudness);
+
+    private sealed class Chosen : IMeasurementSwitch
+    {
+        CancellationToken IMeasurementSwitch.Selection => CancellationToken.None;
     }
 }

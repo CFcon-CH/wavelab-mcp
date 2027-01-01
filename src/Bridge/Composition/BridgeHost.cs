@@ -1,5 +1,6 @@
 using WaveLab.Mcp.Bridge.Diagnostics;
 using WaveLab.Mcp.Bridge.Dispatch;
+using WaveLab.Mcp.Bridge.Loudness.Service;
 using WaveLab.Mcp.Contracts.Errors;
 using WaveLab.Mcp.Contracts.Ports;
 using WaveLab.Mcp.Contracts.States;
@@ -31,7 +32,8 @@ public sealed class BridgeHost : IBridgeHost
         journal = new SessionJournal(parts.Ownership, parts.Folders, parts.Platform, parts.Clock, parts.Process);
         var state = journal.FindBlock() == ErrorCode.PredecessorUnresolved ? SessionState.ReconciliationRequired : SessionState.Disconnected;
         queue = new OrderQueue(journal, parts.Capabilities, parts.Permission, parts.Clock, state, journal.Generation);
-        dispatch = new MessageDispatch(queue, new BridgeDiagnostics(queue, journal, parts.Capabilities), parts.Clock);
+        dispatch = new MessageDispatch(queue, new BridgeDiagnostics(queue, journal, parts.Capabilities),
+            new MeasurementService(parts.AudioFiles, parts.Measuring, parts.Clock), parts.Clock);
         release = new SessionRelease(journal, new CompletionCheck(journal, parts.Platform, parts.Activations), parts.Reconciliation);
         serving = refusal is null ? ServeAsync() : Task.FromResult(refusal);
     }

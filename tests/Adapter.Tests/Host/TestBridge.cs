@@ -39,6 +39,7 @@ internal sealed class TestBridge : LocalIdentityChannel, IAsyncDisposable
     private readonly CancellationTokenSource stop = new();
     private readonly Peer peer;
     private readonly Task accepting;
+    private int left;
 
     public TestBridge(Peer peer = Peer.Bridge)
     {
@@ -48,6 +49,9 @@ internal sealed class TestBridge : LocalIdentityChannel, IAsyncDisposable
     }
 
     public ConcurrentQueue<BridgeMessage> Received { get; } = new();
+
+    /// <summary>Connections that the other side has ended.</summary>
+    public int Left => Volatile.Read(ref left);
 
     /// <summary>The bytes of the answer. Null closes the connection, an empty answer means silence.</summary>
     public Func<BridgeMessage, byte[]?> Answer { get; set; } = AnswerWith(Status);
@@ -141,6 +145,7 @@ internal sealed class TestBridge : LocalIdentityChannel, IAsyncDisposable
             catch (Exception error) when (error is IOException or OperationCanceledException or System.Security.Authentication.AuthenticationException)
             {
                 // The other side ended this connection, or the test did.
+                Interlocked.Increment(ref left);
             }
         }
     }

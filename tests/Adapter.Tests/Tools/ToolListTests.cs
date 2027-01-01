@@ -1,4 +1,6 @@
+using System.Text.Json;
 using WaveLab.Mcp.Adapter.Tests.Host;
+using WaveLab.Mcp.Adapter.Tools;
 
 namespace WaveLab.Mcp.Adapter.Tests.Tools;
 
@@ -11,24 +13,13 @@ public sealed class ToolListTests
     [InlineData("2025-11-25", false)]
     [InlineData(TestClient.Modern, true)]
     [InlineData(TestClient.Modern, false)]
-    public async Task TheListIsFixedWithAndWithoutABridge(string version, bool withBridge)
+    public async Task WithoutAReleaseTheProductShowsOnlyTheBaseAndPromisesChanges(string version, bool withBridge)
     {
         await using var bridge = new TestBridge();
-        await using var client = TestClient.Start(withBridge ? bridge.CreateClient() : TestBridge.CreateLonelyClient());
-        await client.NegotiateAsync(version);
-        // The first call waits for the finding, so the list is read with a known connection.
-        var reply = await client.CallAsync("wavelab_status");
-        Assert.Equal(!withBridge, reply.GetProperty("result").GetProperty("isError").GetBoolean());
+        var (tools, promised) = await ReadAsync(ToolList.Product, version, withBridge ? bridge : null);
 
-        var tools = (await client.RequestAsync("tools/list")).GetProperty("result").GetProperty("tools").EnumerateArray().ToArray();
-
+        Assert.True(promised);
         Assert.Equal(["wavelab_status", "diagnostics"], tools.Select(tool => tool.GetProperty("name").GetString()));
-        // A list that cannot change promises no message about it.
-        var capabilities = version == TestClient.Modern
-            ? (await client.RequestAsync("server/discover")).GetProperty("result").GetProperty("capabilities").GetProperty("tools")
-            : default;
-        Assert.False(client.AnnouncesChanges);
-        Assert.False(version == TestClient.Modern && capabilities.TryGetProperty("listChanged", out _));
         Assert.All(tools, tool =>
         {
             var input = tool.GetProperty("inputSchema");
@@ -38,5 +29,32 @@ public sealed class ToolListTests
             Assert.Equal("object", tool.GetProperty("outputSchema").GetProperty("type").GetString());
             Assert.True(tool.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean());
         });
+    }
+
+    [Theory]
+    [InlineData("2025-06-18")]
+    [InlineData("2025-11-25")]
+    [InlineData(TestClient.Modern)]
+    public async Task AListThatCannotChangePromisesNoMessageAboutIt(string version)
+    {
+        var (tools, promised) = await ReadAsync(new ToolList(), version, null);
+
+        Assert.False(promised);
+        Assert.Equal(2, tools.Length);
+    }
+
+    private static async Task<(JsonElement[] Tools, bool Promised)> ReadAsync(ToolList list, string version, TestBridge? bridge)
+    {
+        await using var client = TestClient.Start((bridge?.CreateClient() ?? TestBridge.CreateLonelyClient()).ConnectOnceAsync, list);
+        await client.NegotiateAsync(version);
+        // The first call waits for the finding, so the list is read with a known connection.
+        var reply = await client.CallAsync("wavelab_status");
+        Assert.Equal(bridge is null, reply.GetProperty("result").GetProperty("isError").GetBoolean());
+
+        JsonElement[] tools = [.. (await client.RequestAsync("tools/list")).GetProperty("result").GetProperty("tools").EnumerateArray()];
+        bool promised = version == TestClient.Modern
+            ? (await client.RequestAsync("server/discover")).GetProperty("result").GetProperty("capabilities").GetProperty("tools").TryGetProperty("listChanged", out _)
+            : client.AnnouncesChanges;
+        return (tools, promised);
     }
 }

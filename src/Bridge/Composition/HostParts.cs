@@ -1,4 +1,5 @@
 using WaveLab.Mcp.Bridge.Dispatch;
+using WaveLab.Mcp.Bridge.Loudness.Service;
 using WaveLab.Mcp.Contracts.Errors;
 using WaveLab.Mcp.Contracts.Messages;
 using WaveLab.Mcp.Contracts.Ports;
@@ -21,6 +22,12 @@ public sealed record HostParts(IHostPlatform Platform, ISessionOwnership Ownersh
     public ICapabilityRegistry Capabilities { get; init; } = new CapabilityRegistry();
     public IDispatchPermission Permission { get; init; } = new NoPermission();
     public IReconciliation Reconciliation { get; init; } = new NoReconciliation();
+
+    /// <summary>Set together with <see cref="Measuring"/>, both for the same folder.</summary>
+    public IAudioFileAccess AudioFiles { get; init; } = new NoChosenFolder();
+
+    /// <summary>Off until the user can choose a folder in the bridge app.</summary>
+    public IMeasurementSwitch Measuring { get; init; } = new NoChosenFolder();
 
     /// <summary>Null: the end of an unclear order cannot be proven.</summary>
     public IActivationEvidence? Activations { get; init; }

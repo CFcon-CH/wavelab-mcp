@@ -16,6 +16,7 @@ public enum CapabilityName
     ApplyClipMove,
     VerifyChange,
     RenderCopy,
+    MeasureLoudness,
 }
 
 /// <summary>An existing block. Text and scope of its code are in <see cref="ErrorCatalog"/>, order data is never part of it.</summary>

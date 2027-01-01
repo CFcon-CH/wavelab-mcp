@@ -1,12 +1,32 @@
 using System.Text.Json;
 using ModelContextProtocol.Protocol;
 using WaveLab.Mcp.Adapter.Host;
+using WaveLab.Mcp.Contracts.Deadlines;
 using WaveLab.Mcp.Contracts.Messages;
 
 namespace WaveLab.Mcp.Adapter.Tools;
 
 /// <param name="Needs">Visible only while the bridge releases this capability. Null: always visible.</param>
-internal sealed record ToolEntry(Tool Tool, CapabilityName? Needs, Func<BridgeLink, Task<CallToolResult>> Call);
+/// <param name="Call">Gets the argument, if the tool has one, and a token that ends with the deadline, the request or the client.</param>
+internal sealed record ToolEntry(Tool Tool, CapabilityName? Needs, Func<BridgeLink, string?, CancellationToken, Task<CallToolResult>> Call)
+{
+    /// <summary>Name of the one argument, which is a required text. Null: the tool takes no arguments.</summary>
+    public string? Argument { get; init; }
+
+    public DeadlineKind Deadline { get; init; } = DeadlineKind.StatusAnswer;
+
+    /// <summary>False if the arguments do not match the input schema.</summary>
+    public bool TryRead(IDictionary<string, JsonElement>? arguments, out string? value)
+    {
+        value = null;
+        if (Argument is null)
+            return arguments is not { Count: > 0 };
+        if (arguments is not { Count: 1 } || !arguments.TryGetValue(Argument, out JsonElement given) || given.ValueKind != JsonValueKind.String)
+            return false;
+        value = given.GetString();
+        return true;
+    }
+}
 
 /// <summary>Every tool this adapter knows. Status and diagnostics are always visible, a further one only with its release.</summary>
 internal sealed class ToolList(params ToolEntry[] further)
@@ -17,17 +37,16 @@ internal sealed class ToolList(params ToolEntry[] further)
     private static readonly ToolEntry[] Diagnosis =
     [
         new(Describe<StatusAnswer>("wavelab_status", "WaveLab-Status",
-            "Zeigt den letzten bekannten Zustand der WaveLab-Sitzung, die Warteschlange, eine Sperre und die Bridge. Startet nichts."),
-            null, DiagnosticTools.StatusAsync),
+            "Zeigt den letzten bekannten Zustand der WaveLab-Sitzung, die Warteschlange, eine Sperre und die Bridge. Startet nichts.", NoArguments),
+            null, (link, _, _) => DiagnosticTools.StatusAsync(link)),
         new(Describe<DiagnosticsAnswer>("diagnostics", "WaveLab-Diagnose",
-            "Zeigt, welche Funktionen gesperrt sind, und den Grund jeder Sperre. Startet nichts."),
-            null, DiagnosticTools.DiagnosticsAsync),
+            "Zeigt, welche Funktionen gesperrt sind, und den Grund jeder Sperre. Startet nichts.", NoArguments),
+            null, (link, _, _) => DiagnosticTools.DiagnosticsAsync(link)),
     ];
 
     private readonly ToolEntry[] entries = [.. Diagnosis, .. further];
 
-    /// <summary>There is no further tool yet.</summary>
-    public static ToolList Product { get; } = new();
+    public static ToolList Product { get; } = new(MeasureLoudness.Create());
 
     public bool CanChange => Array.Exists(entries, entry => entry.Needs is not null);
 
@@ -36,12 +55,13 @@ internal sealed class ToolList(params ToolEntry[] further)
 
     public ToolEntry? Find(string? name) => Array.Find(entries, entry => entry.Tool.Name == name);
 
-    private static Tool Describe<TAnswer>(string name, string title, string description) => new()
+    /// <summary>A tool that only reads and reaches nothing outside this computer.</summary>
+    internal static Tool Describe<TAnswer>(string name, string title, string description, JsonElement input) => new()
     {
         Name = name,
         Title = title,
         Description = description,
-        InputSchema = NoArguments,
+        InputSchema = input,
         OutputSchema = DiagnosticToolsJson.SchemaOf<TAnswer>(),
         Annotations = new ToolAnnotations { ReadOnlyHint = true, OpenWorldHint = false },
     };
