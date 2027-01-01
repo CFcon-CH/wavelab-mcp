@@ -17,8 +17,13 @@ internal static class ProbeProgram
             || !int.TryParse(seconds, NumberStyles.None, CultureInfo.InvariantCulture, out int limit)
             || limit is < 1 or > 1800)
             return WriteFinal(new("invalid_arguments"));
+        return RunWindows(command, TimeSpan.FromSeconds(limit));
+    }
 
-        var deadline = new ProbeDeadline(TimeSpan.FromSeconds(limit));
+    [SupportedOSPlatform("windows")]
+    private static int RunWindows(string command, TimeSpan limit)
+    {
+        var deadline = new ProbeDeadline(limit);
         var output = new object();
         bool finished = false;
         void Progress(ProbeReport report)
