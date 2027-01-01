@@ -3,6 +3,8 @@
     <GenerateProgramFile>false</GenerateProgramFile>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../src/Adapter/Adapter.csproj" />
+    <ProjectReference Include="../../src/Bridge/Bridge.csproj" />
     <ProjectReference Include="../../src/Windows/Windows.csproj" />
   </ItemGroup>
 </Project>

@@ -7,6 +7,7 @@ using WaveLab.Mcp.App.Loudness;
 using WaveLab.Mcp.Bridge.Composition;
 using WaveLab.Mcp.Contracts.BuildInfo;
 using WaveLab.Mcp.Windows.LoudnessAccess;
+using WaveLab.Mcp.Windows.Profile;
 
 [assembly: InternalsVisibleTo("App.Tests")]
 
@@ -29,7 +30,7 @@ internal static class Program
         if (OperatingSystem.IsWindows())
         {
             folders = new FolderChoice(FolderChoice.FileForThisUser, LoudnessFileAccess.Choose);
-            parts = WithMeasuring(parts, folders);
+            parts = WithConnection(WithMeasuring(parts, folders));
         }
         return Run(new BridgeHost(parts), AppBuilderDesktopExtensions.UsePlatformDetect, args, folders);
     }
@@ -38,6 +39,12 @@ internal static class Program
     [SupportedOSPlatform("windows")]
     internal static HostParts WithMeasuring(HostParts parts, FolderChoice folders) =>
         parts with { AudioFiles = new LoudnessFileAccess(folders), Measuring = folders };
+
+    internal static HostParts WithConnection(HostParts parts)
+    {
+        var profile = ConnectionProfile.Unqualified;
+        return ConnectionTools.Register(parts, profile.Block, null, profile.VerifyProcess);
+    }
 
     /// <summary>The bridge runs exactly as long as the user interface, whatever ends it.</summary>
     /// <param name="folders">Null: this computer cannot measure, and the window does not mention it.</param>

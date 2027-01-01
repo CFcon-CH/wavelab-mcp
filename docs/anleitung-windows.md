@@ -59,6 +59,8 @@ Ein Client kann mit `measure_loudness` die Lautheit einer gespeicherten WAV-Date
 1. Die Bridge beenden, ebenso Claude und Codex, auch im Infobereich. Solange ein Adapter läuft, wartet das Setup.
 2. Das neue Paket starten.
 
+Bridge und Adapter kommen zusammen mit dem Paket; danach den Client neu starten.
+
 Einträge bei den Clients, Journal, Einrichtungsnachweis, Lesefreigabe und eine bestehende Sperre bleiben erhalten. Die Rückkehr zu einer älteren Fassung geht gleich. Kann sie das Journal nicht lesen, bleibt die Steuerung gesperrt.
 
 ## Entfernen
