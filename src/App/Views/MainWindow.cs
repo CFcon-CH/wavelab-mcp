@@ -85,7 +85,11 @@ internal sealed class MainWindow : FittedWindow, IReadConfirmation
         if (folders is not null)
             sections.Children.Insert(sections.Children.IndexOf(openSection) + 1, Look.Section(new FolderSection(folders, () => PickFolder())));
         var root = new DockPanel();
-        root.Children.AddRange([footer, noticeBox, new ScrollViewer { Content = sections }]);
+        root.Children.AddRange([footer, new ScrollViewer { Content = sections }]);
+        if (OperatingSystem.IsWindows())
+            root.Children.Insert(1, noticeBox);
+        else
+            sections.Children.Insert(sections.Children.IndexOf(openSection) + 1, noticeBox);
         Content = root;
 
         checkBlock.Click += OnCheckBlock;

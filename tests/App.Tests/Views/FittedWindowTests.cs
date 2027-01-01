@@ -15,8 +15,8 @@ namespace WaveLab.Mcp.App.Tests.Views;
 
 public sealed class FittedWindowTests : IDisposable
 {
-    /// <summary>A screen of 1280 x 800 pixels with a taskbar of 48 pixels, to the right of another one.</summary>
-    private static readonly PixelRect Small = new(1920, 0, 1280, 752);
+    /// <summary>A screen of 1024 x 800 pixels with a taskbar of 48 pixels, to the right of another one.</summary>
+    private static readonly PixelRect Small = new(1920, 0, 1024, 752);
     private readonly ClientFixture fixture = new();
 
     public void Dispose() => fixture.Dispose();
@@ -35,7 +35,10 @@ public sealed class FittedWindowTests : IDisposable
 
         AssertInside(window);
         AssertReachable(window, HeadlessApp.ButtonOf(window, AppTexts.Quit));
-        AssertReachable(window, TextOf(window, AppTexts.Describe(BlockCheck.ComparisonNotAvailable)));
+        var notice = TextOf(window, AppTexts.Describe(BlockCheck.ComparisonNotAvailable));
+        Assert.Equal(OperatingSystem.IsWindows(), !notice.GetLogicalAncestors().OfType<ScrollViewer>().Any());
+        if (OperatingSystem.IsWindows())
+            AssertReachable(window, notice);
     });
 
     [Theory]
@@ -70,6 +73,34 @@ public sealed class FittedWindowTests : IDisposable
         Settle();
 
         Assert.Equal(chosen, window.Position);
+    });
+
+    /// <summary>The native messages are given by hand. Scaling and limits change as on the way to another screen and back.</summary>
+    [Fact]
+    public Task AWindowInTheHandOfTheUserIsNotMoved() => HeadlessApp.RunAsync(() =>
+    {
+        var window = OpenMain(FakeBridgeHost.Create(), Small, 1);
+        var chosen = new PixelPoint(Small.Right - 100, Small.Bottom - 100);
+
+        Send(window, FittedWindow.DragStarted);
+        window.Position = chosen;
+        foreach (double scaling in new[] { 1.5, 1 })
+        {
+            window.SetRenderScaling(scaling);
+            Settle();
+            Assert.Equal(chosen, window.Position);
+        }
+
+        double before = window.ClientSize.Height;
+        window.Show(Content(FakeBridgeHost.CreateUnresolved()));
+        Send(window, FittedWindow.DragEnded);
+        Settle();
+        Assert.True(window.ClientSize.Height > before);
+        Assert.Equal(chosen, window.Position);
+
+        window.SetRenderScaling(1.5);
+        Settle();
+        AssertInside(window);
     });
 
     [Fact]
@@ -119,26 +150,31 @@ public sealed class FittedWindowTests : IDisposable
     });
 
     [Fact]
-    public Task TheScreenIsTheOneTheWindowIsOn() => HeadlessApp.RunAsync(() =>
+    public Task OnWindowsTheScreenIsTheOneTheWindowIsOn() => HeadlessApp.RunAsync(() =>
     {
         var dialog = new ClientsDialog(new ClientSetup(fixture.Place));
         Open(dialog, 1);
-        Assert.Equal(dialog.Screens.Primary!.WorkingArea, dialog.WorkArea());
+        PixelRect? expected = OperatingSystem.IsWindows() ? dialog.Screens.Primary!.WorkingArea : null;
+        Assert.Equal(expected, dialog.WorkArea());
 
         dialog.Position = new PixelPoint(90_000, 90_000);
         Assert.Null(dialog.WorkArea());
     });
 
     [Theory]
-    [InlineData(752, 1, 31, 721)]
-    [InlineData(752, 1.5, 32, 469.333)]
-    [InlineData(1400, 1, 31, 900)]
-    public void TheLimitLeavesRoomForTheTitleBar(int height, double scaling, double frame, double expected) =>
-        Assert.Equal(expected, FittedWindow.LimitFor(new PixelRect(0, 0, 1280, height), scaling, frame), 3);
+    [InlineData(752, 1, 1008, 721)]
+    [InlineData(752, 1.5, 666.667, 470.333)]
+    [InlineData(1400, 1, 1008, 900)]
+    public void TheLimitLeavesRoomForTheFrame(int height, double scaling, double expectedWidth, double expectedHeight)
+    {
+        var limit = FittedWindow.LimitFor(new PixelRect(0, 0, 1024, height), scaling, new Size(16, 31));
+        Assert.Equal(expectedWidth, limit.Width, 3);
+        Assert.Equal(expectedHeight, limit.Height, 3);
+    }
 
     [Theory]
     [InlineData(2000, 100, 700, 500, 2000, 100)]
-    [InlineData(2900, 600, 700, 500, 2500, 252)]
+    [InlineData(2900, 600, 700, 500, 2244, 252)]
     [InlineData(100, -50, 700, 500, 1920, 0)]
     [InlineData(2000, 100, 1400, 800, 1920, 0)]
     public void AWindowIsMovedOnlyAsFarAsNeeded(int x, int y, int width, int height, int expectedX, int expectedY) =>
@@ -161,11 +197,18 @@ public sealed class FittedWindowTests : IDisposable
         Settle();
     }
 
-    /// <summary>The place where every growth would end below the screen.</summary>
+    /// <summary>The corner where every growth would end outside the screen.</summary>
     private static void PutAtTheBottom(Window window)
     {
-        window.Position = new PixelPoint(Small.X + 40, Small.Bottom - BoundsOf(window).Height);
+        window.Position = new PixelPoint(Small.Right - BoundsOf(window).Width, Small.Bottom - BoundsOf(window).Height);
         Settle();
+    }
+
+    private static void Send(FittedWindow window, uint message)
+    {
+        bool handled = false;
+        Assert.Equal(0, window.OnMessage(0, message, 0, 0, ref handled));
+        Assert.False(handled);
     }
 
     private static void Settle()
@@ -192,6 +235,7 @@ public sealed class FittedWindowTests : IDisposable
     {
         var top = control.TranslatePoint(default, window)!.Value;
         Assert.True(control.IsEffectivelyVisible && control.Bounds.Height > 0);
+        Assert.True(top.X >= 0 && top.X + control.Bounds.Width <= window.ClientSize.Width, $"{top.X} + {control.Bounds.Width} of {window.ClientSize}");
         Assert.True(top.Y >= 0 && top.Y + control.Bounds.Height <= window.ClientSize.Height, $"{top.Y} + {control.Bounds.Height} of {window.ClientSize}");
     }
 }
