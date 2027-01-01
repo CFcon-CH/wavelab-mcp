@@ -51,7 +51,9 @@ public sealed class LoudnessFileAccessTests(ITestOutputHelper report) : IDisposa
     {
         var files = new StagedFiles();
 
-        LoudnessFileAccess.Choose(folders.Folder, files);
+        var choice = LoudnessFileAccess.Choose(folders.Folder, files);
+        Assert.NotNull(choice.Folder);
+        Assert.Null(choice.Failure);
 
         string[] names = folders.Folder[3..].Split('\\');
         Assert.Equal(names.Select(name => name + " 00000000"), files.Statuses.Skip(1));
@@ -196,7 +198,7 @@ public sealed class LoudnessFileAccessTests(ITestOutputHelper report) : IDisposa
         Directory.CreateDirectory(folders.Folder);
         File.WriteAllBytes(path, TestFolders.Secret);
         AssertOff(chosen, path);
-        folders.Current = LoudnessFileAccess.Choose(folders.Chosen);
+        folders.Current = LoudnessFileAccess.Choose(folders.Chosen).Folder;
         using AudioFileStream? file = Open(path).File;
         Assert.Equal(9, file!.ReadByte());
     }
@@ -206,13 +208,50 @@ public sealed class LoudnessFileAccessTests(ITestOutputHelper report) : IDisposa
     {
         string junction = Path.Combine(folders.Root, "junction");
         folders.Junction(junction, folders.Chosen);
-        string[] refused = [Path.GetPathRoot(folders.Root)!, "Musik", @"\\localhost\C$\Windows", Path.Combine(folders.Root, "nichts"),
-            folders.AudioFile, junction, Path.Combine(junction, TestFolders.FolderName), Path.Combine(folders.Substitute(), "Musik")];
+        string[] refused = [Path.Combine(folders.Root, "nichts"), folders.AudioFile, junction,
+            Path.Combine(junction, TestFolders.FolderName), Path.Combine(folders.Substitute(), "Musik")];
 
-        Assert.All(refused, path => Assert.Null(LoudnessFileAccess.Choose(path)));
-        Assert.Null(LoudnessFileAccess.Choose(folders.Chosen, new StagedFiles { DriveTarget = _ => @"\Device\Mup\server\share" }));
-        Assert.Equal(folders.Current, LoudnessFileAccess.Choose(folders.Chosen + '\\'));
-        Assert.NotEqual(folders.Current!.Identity, LoudnessFileAccess.Choose(folders.Folder)!.Identity);
+        Assert.All(refused, path => Assert.Equal((null, FolderChoiceFailure.Unusable), LoudnessFileAccess.Choose(path)));
+        Assert.Equal((folders.Current, null), LoudnessFileAccess.Choose(folders.Chosen + '\\'));
+        Assert.NotEqual(folders.Current!.Identity, LoudnessFileAccess.Choose(folders.Folder).Folder!.Identity);
+    }
+
+    [Theory]
+    [InlineData(@"\\server\share\Music", FolderChoiceFailure.Network)]
+    [InlineData("//server/share", FolderChoiceFailure.Network)]
+    [InlineData(@"\\?\unc\server\share", FolderChoiceFailure.Network)]
+    [InlineData(@"\\?\C:\Music", FolderChoiceFailure.Unusable)]
+    [InlineData(@"\\.\C:\Music", FolderChoiceFailure.Unusable)]
+    [InlineData(@"1:\", FolderChoiceFailure.Unusable)]
+    [InlineData(@"Cx\", FolderChoiceFailure.Unusable)]
+    [InlineData("abc", FolderChoiceFailure.Unusable)]
+    [InlineData("C:", FolderChoiceFailure.Unusable)]
+    public void NonLocalPathSyntaxIsRefusedWithoutConsultingWindows(string path, FolderChoiceFailure expected)
+    {
+        var files = new StagedFiles { DriveTarget = _ => throw new InvalidOperationException("Unexpected drive query") };
+        Assert.Equal((null, expected), LoudnessFileAccess.Choose(path, files));
+        Assert.Empty(files.Opened);
+    }
+
+    [Theory]
+    [InlineData(@"Z:\Music", @"\Device\Mup\server\share")]
+    [InlineData("z:/", @"\Device\LanmanRedirector\;Z:0000000000012345\server\share")]
+    [InlineData(@"Z:\Music", @"\Device\WebDavRedirector\server\share")]
+    [InlineData(@"Z:\Music", @"\??\UNC\server\share")]
+    public void ADriveMappedToAShareIsRefusedBeforeOpeningAnything(string path, string target)
+    {
+        var files = new StagedFiles { DriveTarget = drive => { Assert.Equal("Z:", drive); return target; } };
+        Assert.Equal((null, FolderChoiceFailure.Network), LoudnessFileAccess.Choose(path, files));
+        Assert.Empty(files.Opened);
+    }
+
+    [Fact]
+    public void AWholeLocalDriveIsNotAChoiceAndIsNotOpened()
+    {
+        string root = Path.GetPathRoot(folders.Root)!;
+        var files = new StagedFiles();
+        Assert.Equal((null, FolderChoiceFailure.WholeDrive), LoudnessFileAccess.Choose(root, files));
+        Assert.Empty(files.Opened);
     }
 
     [Fact]

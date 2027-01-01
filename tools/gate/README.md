@@ -3,7 +3,8 @@
 `quality.yml` checks out the exact revision. `collect` discovers tracked projects below
 `src/`, `tests/` and `tools/` independently of the solution, restores all eligible projects
 in locked mode, builds them, and retains original TRX, OpenCover and a runner receipt.
-Windows also builds the Windows-bound projects. Empty project scaffolds have no product
+`src/Windows` is built and measured on all three runners; `Windows.Tests` runs only on
+Windows and exercises the native code there. Empty project scaffolds have no product
 source or tests; they are built but are not a 0/0 coverage pass. Test implementations
 and test doubles are test code, not product code.
 

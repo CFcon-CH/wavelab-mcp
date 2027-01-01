@@ -11,7 +11,7 @@
     <IsTestProject Condition="$([System.String]::Copy('$(MSBuildProjectName)').EndsWith('.Tests'))">true</IsTestProject>
     <SonarQubeTestProject Condition="'$(IsTestProject)' == 'true' Or '$(MSBuildProjectName)' == 'TestDoubles'">true</SonarQubeTestProject>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Windows' Or '$(MSBuildProjectName)' == 'Windows.Tests'">
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Windows.Tests'">
     <TargetFramework>net10.0-windows</TargetFramework>
     <PlatformTarget>x64</PlatformTarget>
   </PropertyGroup>
