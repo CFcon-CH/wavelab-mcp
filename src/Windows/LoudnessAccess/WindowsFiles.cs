@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
+using System.Runtime.Versioning;
 using Microsoft.Win32.SafeHandles;
 
 namespace WaveLab.Mcp.Windows.LoudnessAccess;
@@ -14,6 +15,7 @@ internal readonly record struct FileFacts(uint Attributes, uint ReparseTag, uint
 /// The few system calls behind the file access. Only tests replace one of them, to change something between two calls or to play
 /// a system that a test machine does not have.
 /// </summary>
+[SupportedOSPlatform("windows")]
 internal class WindowsFiles
 {
     private const uint ReadData = 0x1;

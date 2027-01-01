@@ -6,6 +6,7 @@ using Avalonia.Themes.Fluent;
 using Avalonia.Threading;
 using WaveLab.Mcp.App.Clients;
 using WaveLab.Mcp.App.Icons;
+using WaveLab.Mcp.App.Loudness;
 using WaveLab.Mcp.App.Texts;
 using WaveLab.Mcp.App.Views;
 using WaveLab.Mcp.Bridge.Composition;
@@ -13,7 +14,7 @@ using WaveLab.Mcp.Bridge.Composition;
 namespace WaveLab.Mcp.App;
 
 /// <summary>Window and tray for one bridge that is already running. Closing the window only hides it.</summary>
-internal sealed class BridgeApp(IBridgeHost host) : Application
+internal sealed class BridgeApp(IBridgeHost host, FolderChoice? folders = null) : Application
 {
     private static readonly TimeSpan RefreshPause = TimeSpan.FromSeconds(1);
 
@@ -39,7 +40,7 @@ internal sealed class BridgeApp(IBridgeHost host) : Application
         var icon = AppIcon.ForThisComputer(permitted: false);
         // The setup of the clients is decided for Windows only.
         var clients = OperatingSystem.IsWindows() ? new ClientSetup(ClientPlace.ForThisComputer()) : null;
-        var window = new MainWindow(host, icon, () => desktop.Shutdown(), clients);
+        var window = new MainWindow(host, icon, () => desktop.Shutdown(), clients, folders);
         var tray = new TrayMenu(icon, window.Reopen, () => desktop.Shutdown());
         TrayIcon.SetIcons(this, [tray.Icon]);
         desktop.MainWindow = window;

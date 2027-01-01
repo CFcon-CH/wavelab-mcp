@@ -5,9 +5,11 @@ using Avalonia.Controls.Shapes;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using WaveLab.Mcp.App.Clients;
 using WaveLab.Mcp.App.Icons;
+using WaveLab.Mcp.App.Loudness;
 using WaveLab.Mcp.App.Texts;
 using WaveLab.Mcp.Bridge.Composition;
 using WaveLab.Mcp.Session.Setup;
@@ -49,12 +51,14 @@ internal sealed class MainWindow : Window, IReadConfirmation
     private bool staysOpen;
 
     /// <param name="clients">Null: the window does not offer to set up clients.</param>
-    public MainWindow(IBridgeHost host, AppIcon icon, Action quit, ClientSetup? clients = null)
+    /// <param name="folders">Null: the window does not offer to measure.</param>
+    public MainWindow(IBridgeHost host, AppIcon icon, Action quit, ClientSetup? clients = null, FolderChoice? folders = null)
     {
         this.host = host;
         this.icon = icon;
         this.quit = quit;
         this.clients = clients;
+        PickFolder = AskForFolderAsync;
         Title = AppTexts.AppName;
         Width = 700;
         MinWidth = 480;
@@ -79,6 +83,8 @@ internal sealed class MainWindow : Window, IReadConfirmation
         DockPanel.SetDock(footer, Dock.Bottom);
         var sections = Look.Stack(0, CreateState(), CreateFacts(), openSection, noticeBox,
             Look.Section(Look.Stack(6, Look.RightOf(queueSummary, Look.Title(AppTexts.Queue)), queueNote, queueRows)), detachedSection, failureSection);
+        if (folders is not null)
+            sections.Children.Insert(sections.Children.IndexOf(noticeBox) + 1, Look.Section(new FolderSection(folders, () => PickFolder())));
         var root = new DockPanel();
         root.Children.AddRange([footer, new ScrollViewer { Content = sections }]);
         Content = root;
@@ -87,6 +93,9 @@ internal sealed class MainWindow : Window, IReadConfirmation
         setUpReading.Click += OnSetUpReading;
         Closing += OnClosing;
     }
+
+    /// <summary>Asks the user for a folder. Tests answer without the dialog of the system.</summary>
+    internal Func<Task<string?>> PickFolder { get; set; }
 
     public void Show(WindowContent content)
     {
@@ -125,6 +134,9 @@ internal sealed class MainWindow : Window, IReadConfirmation
     }
 
     public Task<bool> AskAsync() => new ReadConfirmationDialog { Icon = Icon }.ShowDialog<bool>(this);
+
+    private async Task<string?> AskForFolderAsync() =>
+        FolderSection.PathOf(await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = FolderTexts.Title }));
 
     private async void OnCheckBlock(object? sender, RoutedEventArgs e)
     {

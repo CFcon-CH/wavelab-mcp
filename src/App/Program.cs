@@ -1,9 +1,12 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.Versioning;
 using System.Text;
 using Avalonia;
 using WaveLab.Mcp.App.Clients;
+using WaveLab.Mcp.App.Loudness;
 using WaveLab.Mcp.Bridge.Composition;
 using WaveLab.Mcp.Contracts.BuildInfo;
+using WaveLab.Mcp.Windows.LoudnessAccess;
 
 [assembly: InternalsVisibleTo("App.Tests")]
 
@@ -21,16 +24,28 @@ internal static class Program
             return RemoveClients(new ClientSetup(ClientPlace.ForThisComputer()), report);
         using var mark = RunningMark.Hold();
         // Reading stays locked: HostParts.ReadingUnlocked is not set here before the client has decided.
-        var host = new BridgeHost(HostParts.ForThisComputer());
-        return Run(host, AppBuilderDesktopExtensions.UsePlatformDetect, args);
+        var parts = HostParts.ForThisComputer();
+        FolderChoice? folders = null;
+        if (OperatingSystem.IsWindows())
+        {
+            folders = new FolderChoice(FolderChoice.FileForThisUser, LoudnessFileAccess.Choose);
+            parts = WithMeasuring(parts, folders);
+        }
+        return Run(new BridgeHost(parts), AppBuilderDesktopExtensions.UsePlatformDetect, args, folders);
     }
 
+    /// <summary>File access and switch follow the same choice.</summary>
+    [SupportedOSPlatform("windows")]
+    internal static HostParts WithMeasuring(HostParts parts, FolderChoice folders) =>
+        parts with { AudioFiles = new LoudnessFileAccess(folders), Measuring = folders };
+
     /// <summary>The bridge runs exactly as long as the user interface, whatever ends it.</summary>
-    internal static int Run(IBridgeHost host, Func<AppBuilder, AppBuilder> usePlatform, string[] args)
+    /// <param name="folders">Null: this computer cannot measure, and the window does not mention it.</param>
+    internal static int Run(IBridgeHost host, Func<AppBuilder, AppBuilder> usePlatform, string[] args, FolderChoice? folders = null)
     {
         try
         {
-            return usePlatform(AppBuilder.Configure(() => new BridgeApp(host))).StartWithClassicDesktopLifetime(args);
+            return usePlatform(AppBuilder.Configure(() => new BridgeApp(host, folders))).StartWithClassicDesktopLifetime(args);
         }
         finally
         {
