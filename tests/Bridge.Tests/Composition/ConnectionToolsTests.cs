@@ -65,7 +65,8 @@ public sealed class ConnectionToolsTests
     {
         using var fixture = new HostFixture();
         await fixture.SetUpAsync();
-        var platform = new Platform(new(result, false, new(CallStage.Activation, CallPosition.Unknown, false, false)));
+        // Even without an earlier effect, the failed activation itself could have started a process.
+        var platform = new Platform(new(result, false, new(CallStage.Activation, CallPosition.First, false, true)));
         var parts = ConnectionTools.Register(fixture.Parts() with { Capabilities = new CapabilityRegistry() }, null,
             platform, () => throw new InvalidOperationException("No reached process"));
         var host = new BridgeHost(parts);
@@ -75,10 +76,12 @@ public sealed class ConnectionToolsTests
         {
             Assert.Equal("connecting", State(await fixture.SendAsync(connection, Request(true))));
             await HostFixture.UntilAsync(() => host.Read() is { Status.State: SessionState.ReconciliationRequired, Queue.Running: null });
-            Assert.Equal(reason, Assert.Single(host.Read().Open).Error);
+            Assert.Equal(ErrorCode.OutcomeUnknown, Assert.Single(host.Read().Open).Error);
             var report = Assert.IsType<DiagnosticsReport>(await fixture.SendAsync(connection, new DiagnosticsRequest(Guid.NewGuid())));
             Assert.True(Assert.Single(report.Capabilities, item => item.Name == CapabilityName.CheckReady).Released);
-            Assert.False(Assert.Single(report.Capabilities, item => item.Name == CapabilityName.Connect).Released);
+            var connect = Assert.Single(report.Capabilities, item => item.Name == CapabilityName.Connect);
+            Assert.False(connect.Released);
+            Assert.Equal(reason, Assert.IsType<BlockFinding>(connect.Block).Reason);
             Assert.Null(report.Readiness!.WaveLabVersion);
             Assert.Equal(ErrorCode.PredecessorUnresolved, HostFixture.CodeOf(await fixture.SendAsync(connection, Request(true))));
             Assert.Equal(1, platform.Activations);
