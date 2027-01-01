@@ -41,4 +41,13 @@ public static class ConnectionErrors
     /// <summary>The connection was lost after an order had been sent. A received answer to it stays valid.</summary>
     public static OrderAnswer AfterSend(Guid correlationId, OrderAnswer? received) =>
         received?.CorrelationId == correlationId ? received : new OrderFailed(correlationId, ErrorCode.OutcomeUnknown);
+
+    /// <summary>
+    /// The connection was lost after a measurement had been requested. It has no effect, so its outcome is never unknown.
+    /// It is not requested again. A received answer to it stays valid.
+    /// </summary>
+    public static MeasurementAnswer AfterMeasurementSend(Guid correlationId, MeasurementAnswer? received) =>
+        received?.CorrelationId == correlationId
+            ? received
+            : new MeasurementFailed(correlationId, new MeasurementFailure(ErrorCode.Disconnected, null));
 }

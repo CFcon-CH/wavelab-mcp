@@ -66,8 +66,25 @@ public enum NextStep
     AfterRelease,
 }
 
+/// <summary>Closed list of the details a code can have. <see cref="ErrorEntry.Reasons"/> tells which code has which.</summary>
+public enum ErrorReason
+{
+    NotFound,
+    InUse,
+    NotLocal,
+    ReadFailed,
+    Container,
+    Encoding,
+    SampleRate,
+    Channels,
+    Level,
+}
+
 /// <summary>One complete row of the catalog. <paramref name="Answer"/> is the text for the user.</summary>
 public sealed record ErrorEntry(ErrorCode Code, ErrorPhase Phase, OrderEffect Effect, BlockScope Block, NextStep Next, string Answer)
 {
+    /// <summary>Empty: the code has no reason. Otherwise exactly one of them is always stated.</summary>
+    public IReadOnlyList<ErrorReason> Reasons { get; init; } = [];
+
     public string WireName => JsonNamingPolicy.SnakeCaseLower.ConvertName(Code.ToString());
 }

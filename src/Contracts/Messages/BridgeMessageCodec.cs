@@ -25,6 +25,7 @@ public static class BridgeMessageCodec
         Converters =
         {
             new ExactNames<ErrorCode>(), new ExactNames<BlockScope>(), new ExactNames<SessionState>(), new ExactNames<CapabilityName>(),
+            new ExactNames<ErrorReason>(), new ExactNames<SampleFormat>(), new ExactNames<MissingReason>(),
         },
     };
 
@@ -58,9 +59,9 @@ public static class BridgeMessageCodec
         {
             return Refuse(DecodeFailure.Invalid);
         }
-        catch (NotSupportedException)
+        catch (Exception error) when (error is NotSupportedException or ArgumentException)
         {
-            // The serializer's answer to a missing message type.
+            // The serializer's answer to a missing message type, and a message's own answer to contradicting content.
             return Refuse(DecodeFailure.Invalid);
         }
     }

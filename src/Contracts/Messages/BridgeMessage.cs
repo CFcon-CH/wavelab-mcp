@@ -16,6 +16,9 @@ namespace WaveLab.Mcp.Contracts.Messages;
 [JsonDerivedType(typeof(OrderRequest), "order_request")]
 [JsonDerivedType(typeof(OrderCompleted), "order_completed")]
 [JsonDerivedType(typeof(OrderFailed), "order_failed")]
+[JsonDerivedType(typeof(MeasurementRequest), "measurement_request")]
+[JsonDerivedType(typeof(MeasurementCompleted), "measurement_completed")]
+[JsonDerivedType(typeof(MeasurementFailed), "measurement_failed")]
 public abstract record BridgeMessage
 {
     public int ProtocolVersion { get; init; } = BridgeProtocol.Version;

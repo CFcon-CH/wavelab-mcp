@@ -36,6 +36,13 @@ public sealed class ErrorCatalogTests
         { "preset_mismatch", ErrorCode.PresetMismatch, ErrorPhase.Preflight, OrderEffect.None, BlockScope.Capability, NextStep.AfterRelease },
         { "response_invalid", ErrorCode.ResponseInvalid, ErrorPhase.Verification, OrderEffect.Possible, BlockScope.Session, NextStep.NoRepeat },
         { "invalid_arguments", ErrorCode.InvalidArguments, ErrorPhase.Acceptance, OrderEffect.None, BlockScope.None, NextStep.CorrectedRequest },
+        { "measurement_off", ErrorCode.MeasurementOff, ErrorPhase.Acceptance, OrderEffect.None, BlockScope.None, NextStep.AfterUserAction },
+        { "path_not_allowed", ErrorCode.PathNotAllowed, ErrorPhase.Preflight, OrderEffect.None, BlockScope.None, NextStep.CorrectedRequest },
+        { "file_unavailable", ErrorCode.FileUnavailable, ErrorPhase.Preflight, OrderEffect.None, BlockScope.None, NextStep.AfterUserAction },
+        { "file_unsupported", ErrorCode.FileUnsupported, ErrorPhase.Execution, OrderEffect.None, BlockScope.None, NextStep.CorrectedRequest },
+        { "file_invalid", ErrorCode.FileInvalid, ErrorPhase.Execution, OrderEffect.None, BlockScope.None, NextStep.CorrectedRequest },
+        { "measurement_busy", ErrorCode.MeasurementBusy, ErrorPhase.Acceptance, OrderEffect.None, BlockScope.None, NextStep.NewRequest },
+        { "measurement_timeout", ErrorCode.MeasurementTimeout, ErrorPhase.Execution, OrderEffect.None, BlockScope.None, NextStep.NewRequest },
     };
 
     [Theory]
@@ -57,7 +64,7 @@ public sealed class ErrorCatalogTests
     {
         ErrorCode[] codes = Enum.GetValues<ErrorCode>();
 
-        Assert.Equal(29, codes.Length);
+        Assert.Equal(36, codes.Length);
         Assert.Empty(Gaps(ErrorCatalog.All));
         Assert.Equal(codes.Order(), Expected.Select(row => (ErrorCode)row[1]).Order());
     }
@@ -85,6 +92,16 @@ public sealed class ErrorCatalogTests
     public void WithoutARepeatTheAnswerPointsToTheBridgeApp() => Assert.All(
         ErrorCatalog.All.Where(entry => entry.Next == NextStep.NoRepeat),
         entry => Assert.Contains("Bridge-App", entry.Answer, StringComparison.Ordinal));
+
+    [Fact]
+    public void OnlyTwoCodesHaveReasonsAndEachReasonBelongsToOneOfThem()
+    {
+        Assert.Equal([ErrorReason.NotFound, ErrorReason.InUse, ErrorReason.NotLocal, ErrorReason.ReadFailed],
+            ErrorCatalog.Get(ErrorCode.FileUnavailable).Reasons);
+        Assert.Equal([ErrorReason.Container, ErrorReason.Encoding, ErrorReason.SampleRate, ErrorReason.Channels, ErrorReason.Level],
+            ErrorCatalog.Get(ErrorCode.FileUnsupported).Reasons);
+        Assert.Equal(Enum.GetValues<ErrorReason>(), ErrorCatalog.All.SelectMany(entry => entry.Reasons).Order());
+    }
 
     private static ErrorCode[] Gaps(IEnumerable<ErrorEntry> entries)
     {

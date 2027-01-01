@@ -33,4 +33,11 @@ public enum ErrorCode
     PresetMismatch,
     ResponseInvalid,
     InvalidArguments,
+    MeasurementOff,
+    PathNotAllowed,
+    FileUnavailable,
+    FileUnsupported,
+    FileInvalid,
+    MeasurementBusy,
+    MeasurementTimeout,
 }

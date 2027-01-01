@@ -72,6 +72,28 @@ public static class ErrorCatalog
             "Das Ergebnis ist zu gross. Es wurde nichts gekürzt übertragen. Bitte einen kleineren Umfang anfragen."),
         new(ErrorCode.ResultNotAvailable, ErrorPhase.Retrieval, OrderEffect.NotStated, BlockScope.None, NextStep.NoRepeat,
             "Zu diesem Auftrag ist hier kein Ergebnis abrufbar. Ob er ausgeführt wurde, zeigt nur die Bridge-App."),
+
+        // Measuring a saved file. It is no order, so nothing can be changed or blocked by it.
+        new(ErrorCode.MeasurementOff, ErrorPhase.Acceptance, OrderEffect.None, BlockScope.None, NextStep.AfterUserAction,
+            "Das Messen ist ausgeschaltet. Bitte in der Bridge-App einen Ordner wählen."),
+        new(ErrorCode.MeasurementBusy, ErrorPhase.Acceptance, OrderEffect.None, BlockScope.None, NextStep.NewRequest,
+            "Eine andere Messung läuft noch. Diese Messung wurde nicht begonnen."),
+        new(ErrorCode.PathNotAllowed, ErrorPhase.Preflight, OrderEffect.None, BlockScope.None, NextStep.CorrectedRequest,
+            "Dieser Pfad ist nicht erlaubt. Gemessen werden nur lokale WAV-Dateien im gewählten Ordner, ohne Verknüpfungen."),
+        new(ErrorCode.FileUnavailable, ErrorPhase.Preflight, OrderEffect.None, BlockScope.None, NextStep.AfterUserAction,
+            "Die Datei ist nicht lesbar.")
+        {
+            Reasons = [ErrorReason.NotFound, ErrorReason.InUse, ErrorReason.NotLocal, ErrorReason.ReadFailed],
+        },
+        new(ErrorCode.FileUnsupported, ErrorPhase.Execution, OrderEffect.None, BlockScope.None, NextStep.CorrectedRequest,
+            "Das Format dieser Datei wird nicht unterstützt.")
+        {
+            Reasons = [ErrorReason.Container, ErrorReason.Encoding, ErrorReason.SampleRate, ErrorReason.Channels, ErrorReason.Level],
+        },
+        new(ErrorCode.FileInvalid, ErrorPhase.Execution, OrderEffect.None, BlockScope.None, NextStep.CorrectedRequest,
+            "Die Datei ist beschädigt oder unvollständig."),
+        new(ErrorCode.MeasurementTimeout, ErrorPhase.Execution, OrderEffect.None, BlockScope.None, NextStep.NewRequest,
+            "Die Messung wurde nicht rechtzeitig fertig. Es gibt kein Ergebnis."),
     }.ToDictionary(entry => entry.Code);
 
     public static IReadOnlyCollection<ErrorEntry> All => Rows.Values;

@@ -17,6 +17,8 @@ public static class DeadlineTable
         new(DeadlineKind.Verification, TimeSpan.FromSeconds(10), LastCallReturned, "Rücklesen und Aufräumen sind beendet"),
         new(DeadlineKind.ClientBuffer, TimeSpan.FromSeconds(10), "Arbeitsbudget ist aufgebraucht", "Client-Frist läuft ab"),
         new(DeadlineKind.TotalStart, TimeSpan.FromSeconds(120), "Verbindungsvorgang beginnt", "WaveLab ist bereit gemeldet"),
+        new(DeadlineKind.MeasurementInBridge, TimeSpan.FromSeconds(45), "Bridge hat die Anfrage empfangen", "Ergebnis der Messung liegt vor"),
+        new(DeadlineKind.MeasurementInAdapter, TimeSpan.FromSeconds(50), "Adapter hat den Aufruf empfangen", "Adapter hat die Antwort gesendet"),
     }.ToDictionary(row => row.Kind);
 
     public static IReadOnlyCollection<DeadlineRow> All => Rows.Values;

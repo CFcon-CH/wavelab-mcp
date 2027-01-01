@@ -55,4 +55,16 @@ public sealed class ConnectionErrorsTests
     [Fact]
     public void AnAnswerToAnotherOrderProvesNothing() => Assert.Equal(new OrderFailed(Sent, ErrorCode.OutcomeUnknown),
         ConnectionErrors.AfterSend(Sent, new OrderFailed(Guid.Empty, ErrorCode.QueueFull)));
+
+    [Fact]
+    public void ALostMeasurementIsDisconnectedAndNeverUnknown()
+    {
+        var lost = new MeasurementFailed(Sent, new MeasurementFailure(ErrorCode.Disconnected, null));
+        var busy = new MeasurementFailure(ErrorCode.MeasurementBusy, null);
+        var answer = new MeasurementFailed(Sent, busy);
+
+        Assert.Equal(lost, ConnectionErrors.AfterMeasurementSend(Sent, null));
+        Assert.Equal(lost, ConnectionErrors.AfterMeasurementSend(Sent, new MeasurementFailed(Guid.Empty, busy)));
+        Assert.Same(answer, ConnectionErrors.AfterMeasurementSend(Sent, answer));
+    }
 }
