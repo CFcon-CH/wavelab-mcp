@@ -1,0 +1,126 @@
+using WaveLab.Mcp.Bridge.Diagnostics;
+using WaveLab.Mcp.Bridge.Dispatch;
+using WaveLab.Mcp.Contracts.Errors;
+using WaveLab.Mcp.Contracts.Ports;
+using WaveLab.Mcp.Contracts.States;
+using WaveLab.Mcp.Session.Journal;
+using WaveLab.Mcp.Session.Release;
+using WaveLab.Mcp.Session.Setup;
+using WaveLab.Mcp.Transport.Listener;
+
+namespace WaveLab.Mcp.Bridge.Composition;
+
+/// <summary>
+/// One running bridge. It starts with the constructor: ownership, journal, port. Without ownership neither the journal nor the
+/// port is touched. It stops in reverse order, so the next bridge never finds the journal still in use.
+/// </summary>
+public sealed class BridgeHost : IBridgeHost
+{
+    private readonly HostParts parts;
+    private readonly SessionJournal journal;
+    private readonly OrderQueue queue;
+    private readonly MessageDispatch dispatch;
+    private readonly SessionRelease release;
+    private readonly CancellationTokenSource stop = new();
+    private readonly Task<ErrorCode?> serving;
+
+    public BridgeHost(HostParts parts)
+    {
+        this.parts = parts;
+        var refusal = parts.Ownership.Acquire();
+        journal = new SessionJournal(parts.Ownership, parts.Folders, parts.Platform, parts.Clock, parts.Process);
+        var state = journal.FindBlock() == ErrorCode.PredecessorUnresolved ? SessionState.ReconciliationRequired : SessionState.Disconnected;
+        queue = new OrderQueue(journal, parts.Capabilities, parts.Permission, parts.Clock, state, journal.Generation);
+        dispatch = new MessageDispatch(queue, new BridgeDiagnostics(queue, journal, parts.Capabilities), parts.Clock);
+        release = new SessionRelease(journal, new CompletionCheck(journal, parts.Platform, parts.Activations), parts.Reconciliation);
+        serving = refusal is null ? ServeAsync() : Task.FromResult(refusal);
+    }
+
+    private bool Listening => !serving.IsCompleted;
+
+    public BridgeSnapshot Read()
+    {
+        // The queue knows whether the open entry of the journal is a running order or an unsettled one.
+        var status = queue.Read();
+        return new BridgeSnapshot(parts.Clock.GetUtcNow(), Listening, serving.IsCompletedSuccessfully ? serving.Result : null, status,
+            status.Block == BlockScope.Session ? journal.FindBlock() : null, dispatch.Connections, parts.Folders.TargetVersion,
+            BridgeListener.Port, queue.ReadView(), status.State == SessionState.ReconciliationRequired ? journal.ReadOpen() : [],
+            dispatch.LastFailure, OffersReading());
+    }
+
+    public async Task<BlockCheck> CheckBlockAsync()
+    {
+        if (queue.Read().State != SessionState.ReconciliationRequired)
+            return BlockCheck.NothingOpen;
+        var ended = await release.ProveExecutionEndedAsync().ConfigureAwait(false);
+        var compared = await release.ReconcileAsync(requestedInBridgeApp: true).ConfigureAwait(false);
+        // Both steps start a new generation. The queue keeps the block as long as the journal does.
+        queue.Observe(SessionState.Disconnected, journal.Generation);
+        return Describe(ended, compared);
+    }
+
+    public async Task<ReadSetup> AllowReadingAsync(IReadConfirmation confirmation)
+    {
+        var surroundings = new SurroundingsCheck(parts.ReadProcesses);
+        if (!OffersReading())
+            return new ReadSetup(SetupOutcome.NotAcquired, surroundings.Finding);
+        // Stays on the thread of the window, because the confirmation is a dialog.
+        var outcome = await new SessionSetup(parts.Ownership, parts.Folders, parts.Platform, parts.Clock)
+            .AllowReadingAsync(surroundings, confirmation).ConfigureAwait(false);
+        return new ReadSetup(outcome, surroundings.Finding);
+    }
+
+    public async Task StopAsync()
+    {
+        await queue.CloseAsync().ConfigureAwait(false);
+        // After the end there is nothing left to cancel, and a repeated stop finds the source disposed.
+        if (Listening)
+            await stop.CancelAsync().ConfigureAwait(false);
+        await ((Task)serving).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        stop.Dispose();
+    }
+
+    private bool OffersReading() => parts.ReadingUnlocked && parts.OnWindows && journal.FindBlock() == ErrorCode.InstallationUnproven;
+
+    /// <summary>Null after a stop. An exception means that the listener has failed.</summary>
+    private async Task<ErrorCode?> ServeAsync()
+    {
+        try
+        {
+            return await parts.Listen(new LentOwnership(parts.Ownership), dispatch.HandleAsync, dispatch.Reports, parts.Clock, stop.Token)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            journal.Dispose();
+            parts.Ownership.Dispose();
+        }
+    }
+
+    private static BlockCheck Describe(ReleaseOutcome ended, ReleaseOutcome compared)
+    {
+        if (ended == ReleaseOutcome.ProvenNotStored)
+            return BlockCheck.NotStored;
+        return compared switch
+        {
+            ReleaseOutcome.Stored => BlockCheck.Released,
+            ReleaseOutcome.ProvenNotStored => BlockCheck.NotStored,
+            ReleaseOutcome.NotAvailable => BlockCheck.ComparisonNotAvailable,
+            ReleaseOutcome.NotProven => BlockCheck.EffectNotProven,
+            _ => ended == ReleaseOutcome.NotProven ? BlockCheck.EndNotProven : BlockCheck.NotPossible,
+        };
+    }
+
+    /// <summary>The listener ends its ownership before the journal is closed. The host keeps the real one until then.</summary>
+    private sealed class LentOwnership(ISessionOwnership held) : ISessionOwnership
+    {
+        public bool IsHeld => held.IsHeld;
+
+        public ErrorCode? Acquire() => held.Acquire();
+
+        public void Dispose()
+        {
+            // Nothing to release here.
+        }
+    }
+}

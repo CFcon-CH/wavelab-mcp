@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Headless" />
+    <ProjectReference Include="../../src/App/WaveLabMcpBridge.csproj" />
+    <ProjectReference Include="../../src/Adapter/Adapter.csproj" />
+  </ItemGroup>
+</Project>
