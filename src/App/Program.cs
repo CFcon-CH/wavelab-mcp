@@ -24,16 +24,23 @@ internal static class Program
         if (args is [RemoveClientsSwitch, var report])
             return RemoveClients(new ClientSetup(ClientPlace.ForThisComputer()), report);
         using var mark = RunningMark.Hold();
-        // Reading stays locked: HostParts.ReadingUnlocked is not set here before the client has decided.
         var parts = HostParts.ForThisComputer();
         FolderChoice? folders = null;
         if (OperatingSystem.IsWindows())
         {
             folders = new FolderChoice(FolderChoice.FileForThisUser, LoudnessFileAccess.Choose);
-            parts = WithConnection(WithMeasuring(parts, folders));
+            parts = ForWindows(parts, folders);
         }
         return Run(new BridgeHost(parts), AppBuilderDesktopExtensions.UsePlatformDetect, args, folders);
     }
+
+    /// <summary>
+    /// The window offers the permission to read, because the client has accepted that a loss of proof and journal together stays
+    /// unnoticed. This was decided for Windows only. The permission alone reaches nothing, see <see cref="WithConnection"/>.
+    /// </summary>
+    [SupportedOSPlatform("windows")]
+    internal static HostParts ForWindows(HostParts parts, FolderChoice folders) =>
+        WithConnection(WithMeasuring(parts, folders)) with { ReadingUnlocked = true };
 
     /// <summary>File access and switch follow the same choice.</summary>
     [SupportedOSPlatform("windows")]

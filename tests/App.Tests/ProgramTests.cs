@@ -22,7 +22,7 @@ public sealed class ProgramTests(ITestOutputHelper report)
     {
         var parts = Program.WithConnection(new HostParts(null!, null!, null!, new ProcessIdentity(1, DateTimeOffset.UnixEpoch)));
         Assert.False(parts.ReadingUnlocked);
-        Assert.Equal(ErrorCode.ProfileMismatch, parts.Capabilities.Find("connect")!.Block);
+        ReadingPermissionTests.AssertOutOfReach(parts);
         Assert.False(parts.Permits!(CapabilityName.Connect));
         Assert.False(parts.Permits!(CapabilityName.CheckReady));
         var readiness = parts.ReadReadiness!()!;
@@ -34,7 +34,7 @@ public sealed class ProgramTests(ITestOutputHelper report)
     public async Task ClosingHidesTheWindowAndOnlyQuitEndsTheProgramAndTheBridge()
     {
         string[] observed = await RunAsync(ChildRoles.Headless, () => Task.CompletedTask);
-        Assert.Equal(["start visible", "measuring 0", .. Steps, "ended 1"], observed);
+        Assert.Equal(["start visible", "measuring 0", "reading False", .. Steps, "ended 1"], observed);
     }
 
     /// <summary>Program, bridge, port, proof of identity and adapter are the real ones. Nothing is set up on the runner.</summary>
@@ -47,7 +47,9 @@ public sealed class ProgramTests(ITestOutputHelper report)
             return;
         }
         string[] observed = await RunAsync(ChildRoles.Real, AskThroughTheAdapterAsync);
-        Assert.Equal(["start visible", OperatingSystem.IsWindows() ? "measuring 1" : "measuring 0", .. Steps, "ended 0"], observed);
+        // Offered only, nobody clicks it here.
+        string[] offers = OperatingSystem.IsWindows() ? ["measuring 1", "reading True"] : ["measuring 0", "reading False"];
+        Assert.Equal(["start visible", .. offers, .. Steps, "ended 0"], observed);
     }
 
     private async Task AskThroughTheAdapterAsync()
