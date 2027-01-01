@@ -122,7 +122,8 @@ public sealed class MeasuringTests(ITestOutputHelper report) : IDisposable
         Assert.InRange(Value("integrated_lufs"), -23.1, -22.9);
         Assert.InRange(Value("max_short_term_lufs"), -23.1, -22.9);
         Assert.InRange(Value("max_momentary_lufs"), -23.1, -22.9);
-        Assert.InRange(Value("loudness_range_lu"), 0, 0.1);
+        // Not zero: 1.5 s of silence are appended for the range. Of 46 windows the sixth lowest counts, it has 2 s of tone in 3 s.
+        Assert.Equal(10 * Math.Log10(3 / 2.0), Value("loudness_range_lu"), 0.01);
         Assert.InRange(Value("max_true_peak_dbtp"), -23.4, -22.8);
         Assert.Equal((Seconds * 1000, SampleRate, 2, "pcm16"), (data.GetProperty("duration_ms").GetInt32(),
             data.GetProperty("sample_rate_hz").GetInt32(), data.GetProperty("channels").GetInt32(), data.GetProperty("sample_format").GetString()));
