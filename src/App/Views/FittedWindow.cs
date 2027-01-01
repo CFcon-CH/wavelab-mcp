@@ -79,7 +79,7 @@ internal abstract class FittedWindow : Window
     private void EndDrag()
     {
         dragged = false;
-        if (DesktopScaling.Equals(atStart.Scaling) && ClientSize.Height > atStart.Height)
+        if (Math.Abs(DesktopScaling - atStart.Scaling) < 0.01 && ClientSize.Height > atStart.Height)
             MoveInside();
     }
 
