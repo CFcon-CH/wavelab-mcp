@@ -13,6 +13,7 @@ namespace WaveLab.Mcp.Windows.Tests.LoudnessAccess;
 public sealed class LoudnessFileAccessTests : IDisposable
 {
     private const uint SymbolicLinkTag = 0xA000000C;
+    private const int SharePort = 445;
     private static readonly MeasurementFailure Off = new(ErrorCode.MeasurementOff, null);
     private static readonly MeasurementFailure NotAllowed = new(ErrorCode.PathNotAllowed, null);
     private static readonly MeasurementFailure NotLocal = Unavailable(ErrorReason.NotLocal);
@@ -74,18 +75,16 @@ public sealed class LoudnessFileAccessTests : IDisposable
     [Fact]
     public void AFolderSwappedForALinkToAShareWhileOpeningIsRefusedWithoutContactToTheShare()
     {
-        // The administrative share of this machine, under an address that nothing else uses. Windows lists every connection to it,
-        // also for a while after its end.
-        IPAddress server = IPAddress.Parse("127.0.0.47");
-        string share = $@"\\{server}\{folders.Outside[0]}$\{folders.Outside[3..]}";
-        Assert.DoesNotContain(server, ContactedAddresses());
+        // The administrative share of this machine. Windows lists every connection to a share, also for a while after its end.
+        string share = $@"\\localhost\{folders.Outside[0]}$\{folders.Outside[3..]}";
+        Assert.Empty(ConnectionsToShares());
 
         AssertSwapRefused(() => Directory.CreateSymbolicLink(folders.Folder, share), SymbolicLinkTag);
-        Assert.DoesNotContain(server, ContactedAddresses());
+        Assert.Empty(ConnectionsToShares());
 
         // Control, only after the observation above has ended: following the same link is a contact, and it is seen.
         AssertFullPathReadsTheOtherFile();
-        Assert.Contains(server, ContactedAddresses());
+        Assert.NotEmpty(ConnectionsToShares());
     }
 
     [Fact]
@@ -317,8 +316,9 @@ public sealed class LoudnessFileAccessTests : IDisposable
     private void AssertFullPathReadsTheOtherFile() =>
         Assert.Equal(TestFolders.Secret, File.ReadAllBytes(folders.AudioFile));
 
-    private static IEnumerable<IPAddress> ContactedAddresses() =>
-        IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpConnections().Select(connection => connection.RemoteEndPoint.Address);
+    private static IEnumerable<IPEndPoint> ConnectionsToShares() =>
+        IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpConnections().Select(connection => connection.RemoteEndPoint)
+            .Where(server => server.Port == SharePort);
 
     private void AssertOff(ChosenFolder? chosen, string path, string? target = null)
     {
