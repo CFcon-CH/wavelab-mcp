@@ -2,7 +2,7 @@
 
 Abnahme der Bridge-App ohne WaveLab nach Issue 10, am 01.01.2027, Nachprüfung der Lesefreigabe in der Nacht zum 02.01.2027.
 
-**Ergebnis:** GB Windows ist bestanden, nur als Grundlage für reines Lesen unter Windows (S3 bis S7). Die Lesefreigabe ist im Produkt eingeschaltet und im Testrechner wie vorgesehen erteilt. Eine belegte Erstinstallation ist das nicht, Änderungen an WaveLab bleiben gesperrt. Auf `main` gibt es noch kein zugelassenes WaveLab-Profil, deshalb endet jede Verbindung mit `profile_mismatch`. Zwei Punkte sind nicht am Testrechner, sondern nur in den automatischen Tests belegt, echte Aufrufe von Claude und Codex stehen aus. Beides steht unter „Offen“. Zwei Fehler wurden gefunden und behoben.
+**Ergebnis:** Der Punkt Lesefreigabe ist für reines Lesen unter Windows (S3 bis S7) erfüllt, die Abnahme GB Windows nach Issue 10 bleibt offen. Die Lesefreigabe ist im Produkt eingeschaltet und im Testrechner wie vorgesehen erteilt. Eine belegte Erstinstallation ist das nicht, Änderungen an WaveLab bleiben gesperrt. Auf `main` gibt es noch kein zugelassenes WaveLab-Profil, deshalb endet ein gültiger Aufruf von `connect` nach der Lesefreigabe mit `profile_mismatch`. Status und Diagnose über den Adapter sind davon nicht betroffen. Zwei Punkte sind nicht vollständig am Testrechner, sondern nur in den automatischen Tests belegt, echte Aufrufe von Claude und Codex stehen aus. Beides steht unter „Offen“. Zwei Fehler wurden gefunden und behoben.
 
 ## Stand und Testort
 
