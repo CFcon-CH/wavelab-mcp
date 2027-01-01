@@ -92,7 +92,7 @@ public sealed class S3ProbeTests
     public async Task ABlockedRealActivationReachesTheDeadlineWithoutAnotherCall()
     {
         await using var fixture = new Fixture();
-        var child = fixture.Start(mode: ProbeMode.Blocked);
+        var child = fixture.Start(mode: ProbeMode.Gated);
         // The registered fixture is deliberately absent from the injected preflight snapshot.
         var system = fixture.Operations() with { Census = () => [] };
         var deadline = new ProbeDeadline(TimeSpan.FromSeconds(3));
@@ -101,6 +101,7 @@ public sealed class S3ProbeTests
         Assert.Equal("deadline_outcome_unknown", result.Status);
         Assert.Equal("factory-entered", await child.StandardOutput.ReadLineAsync().WaitAsync(Watchdog));
         Assert.False(child.HasExited);
+        Assert.Empty(await fixture.EndFirstAsync());
     }
 
     private static ProbeSystem NoEffects(Candidate[] candidates) => new(() => candidates,
@@ -111,6 +112,7 @@ public sealed class S3ProbeTests
     {
         private readonly List<Process> children = [];
         private readonly Guid id = Guid.NewGuid();
+        private bool firstInputClosed;
 
         public Fixture()
         {
@@ -142,6 +144,7 @@ public sealed class S3ProbeTests
         public async Task<string[]> EndFirstAsync()
         {
             First.StandardInput.Close();
+            firstInputClosed = true;
             var output = await First.StandardOutput.ReadToEndAsync().WaitAsync(Watchdog);
             await First.WaitForExitAsync().WaitAsync(Watchdog);
             return output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
@@ -153,14 +156,30 @@ public sealed class S3ProbeTests
             {
                 foreach (var child in children)
                 {
-                    child.StandardInput.Close();
-                    await child.WaitForExitAsync().WaitAsync(Watchdog);
-                    child.Dispose();
+                    using (child)
+                    {
+                        if (!firstInputClosed || child != First)
+                            child.StandardInput.Close();
+                        await child.WaitForExitAsync().WaitAsync(Watchdog);
+                    }
                 }
             }
             finally
             {
-                File.Delete(Path);
+                // The hosted runner can report exit before the image file is released.
+                // Retry only removal of our own disposable fixture file, not any test command.
+                for (int attempt = 0; ; attempt++)
+                {
+                    try
+                    {
+                        File.Delete(Path);
+                        break;
+                    }
+                    catch (Exception error) when (attempt < 20 && error is UnauthorizedAccessException or IOException)
+                    {
+                        await Task.Delay(100);
+                    }
+                }
             }
         }
     }

@@ -7,6 +7,11 @@ namespace WaveLab.Mcp.Windows.Tests.ComTestObject;
 
 internal static class ComProbe
 {
+    private static readonly TaskCompletionSource GatedActivation = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    internal static void WaitForGate() => GatedActivation.Task.Wait(TimeSpan.FromSeconds(15));
+    internal static void OpenGate() => GatedActivation.TrySetResult();
+
     public const string DispatchId = "00020400-0000-0000-C000-000000000046";
     public const string FactoryId = "00000001-0000-0000-C000-000000000046";
     private const uint LocalServer = 4;
@@ -90,6 +95,11 @@ public sealed class ProbeFactory : IProbeFactory
         Console.Out.Flush();
         if (mode == ProbeMode.Blocked)
             Thread.Sleep(Timeout.Infinite); // Only the disposable test process may be ended.
+        if (mode == ProbeMode.Gated)
+        {
+            ComProbe.WaitForGate();
+            return ProbeSession.Unclassified;
+        }
         if (mode == ProbeMode.Denied)
             return PlatformErrors.AccessDenied;
         if (mode == ProbeMode.Unknown)
@@ -180,6 +190,7 @@ public enum ProbeMode
     NotReady,
     IntegerReady,
     InvokeDenied,
+    Gated,
 }
 
 internal sealed class ProbeSession(nint instance, Action<string> report) : IComSession

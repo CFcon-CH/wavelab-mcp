@@ -37,6 +37,8 @@ internal static class ChildRoles
                 return 1;
             // EOF lets the server exit if the test fails before the deliberate kill.
             Console.In.ReadLine();
+            if (mode == ProbeMode.Gated)
+                ComProbe.OpenGate();
             return ComProbe.Revoke(cookie) < 0 ? 1 : 0;
         }
         finally
