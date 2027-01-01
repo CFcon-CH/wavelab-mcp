@@ -34,18 +34,9 @@ internal sealed class OrderDispatch(IJournal journal, IDispatchPermission permis
         if (!proven)
             blockAdmission();
         var finding = intent with { Evidence = new OrderEvidence(false, proven), Error = error };
-        ErrorCode? publicationError;
-        try
-        {
-            publicationError = journal.Publish(finding);
-            if (publicationError is null && proven)
-                publicationError = journal.Publish(finding with { Evidence = new OrderEvidence(true, true) });
-        }
-        catch (Exception)
-        {
-            // A thrown publication cannot prove the outcome and must not strand the active order.
-            publicationError = ErrorCode.OutcomeUnknown;
-        }
+        var publicationError = PublishOrUnknown(journal, finding);
+        if (publicationError is null && proven)
+            publicationError = PublishOrUnknown(journal, finding with { Evidence = new OrderEvidence(true, true) });
 
         return publicationError switch
         {
@@ -53,6 +44,19 @@ internal sealed class OrderDispatch(IJournal journal, IDispatchPermission permis
             null => new DispatchResult(answer, error, !proven),
             _ => new DispatchResult(new OrderFailed(item.CorrelationId, ErrorCode.OutcomeUnknown), ErrorCode.OutcomeUnknown, true),
         };
+
+        static ErrorCode? PublishOrUnknown(IJournal target, JournalEntry entry)
+        {
+            try
+            {
+                return target.Publish(entry);
+            }
+            catch (Exception)
+            {
+                // A thrown publication cannot prove the outcome and must not strand the active order.
+                return ErrorCode.OutcomeUnknown;
+            }
+        }
     }
 }
 
