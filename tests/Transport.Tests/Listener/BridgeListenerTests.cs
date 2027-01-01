@@ -377,11 +377,13 @@ public sealed class BridgeListenerTests
         Assert.Equal(2, attempts);
     }
 
-    [Fact]
-    public async Task AnInvalidListeningSocketIsNotRetried()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnInvalidListeningSocketIsNotRetried(bool stopping)
     {
         SocketException error = await Assert.ThrowsAsync<SocketException>(async () => await ObserveAccept(_ =>
-            ValueTask.FromException<Socket>(new SocketException((int)SocketError.NotSocket))));
+            ValueTask.FromException<Socket>(new SocketException((int)SocketError.NotSocket)), new CancellationToken(stopping)));
         Assert.Equal(SocketError.NotSocket, error.SocketErrorCode);
     }
 
