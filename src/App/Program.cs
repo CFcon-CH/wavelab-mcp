@@ -31,6 +31,14 @@ internal static class Program
         return Run(new BridgeHost(parts), AppBuilderDesktopExtensions.UsePlatformDetect, args);
     }
 
+    /// <summary>File access and switch follow the same choice.</summary>
+    [SupportedOSPlatform("windows")]
+    internal static HostParts WithMeasuring(HostParts parts, FolderChoice folders) =>
+        parts with { AudioFiles = new LoudnessFileAccess(folders), Measuring = folders };
+
+    internal static HostParts WithConnection(HostParts parts, ConnectionProfile profile, Func<IPlatformAccess>? platform) =>
+        ConnectionTools.RegisterDeferred(parts, profile.Block, platform, profile.VerifyProcess);
+
     [SupportedOSPlatform("windows")]
     private static int RunWindows(HostParts parts, string[] args)
     {
@@ -41,14 +49,6 @@ internal static class Program
         parts = WithConnection(parts, connection.Profile, connection.Platform);
         return Run(new BridgeHost(parts), AppBuilderDesktopExtensions.UsePlatformDetect, args, folders);
     }
-
-    /// <summary>File access and switch follow the same choice.</summary>
-    [SupportedOSPlatform("windows")]
-    internal static HostParts WithMeasuring(HostParts parts, FolderChoice folders) =>
-        parts with { AudioFiles = new LoudnessFileAccess(folders), Measuring = folders };
-
-    internal static HostParts WithConnection(HostParts parts, ConnectionProfile profile, Func<IPlatformAccess>? platform) =>
-        ConnectionTools.RegisterDeferred(parts, profile.Block, platform, profile.VerifyProcess);
 
     /// <summary>The bridge runs exactly as long as the user interface, whatever ends it.</summary>
     /// <param name="folders">Null: this computer cannot measure, and the window does not mention it.</param>
