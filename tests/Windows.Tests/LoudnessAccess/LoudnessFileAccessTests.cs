@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.NetworkInformation;
 using WaveLab.Mcp.Contracts.Errors;
 using WaveLab.Mcp.Contracts.Ports;
 using WaveLab.Mcp.Windows.LoudnessAccess;
@@ -63,16 +65,27 @@ public sealed class LoudnessFileAccessTests : IDisposable
     }
 
     [Fact]
-    public void AFolderSwappedForAJunctionWhileOpeningIsRefused() =>
+    public void AFolderSwappedForAJunctionWhileOpeningIsRefused()
+    {
         AssertSwapRefused(() => folders.Junction(folders.Folder, folders.Outside));
+        AssertFullPathReadsTheOtherFile();
+    }
 
     [Fact]
-    public void AFolderSwappedForALinkToAShareWhileOpeningIsRefused()
+    public void AFolderSwappedForALinkToAShareWhileOpeningIsRefusedWithoutContactToTheShare()
     {
-        // The administrative share of this machine. It answers, so following the link would have worked.
-        string share = $@"\\localhost\{folders.Outside[0]}$\{folders.Outside[3..]}";
+        // The administrative share of this machine, under an address that nothing else uses. Windows lists every connection to it,
+        // also for a while after its end.
+        IPAddress server = IPAddress.Parse("127.0.0.47");
+        string share = $@"\\{server}\{folders.Outside[0]}$\{folders.Outside[3..]}";
+        Assert.DoesNotContain(server, ContactedAddresses());
 
         AssertSwapRefused(() => Directory.CreateSymbolicLink(folders.Folder, share), SymbolicLinkTag);
+        Assert.DoesNotContain(server, ContactedAddresses());
+
+        // Control, only after the observation above has ended: following the same link is a contact, and it is seen.
+        AssertFullPathReadsTheOtherFile();
+        Assert.Contains(server, ContactedAddresses());
     }
 
     [Fact]
@@ -298,9 +311,14 @@ public sealed class LoudnessFileAccessTests : IDisposable
         // The link itself was opened and described, never its target, and the file behind it was not asked for.
         Assert.Equal(TestFolders.FolderName, files.Opened[^1]);
         Assert.Equal(tag ?? 0xA0000003, seen);
-        // Control: a second way over the full path would have read the other file.
-        Assert.Equal(TestFolders.Secret, File.ReadAllBytes(folders.AudioFile));
     }
+
+    /// <summary>Control: a second way over the full path would have read the other file.</summary>
+    private void AssertFullPathReadsTheOtherFile() =>
+        Assert.Equal(TestFolders.Secret, File.ReadAllBytes(folders.AudioFile));
+
+    private static IEnumerable<IPAddress> ContactedAddresses() =>
+        IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpConnections().Select(connection => connection.RemoteEndPoint.Address);
 
     private void AssertOff(ChosenFolder? chosen, string path, string? target = null)
     {
