@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using ModelContextProtocol.Server;
 using WaveLab.Mcp.Adapter.Host;
+using WaveLab.Mcp.Adapter.Tools;
 using WaveLab.Mcp.Transport.Client;
 using Xunit.Abstractions;
 
@@ -22,6 +23,7 @@ internal sealed class TestClient : IAsyncDisposable
     private readonly CancellationTokenSource limit = new(TimeSpan.FromSeconds(60));
     private string? version;
     private int lastId;
+    private int returned;
     private bool ended;
 
     private TestClient(Stream input, Stream output, Func<Task> end)
@@ -34,16 +36,23 @@ internal sealed class TestClient : IAsyncDisposable
     /// <summary>Everything the adapter has written, line by line.</summary>
     public List<string> Output { get; } = [];
 
+    /// <summary>Messages without an id that arrived so far.</summary>
+    public List<JsonElement> Notifications { get; } = [];
+
+    /// <summary>Whether the adapter has announced in the handshake that it reports changes of the list.</summary>
+    public bool AnnouncesChanges { get; private set; }
+
     public StringWriter Errors { get; private init; } = new();
 
     public static TestClient Start(BridgeClient bridge) => Start(bridge.ConnectOnceAsync);
 
-    public static TestClient Start(Func<CancellationToken, Task<(ClientConnection?, Contracts.Errors.ConnectionFailure?)>> connect)
+    public static TestClient Start(Func<CancellationToken, Task<(ClientConnection?, Contracts.Errors.ConnectionFailure?)>> connect,
+        ToolList? tools = null)
     {
         var toAdapter = new Pipe();
         var fromAdapter = new Pipe();
         var errors = new StringWriter();
-        Task running = ServeAsync(connect, toAdapter.Reader.AsStream(), fromAdapter.Writer.AsStream(), errors);
+        Task running = ServeAsync(connect, tools ?? ToolList.Product, toAdapter.Reader.AsStream(), fromAdapter.Writer.AsStream(), errors);
         return new TestClient(toAdapter.Writer.AsStream(), fromAdapter.Reader.AsStream(), () => running) { Errors = errors };
     }
 
@@ -82,7 +91,7 @@ internal sealed class TestClient : IAsyncDisposable
             ["clientInfo"] = new JsonObject { ["name"] = "test", ["version"] = "1" },
         });
         await SendAsync("""{"jsonrpc":"2.0","method":"notifications/initialized"}""");
-        Assert.False(reply.GetProperty("result").GetProperty("capabilities").GetProperty("tools").TryGetProperty("listChanged", out _));
+        AnnouncesChanges = reply.GetProperty("result").GetProperty("capabilities").GetProperty("tools").TryGetProperty("listChanged", out _);
         return version = reply.GetProperty("result").GetProperty("protocolVersion").GetString()!;
     }
 
@@ -94,7 +103,26 @@ internal sealed class TestClient : IAsyncDisposable
         return RequestAsync("tools/call", parameters);
     }
 
+    /// <summary>Waits for a notification that has not been returned before.</summary>
+    public async Task<JsonElement> NextNotificationAsync()
+    {
+        while (Notifications.Count == returned)
+            Assert.True((await ReadAsync()).TryGetProperty("method", out _));
+        return Notifications[returned++];
+    }
+
     public async Task<JsonElement> RequestAsync(string method, JsonObject? parameters = null)
+    {
+        int id = await RequestWithoutReplyAsync(method, parameters);
+        var reply = await ReadAsync();
+        while (reply.TryGetProperty("method", out _))
+            reply = await ReadAsync();
+        Assert.Equal(id, reply.GetProperty("id").GetInt32());
+        return reply;
+    }
+
+    /// <returns>The id of the request.</returns>
+    public async Task<int> RequestWithoutReplyAsync(string method, JsonObject? parameters = null)
     {
         int id = ++lastId;
         if (version == Modern)
@@ -110,9 +138,7 @@ internal sealed class TestClient : IAsyncDisposable
         if (parameters is not null)
             request["params"] = parameters;
         await SendAsync(request.ToJsonString());
-        var reply = await ReadAsync();
-        Assert.Equal(id, reply.GetProperty("id").GetInt32());
-        return reply;
+        return id;
     }
 
     public Task SendAsync(string line)
@@ -135,7 +161,10 @@ internal sealed class TestClient : IAsyncDisposable
         dialog.Add($"STDOUT {line}");
         var message = JsonSerializer.Deserialize<JsonElement>(line);
         Assert.Equal("2.0", message.GetProperty("jsonrpc").GetString());
-        Assert.True(message.TryGetProperty("result", out _) ^ message.TryGetProperty("error", out _));
+        if (message.TryGetProperty("method", out _))
+            Notifications.Add(message);
+        else
+            Assert.True(message.TryGetProperty("result", out _) ^ message.TryGetProperty("error", out _));
         return message;
     }
 
@@ -158,10 +187,10 @@ internal sealed class TestClient : IAsyncDisposable
     }
 
     private static async Task ServeAsync(Func<CancellationToken, Task<(ClientConnection?, Contracts.Errors.ConnectionFailure?)>> connect,
-        Stream input, Stream output, StringWriter errors)
+        ToolList tools, Stream input, Stream output, StringWriter errors)
     {
         await using var link = new BridgeLink(connect, TimeProvider.System, new ErrorLog(TextWriter.Synchronized(errors)));
         await using var transport = new StreamServerTransport(input, output);
-        await AdapterServer.RunAsync(transport, link);
+        await AdapterServer.RunAsync(transport, link, tools);
     }
 }

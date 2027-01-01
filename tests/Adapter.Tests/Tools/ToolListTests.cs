@@ -23,6 +23,12 @@ public sealed class ToolListTests
         var tools = (await client.RequestAsync("tools/list")).GetProperty("result").GetProperty("tools").EnumerateArray().ToArray();
 
         Assert.Equal(["wavelab_status", "diagnostics"], tools.Select(tool => tool.GetProperty("name").GetString()));
+        // A list that cannot change promises no message about it.
+        var capabilities = version == TestClient.Modern
+            ? (await client.RequestAsync("server/discover")).GetProperty("result").GetProperty("capabilities").GetProperty("tools")
+            : default;
+        Assert.False(client.AnnouncesChanges);
+        Assert.False(version == TestClient.Modern && capabilities.TryGetProperty("listChanged", out _));
         Assert.All(tools, tool =>
         {
             var input = tool.GetProperty("inputSchema");
