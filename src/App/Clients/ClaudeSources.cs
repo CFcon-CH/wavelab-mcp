@@ -17,18 +17,9 @@ internal sealed class ClaudeSources(string settings, string adapter)
     /// <summary>The first source that is taken or unclear. Null: WaveLab is in none of them.</summary>
     public SourceFinding? Look()
     {
-        string[] folders = [];
-        return Ask(settings, LookAtSettings)
+        var folders = new List<string>();
+        return Ask(settings, () => SettingsHold(folders))
             ?? folders.Select(folder => Ask(Path.Combine(folder, ".mcp.json"), () => ProjectFileHolds(folder))).FirstOrDefault(found => found is not null);
-
-        bool LookAtSettings()
-        {
-            if (Read(settings) is not { } user)
-                return false;
-            JsonProperty[] projects = user.TryGetProperty("projects", out var known) ? [.. known.EnumerateObject()] : [];
-            folders = [.. projects.Select(project => project.Name)];
-            return Holds(user) || projects.Any(project => Holds(project.Value));
-        }
     }
 
     /// <summary>Null if the file does not exist. Everything that is not plain JSON without repeated names is an error.</summary>
@@ -64,6 +55,16 @@ internal sealed class ClaudeSources(string settings, string adapter)
         }
     }
 
+    /// <param name="folders">Gets the folder of every known project.</param>
+    private bool SettingsHold(List<string> folders)
+    {
+        if (Read(settings) is not { } user)
+            return false;
+        JsonProperty[] projects = user.TryGetProperty("projects", out var known) ? [.. known.EnumerateObject()] : [];
+        folders.AddRange(projects.Select(project => project.Name));
+        return Holds(user) || projects.Any(project => Holds(project.Value));
+    }
+
     private bool ProjectFileHolds(string folder)
     {
         // A drive that is not there says nothing about the file on it.
@@ -73,8 +74,10 @@ internal sealed class ClaudeSources(string settings, string adapter)
     }
 
     private bool Holds(JsonElement section) => section.TryGetProperty("mcpServers", out var servers)
-        && servers.EnumerateObject().Any(server =>
-            server.Name.Equals(Client.Entry, StringComparison.OrdinalIgnoreCase) || Starts(server.Value, adapter));
+        && servers.EnumerateObject().Any(IsWaveLab);
+
+    private bool IsWaveLab(JsonProperty server) =>
+        server.Name.Equals(Client.Entry, StringComparison.OrdinalIgnoreCase) || Starts(server.Value, adapter);
 
     private static string? Plain(string? path) => path?.Replace('\\', '/');
 }
