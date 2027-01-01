@@ -4,10 +4,11 @@ using ModelContextProtocol.Client;
 using WaveLab.Mcp.App.Clients;
 using WaveLab.Mcp.Bridge.Composition;
 using WaveLab.Mcp.Contracts.BuildInfo;
-using WaveLab.Mcp.Contracts.Errors;
 using WaveLab.Mcp.Contracts.Messages;
+using WaveLab.Mcp.Contracts.Ports;
 using WaveLab.Mcp.Contracts.States;
 using Xunit.Abstractions;
+using ErrorCode = WaveLab.Mcp.Contracts.Errors.ErrorCode;
 
 namespace WaveLab.Mcp.App.Tests;
 
@@ -19,7 +20,7 @@ public sealed class ProgramTests(ITestOutputHelper report)
     [Fact]
     public void ProductConnectionCompositionRegistersAnUnqualifiedBindingWithoutUnlockingReading()
     {
-        var parts = Program.WithConnection(new HostParts(null!, null!, null!, default));
+        var parts = Program.WithConnection(new HostParts(null!, null!, null!, new ProcessIdentity(1, DateTimeOffset.UnixEpoch)));
         Assert.False(parts.ReadingUnlocked);
         Assert.Equal(ErrorCode.ProfileMismatch, parts.Capabilities.Find("connect")!.Block);
         Assert.False(parts.Permits!(CapabilityName.Connect));

@@ -6,6 +6,17 @@ namespace WaveLab.Mcp.Adapter.Tests.Tools;
 
 public sealed class ToolListTests
 {
+    [Fact]
+    public void StartPermissionMustBeABooleanRatherThanATextOrAnImplicitDefault()
+    {
+        var connect = ToolList.Product.Find("connect")!;
+        Assert.False(connect.TryRead(null, out _));
+        Assert.False(connect.TryRead(new Dictionary<string, JsonElement> { ["allow_start"] = JsonSerializer.SerializeToElement("true") }, out _));
+        Assert.False(connect.TryRead(new Dictionary<string, JsonElement> { ["other"] = JsonSerializer.SerializeToElement(true) }, out _));
+        Assert.True(connect.TryRead(new Dictionary<string, JsonElement> { ["allow_start"] = JsonSerializer.SerializeToElement(false) }, out string? value));
+        Assert.Equal("false", value);
+    }
+
     [Theory]
     [InlineData("2025-06-18", true)]
     [InlineData("2025-06-18", false)]

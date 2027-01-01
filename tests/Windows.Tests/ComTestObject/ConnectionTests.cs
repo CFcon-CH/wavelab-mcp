@@ -89,14 +89,12 @@ public sealed class ConnectionTests
                 Assert.Equal(error, final.GetProperty("block").GetString());
                 Assert.Equal(error is null, final.GetProperty("version_verified").GetBoolean());
                 Assert.Equal(error is null ? Version.ToString() : null, final.GetProperty("wavelab_version").GetString());
+                while (host.Read().Queue.Running is not null)
+                    await Task.Delay(20, token);
                 if (error is null)
                     await RefusedAsync(client, "start_forbidden", token);
                 else
-                {
-                    while (host.Read().Queue.Running is not null)
-                        await Task.Delay(20, token);
                     Assert.Equal(BlockScope.Session, host.Read().Status.Block);
-                }
                 Assert.Equal(1, Volatile.Read(ref opens));
             }, timeout.Token);
         }

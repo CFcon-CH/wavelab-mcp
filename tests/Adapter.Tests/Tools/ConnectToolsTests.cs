@@ -1,10 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using WaveLab.Mcp.Adapter.Host;
 using WaveLab.Mcp.Adapter.Tests.Host;
 using WaveLab.Mcp.Adapter.Tools;
-using WaveLab.Mcp.Contracts.Errors;
 using WaveLab.Mcp.Contracts.Messages;
-using WaveLab.Mcp.Contracts.Ports;
 using WaveLab.Mcp.Contracts.States;
 
 namespace WaveLab.Mcp.Adapter.Tests.Tools;
@@ -79,5 +78,37 @@ public sealed class ConnectToolsTests
         Assert.Equal(version is not null, finding.GetProperty("version_verified").GetBoolean());
         Assert.Equal("check_ready", finding.GetProperty("capabilities")[0].GetString());
         Assert.All(bridge.Received, message => Assert.IsType<DiagnosticsRequest>(message));
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task NoReadinessAnswerWithoutBothAnObservationAndARelease(bool hasObservation, bool released)
+    {
+        await using var bridge = new TestBridge();
+        bridge.Answer = message => TestBridge.Encode(new DiagnosticsReport(((DiagnosticsRequest)message).CorrelationId, null,
+            [new(CapabilityName.Connect, null, true), new(CapabilityName.CheckReady, null, released)])
+        {
+            Readiness = hasObservation ? new ReadinessFinding(SessionState.Disconnected, DateTimeOffset.UtcNow, null) : null,
+        });
+        await using var client = TestClient.Start(bridge.CreateClient().ConnectOnceAsync, ToolList.Product);
+        await client.NegotiateAsync("2025-11-25");
+        var result = (await client.CallAsync("check_ready")).GetProperty("result");
+        Assert.True(result.GetProperty("isError").GetBoolean());
+        Assert.StartsWith("not_ready:", result.GetProperty("content")[0].GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public async Task ConnectionLossAndExpiryLeaveNoReadinessResult()
+    {
+        using var output = new StringWriter();
+        await using var link = new BridgeLink(TestBridge.CreateLonelyClient().ConnectOnceAsync, TimeProvider.System, new ErrorLog(output));
+        var connect = ToolList.Product.Find("connect")!;
+        var read = ToolList.Product.Find("check_ready")!;
+        var ended = new CancellationToken(true);
+        Assert.Equal(true, (await connect.Call(link, "true", ended)).IsError);
+        Assert.Equal(true, (await read.Call(link, null, ended)).IsError);
+        Assert.Equal(true, (await connect.Call(link, "true", CancellationToken.None)).IsError);
+        Assert.Equal(true, (await read.Call(link, null, CancellationToken.None)).IsError);
     }
 }
