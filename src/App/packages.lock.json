@@ -302,6 +302,12 @@
           "Contracts": "[1.0.0, )"
         }
       },
+      "windows": {
+        "type": "Project",
+        "dependencies": {
+          "Contracts": "[1.0.0, )"
+        }
+      },
       "Avalonia": {
         "type": "CentralTransitive",
         "requested": "[12.2.2, 12.2.2]",

@@ -8,5 +8,6 @@
     <PackageReference Include="Avalonia.Themes.Fluent" />
     <PackageReference Include="ModelContextProtocol" />
     <ProjectReference Include="../Bridge/Bridge.csproj" />
+    <ProjectReference Include="../Windows/Windows.csproj" />
   </ItemGroup>
 </Project>
