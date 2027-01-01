@@ -29,11 +29,8 @@ internal static class ComProbe
 
     public static int Revoke(uint cookie) => Export<RevokeCall>("CoRevokeClassObject")(cookie);
 
-    public static int Find(in Guid clsid, out nint factory) =>
-        Export<FindCall>("CoGetClassObject")(clsid, LocalServer, 0, new Guid(FactoryId), out factory);
-
-    public static int Create(nint factory, out nint instance) =>
-        Method<CreateCall>(factory, 3)(factory, 0, new Guid(DispatchId), out instance);
+    public static int Create(in Guid clsid, out nint instance) =>
+        Export<CreateCall>("CoCreateInstance")(clsid, 0, LocalServer, new Guid(DispatchId), out instance);
 
     public static int Ping(nint instance)
     {
@@ -56,9 +53,7 @@ internal static class ComProbe
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate int RevokeCall(uint cookie);
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
-    private delegate int FindCall(in Guid clsid, uint context, nint reserved, in Guid iid, out nint factory);
-    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
-    private delegate int CreateCall(nint self, nint outer, in Guid iid, out nint instance);
+    private delegate int CreateCall(in Guid clsid, nint outer, uint context, in Guid iid, out nint instance);
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate int InvokeCall(nint self, int member, in Guid iid, uint locale, ushort flags, ref DISPPARAMS arguments,
         nint result, nint exception, nint argumentError);
