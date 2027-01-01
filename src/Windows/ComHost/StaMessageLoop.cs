@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.Marshalling;
+using Microsoft.Win32.SafeHandles;
 
 namespace WaveLab.Mcp.Windows.ComHost;
 
@@ -17,20 +19,30 @@ internal static class StaMessageLoop
 
     internal static void Run(AutoResetEvent work, Func<bool> runOne)
     {
-        // The owner disposes the event only after this loop exits.
-        nint handle = work.SafeWaitHandle.DangerousGetHandle();
-        while (WaitAndDispatch(handle, runOne))
+        while (WaitAndDispatch(work.SafeWaitHandle, runOne))
         {
         }
     }
 
-    internal static bool WaitAndDispatch(nint handle, Func<bool> runOne) =>
-        Wait(1, handle, uint.MaxValue, AllInput, InputAvailable) switch
+    internal static bool WaitAndDispatch(SafeWaitHandle handle, Func<bool> runOne)
+    {
+        // The native API takes a pointer to an array, not a single SafeHandle value.
+        var lease = new SafeHandleMarshaller<SafeWaitHandle>.ManagedToUnmanagedIn();
+        lease.FromManaged(handle);
+        try
         {
-            0 => runOne(),
-            1 => DispatchOne(),
-            _ => throw new Win32Exception(Marshal.GetLastPInvokeError()),
-        };
+            return Wait(1, lease.ToUnmanaged(), uint.MaxValue, AllInput, InputAvailable) switch
+            {
+                0 => runOne(),
+                1 => DispatchOne(),
+                _ => throw new Win32Exception(Marshal.GetLastPInvokeError()),
+            };
+        }
+        finally
+        {
+            lease.Free();
+        }
+    }
 
     internal static bool DispatchOne()
     {

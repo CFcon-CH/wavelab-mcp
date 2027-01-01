@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using WaveLab.Mcp.Contracts.Errors;
 using WaveLab.Mcp.Contracts.Ports;
 using WaveLab.Mcp.Contracts.States;
@@ -24,13 +25,11 @@ public sealed class StaComHostTests
             opener = Environment.CurrentManagedThreadId;
             return session;
         }, new ManualTimeProvider(), Limit);
-        IPlatformAccess access = host;
-
-        Assert.False((await access.CheckReadyAsync().WaitAsync(Watchdog)).Value);
+        Assert.False((await host.CheckReadyAsync().WaitAsync(Watchdog)).Value);
         var order = new Order(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 1, "fixture", EffectClass.None, default);
-        Assert.Equal(ErrorCode.NotDispatched, (await access.ExecuteAsync(order).WaitAsync(Watchdog)).Error);
-        Assert.Null((await access.ActivateAsync().WaitAsync(Watchdog)).Error);
-        Assert.True((await access.CheckReadyAsync().WaitAsync(Watchdog)).Value);
+        Assert.Equal(ErrorCode.NotDispatched, (await host.ExecuteAsync(order).WaitAsync(Watchdog)).Error);
+        Assert.Null((await host.ActivateAsync().WaitAsync(Watchdog)).Error);
+        Assert.True((await host.CheckReadyAsync().WaitAsync(Watchdog)).Value);
         host.Dispose();
         await host.Completion.WaitAsync(Watchdog);
 
@@ -179,10 +178,11 @@ public sealed class StaComHostTests
             try
             {
                 using var unsignalled = new AutoResetEvent(false);
-                nint handle = unsignalled.SafeWaitHandle.DangerousGetHandle();
+                var handle = unsignalled.SafeWaitHandle;
                 Assert.True(StaMessageLoop.DispatchOne());
                 // Use a non-null invalid handle before posting anything to this private queue.
-                Assert.Throws<Win32Exception>(() => StaMessageLoop.WaitAndDispatch(0x7FFFFFFC, UnexpectedWork));
+                using var invalid = new SafeWaitHandle(0x7FFFFFFC, ownsHandle: false);
+                Assert.Throws<Win32Exception>(() => StaMessageLoop.WaitAndDispatch(invalid, UnexpectedWork));
                 Assert.NotEqual(0, QueueNative.PostThread(QueueNative.ThreadId(), 0, 0, 0)); // WM_NULL
                 Assert.True(StaMessageLoop.WaitAndDispatch(handle, UnexpectedWork));
                 QueueNative.PostQuit(0);
