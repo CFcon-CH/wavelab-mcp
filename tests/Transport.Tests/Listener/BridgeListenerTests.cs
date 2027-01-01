@@ -385,9 +385,38 @@ public sealed class BridgeListenerTests
         Assert.Equal(SocketError.NotSocket, error.SocketErrorCode);
     }
 
-    private static ValueTask<Socket> ObserveAccept(Func<CancellationToken, ValueTask<Socket>> accept) =>
+    [Fact]
+    public async Task AnAcceptAbortedByTheStopCountsAsCancelled()
+    {
+        using var stop = new CancellationTokenSource();
+        int attempts = 0;
+        ValueTask<Socket> Accept(CancellationToken _)
+        {
+            if (++attempts > 1)
+                throw new InvalidOperationException("Unexpected retry");
+            stop.Cancel();
+            return ValueTask.FromException<Socket>(new SocketException((int)SocketError.OperationAborted));
+        }
+        var cancelled = await Assert.ThrowsAsync<OperationCanceledException>(async () => await ObserveAccept(Accept, stop.Token));
+        Assert.Equal(stop.Token, cancelled.CancellationToken);
+        Assert.Equal(1, attempts);
+    }
+
+    [Fact]
+    public async Task AnAcceptAbortedWithoutAStopIsReportedAndNotRetried()
+    {
+        using var stop = new CancellationTokenSource();
+        int attempts = 0;
+        ValueTask<Socket> Accept(CancellationToken _) => ValueTask.FromException<Socket>(++attempts == 1
+            ? new SocketException((int)SocketError.OperationAborted) : new InvalidOperationException("Unexpected retry"));
+        var error = await Assert.ThrowsAsync<SocketException>(async () => await ObserveAccept(Accept, stop.Token));
+        Assert.Equal(SocketError.OperationAborted, error.SocketErrorCode);
+        Assert.Equal(1, attempts);
+    }
+
+    private static ValueTask<Socket> ObserveAccept(Func<CancellationToken, ValueTask<Socket>> accept, CancellationToken token = default) =>
         (ValueTask<Socket>)typeof(BridgeListener).GetMethod("AcceptPeerAsync", BindingFlags.NonPublic | BindingFlags.Static)!
-            .Invoke(null, [accept, CancellationToken.None])!;
+            .Invoke(null, [accept, token])!;
 
     [Theory]
     [InlineData(false)]
