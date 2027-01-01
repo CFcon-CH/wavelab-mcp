@@ -1,18 +1,19 @@
 using System.Buffers.Binary;
+using WaveLab.Mcp.Contracts.Messages;
 
 namespace WaveLab.Mcp.Bridge.Loudness.Wav;
 
 internal static class WaveSamples
 {
-    public static void Decode(ReadOnlySpan<byte> bytes, Span<double> samples, SampleEncoding encoding)
+    public static void Decode(ReadOnlySpan<byte> bytes, Span<double> samples, SampleFormat encoding)
     {
         switch (encoding)
         {
-            case SampleEncoding.Pcm16:
+            case SampleFormat.Pcm16:
                 for (int i = 0; i < samples.Length; i++)
                     samples[i] = BinaryPrimitives.ReadInt16LittleEndian(bytes[(2 * i)..]) / 32768.0;
                 break;
-            case SampleEncoding.Pcm24:
+            case SampleFormat.Pcm24:
                 for (int i = 0; i < samples.Length; i++)
                 {
                     int offset = 3 * i;
@@ -20,11 +21,11 @@ internal static class WaveSamples
                     samples[i] = code / 2147483648.0;
                 }
                 break;
-            case SampleEncoding.Pcm32:
+            case SampleFormat.Pcm32:
                 for (int i = 0; i < samples.Length; i++)
                     samples[i] = BinaryPrimitives.ReadInt32LittleEndian(bytes[(4 * i)..]) / 2147483648.0;
                 break;
-            case SampleEncoding.Float32:
+            case SampleFormat.Float32:
                 for (int i = 0; i < samples.Length; i++)
                     samples[i] = Validate(BinaryPrimitives.ReadSingleLittleEndian(bytes[(4 * i)..]));
                 break;

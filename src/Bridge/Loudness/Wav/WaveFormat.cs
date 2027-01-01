@@ -1,10 +1,9 @@
 using System.Buffers.Binary;
+using WaveLab.Mcp.Contracts.Messages;
 
 namespace WaveLab.Mcp.Bridge.Loudness.Wav;
 
-internal enum SampleEncoding { Pcm16, Pcm24, Pcm32, Float32, Float64 }
-
-internal readonly record struct WaveFormat(int SampleRate, int Channels, int FrameBytes, SampleEncoding Encoding)
+internal readonly record struct WaveFormat(int SampleRate, int Channels, int FrameBytes, SampleFormat Encoding)
 {
     public static WaveFormat Parse(ReadOnlySpan<byte> bytes, uint size)
     {
@@ -19,11 +18,11 @@ internal readonly record struct WaveFormat(int SampleRate, int Channels, int Fra
 
         var encoding = (tag, bits) switch
         {
-            (1, 16) => SampleEncoding.Pcm16,
-            (1, 24) => SampleEncoding.Pcm24,
-            (1, 32) => SampleEncoding.Pcm32,
-            (3, 32) => SampleEncoding.Float32,
-            (3, 64) => SampleEncoding.Float64,
+            (1, 16) => SampleFormat.Pcm16,
+            (1, 24) => SampleFormat.Pcm24,
+            (1, 32) => SampleFormat.Pcm32,
+            (3, 32) => SampleFormat.Float32,
+            (3, 64) => SampleFormat.Float64,
             _ => throw WaveFailure.Unsupported("encoding"),
         };
         if (channels is not (1 or 2))

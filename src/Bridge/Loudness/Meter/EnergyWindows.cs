@@ -45,10 +45,10 @@ internal sealed class EnergyWindows(long frames, int hop, Action<long, LoudnessV
             _range.Add(Mean(RangeHops));
     }
 
-    public LoudnessResult Finish(LoudnessValue peak) =>
+    public LoudnessResult Finish(LoudnessValue peak, LoudnessSource source) =>
         new(LoudnessStatistics.Integrated(_integrated),
             LoudnessStatistics.Maximum(_momentary, frames / hop >= IntegratedHops),
-            LoudnessStatistics.Maximum(_shortTerm, frames / hop >= RangeHops), LoudnessStatistics.Range(_range), peak);
+            LoudnessStatistics.Maximum(_shortTerm, frames / hop >= RangeHops), LoudnessStatistics.Range(_range), peak, source);
 
     private void Advance(double energy)
     {

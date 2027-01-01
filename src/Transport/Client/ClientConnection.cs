@@ -31,10 +31,33 @@ public sealed class ClientConnection : IDisposable
             if (active is null)
                 return new OrderFailed(request.CorrelationId, ErrorCode.NotDispatched);
             cancellationToken.ThrowIfCancellationRequested();
-            OrderAnswer? reply = await ExchangeAsync(active, payload, cancellationToken).ConfigureAwait(false);
+            OrderAnswer? reply = await ExchangeAsync<OrderAnswer>(active, payload, cancellationToken).ConfigureAwait(false);
             if (reply?.CorrelationId != request.CorrelationId)
                 Dispose();
             return ConnectionErrors.AfterSend(request.CorrelationId, reply);
+        }
+        finally
+        {
+            ReleaseExchange(exchange);
+        }
+    }
+
+    /// <summary>Requests a measurement once on this stream and never retries a lost answer.</summary>
+    public async Task<MeasurementAnswer> SendMeasurementAsync(MeasurementRequest request, CancellationToken cancellationToken)
+    {
+        if (!BridgeMessageCodec.TryEncode(request, out byte[] payload))
+            return new MeasurementFailed(request.CorrelationId, new MeasurementFailure(ErrorCode.InvalidArguments, null));
+
+        var exchange = await AcquireExchangeAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Stream? active = Volatile.Read(ref stream);
+            MeasurementAnswer? reply = active is null ? null
+                : await ExchangeAsync<MeasurementAnswer>(active, payload, cancellationToken).ConfigureAwait(false);
+            if (reply?.CorrelationId != request.CorrelationId)
+                Dispose();
+            return ConnectionErrors.AfterMeasurementSend(request.CorrelationId, reply);
         }
         finally
         {
@@ -55,10 +78,7 @@ public sealed class ClientConnection : IDisposable
     private async Task<(T?, ConnectionFailure?)> RequestAsync<T>(BridgeMessage request, Func<T, bool> answers,
         CancellationToken cancellationToken) where T : BridgeMessage
     {
-        var exchange = NewExchange();
-        while (Interlocked.CompareExchange(ref exchanging, exchange, null) is { } pending)
-            await pending.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
-
+        var exchange = await AcquireExchangeAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -104,18 +124,26 @@ public sealed class ClientConnection : IDisposable
 
     private static TaskCompletionSource NewExchange() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    private async Task<TaskCompletionSource> AcquireExchangeAsync(CancellationToken cancellationToken)
+    {
+        var exchange = NewExchange();
+        while (Interlocked.CompareExchange(ref exchanging, exchange, null) is { } pending)
+            await pending.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        return exchange;
+    }
+
     private void ReleaseExchange(TaskCompletionSource exchange)
     {
         Volatile.Write(ref exchanging, null);
         exchange.SetResult();
     }
 
-    private static async Task<OrderAnswer?> ExchangeAsync(Stream active, byte[] payload, CancellationToken cancellationToken)
+    private static async Task<T?> ExchangeAsync<T>(Stream active, byte[] payload, CancellationToken cancellationToken) where T : BridgeMessage
     {
         try
         {
             await TransportFrame.WriteAsync(active, payload, cancellationToken).ConfigureAwait(false);
-            return (await TransportHandshake.ReadMessageAsync(active, cancellationToken).ConfigureAwait(false)).Message as OrderAnswer;
+            return (await TransportHandshake.ReadMessageAsync(active, cancellationToken).ConfigureAwait(false)).Message as T;
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or OperationCanceledException or ObjectDisposedException)
         {

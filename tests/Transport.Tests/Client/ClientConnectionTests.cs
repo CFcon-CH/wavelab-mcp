@@ -104,6 +104,89 @@ public sealed class ClientConnectionTests
         Assert.Equal(request, BridgeMessageCodec.Decode(await TransportFrame.ReadAsync(writes, CancellationToken.None)).Message);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MeasurementReturnsTheCorrelatedCompletionOrFailure(bool completed)
+    {
+        var request = new MeasurementRequest(Guid.NewGuid(), "fixture.wav");
+        var level = new LoudnessReading(-23, null);
+        MeasurementAnswer reply = completed
+            ? new MeasurementCompleted(request.CorrelationId,
+                new(level, level, level, level, level, TimeSpan.FromSeconds(3), 48000, 2, SampleFormat.Pcm24, "test"))
+            : new MeasurementFailed(request.CorrelationId, new(ErrorCode.MeasurementOff, null));
+        using var stream = new Transcript(await FramesAsync(reply));
+        using var connection = Connect(stream);
+        Assert.Equal(reply, await connection.SendMeasurementAsync(request, CancellationToken.None));
+        await AssertSingleRequestAsync(stream, request);
+    }
+
+    [Theory]
+    [InlineData("eof")]
+    [InlineData("wrong correlation")]
+    [InlineData("wrong type")]
+    [InlineData("deadline")]
+    public async Task LostMeasurementAnswerRetiresTheStreamWithoutResending(string fixture)
+    {
+        var request = new MeasurementRequest(Guid.NewGuid(), "fixture.wav");
+        byte[] reply = fixture switch
+        {
+            "wrong correlation" => await FramesAsync(new MeasurementFailed(Guid.NewGuid(), new(ErrorCode.MeasurementOff, null))),
+            "wrong type" => await FramesAsync(Report(new StatusRequest(request.CorrelationId))),
+            _ => [],
+        };
+        using var deadline = new CancellationTokenSource();
+        using var stream = new Transcript(reply, fixture == "deadline" ? deadline.Cancel : null);
+        using var connection = Connect(stream);
+        var disconnected = new MeasurementFailed(request.CorrelationId, new(ErrorCode.Disconnected, null));
+        Assert.Equal(disconnected, await connection.SendMeasurementAsync(request, deadline.Token));
+        Assert.Equal(disconnected, await connection.SendMeasurementAsync(request, CancellationToken.None));
+        await AssertSingleRequestAsync(stream, request);
+    }
+
+    [Fact]
+    public async Task OversizedMeasurementIsRefusedLocallyWithoutWriting()
+    {
+        using var stream = new Transcript([]);
+        using var connection = Connect(stream);
+        var request = new MeasurementRequest(Guid.NewGuid(), new string('p', BridgeProtocol.MaxMessageBytes));
+        Assert.Equal(new MeasurementFailed(request.CorrelationId, new(ErrorCode.InvalidArguments, null)),
+            await connection.SendMeasurementAsync(request, CancellationToken.None));
+        Assert.Empty(stream.Written);
+    }
+
+    [Fact]
+    public async Task MeasurementCanceledWhileWaitingForTheStreamDoesNotWrite()
+    {
+        var first = new StatusRequest(Guid.NewGuid());
+        var request = new MeasurementRequest(Guid.NewGuid(), "fixture.wav");
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var stream = new Transcript(await FramesAsync(Report(first)), beforeFirstPayload: token => release.Task.WaitAsync(token));
+        using var connection = Connect(stream);
+        using var canceled = new CancellationTokenSource();
+        var status = connection.RequestStatusAsync(first, CancellationToken.None);
+        try
+        {
+            var waiting = connection.SendMeasurementAsync(request, canceled.Token);
+            Assert.False(waiting.IsCompleted);
+            await canceled.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+        Assert.Equal((Report(first), null), await status);
+        await AssertSingleRequestAsync(stream, first);
+    }
+
+    private static async Task AssertSingleRequestAsync(Transcript stream, BridgeMessage request)
+    {
+        using var writes = new MemoryStream(stream.Written);
+        Assert.Equal(request, BridgeMessageCodec.Decode(await TransportFrame.ReadAsync(writes, CancellationToken.None)).Message);
+        Assert.Equal(writes.Length, writes.Position);
+    }
+
     private static StatusReport Report(StatusRequest request) => new(request.CorrelationId,
         new SessionStatus(SessionState.Disconnected, TimeSpan.Zero, 0, 0, BlockScope.None, new("test", "synthetic")));
 

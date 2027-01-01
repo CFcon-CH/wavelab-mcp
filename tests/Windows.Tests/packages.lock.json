@@ -99,8 +99,14 @@
           "xunit.extensibility.core": "[2.9.3]"
         }
       },
-      "windows": {
+      "contracts": {
         "type": "Project"
+      },
+      "windows": {
+        "type": "Project",
+        "dependencies": {
+          "Contracts": "[1.0.0, )"
+        }
       }
     }
   }
