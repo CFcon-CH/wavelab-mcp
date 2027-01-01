@@ -24,6 +24,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 ; Name from RunningMark.cs. Setup and uninstaller wait until the bridge and every adapter have ended. They end nothing themselves.
 AppMutex=CFcon.WaveLabMcpBridge.Running
 CloseApplications=no
+SetupIconFile=..\..\src\App\Icons\AppIcon.ico
 UninstallDisplayName={#AppTitle}
 UninstallDisplayIcon={app}\{#AppExe}
 Compression=lzma2

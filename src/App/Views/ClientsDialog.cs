@@ -8,7 +8,7 @@ using WaveLab.Mcp.App.Texts;
 namespace WaveLab.Mcp.App.Views;
 
 /// <summary>Shows what would be changed at each client and does it only after a click.</summary>
-internal sealed class ClientsDialog : Window
+internal sealed class ClientsDialog : FittedWindow
 {
     private readonly ClientSetup setup;
     private readonly DesktopQuestions questions = new();
@@ -26,8 +26,6 @@ internal sealed class ClientsDialog : Window
         result.Name = nameof(result);
         Title = $"{AppTexts.AppName}: {ClientTexts.Title}";
         Width = 760;
-        MaxHeight = 900;
-        SizeToContent = SizeToContent.Height;
         ShowInTaskbar = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = Look.Background;

@@ -17,7 +17,7 @@ using WaveLab.Mcp.Session.Setup;
 namespace WaveLab.Mcp.App.Views;
 
 /// <summary>Shows the last content it was given. Closing hides it while the bridge runs, otherwise it ends the app.</summary>
-internal sealed class MainWindow : Window, IReadConfirmation
+internal sealed class MainWindow : FittedWindow, IReadConfirmation
 {
     private readonly IBridgeHost host;
     private readonly AppIcon icon;
@@ -62,8 +62,6 @@ internal sealed class MainWindow : Window, IReadConfirmation
         Title = AppTexts.AppName;
         Width = 700;
         MinWidth = 480;
-        MaxHeight = 900;
-        SizeToContent = SizeToContent.Height;
         Background = Look.Background;
 
         noticeBox = new Border
@@ -81,12 +79,13 @@ internal sealed class MainWindow : Window, IReadConfirmation
         failureSection = Look.Section(Look.Stack(6, Look.RightOf(failureTime, Look.Title(AppTexts.LastFailure)), failureText, failureCode));
         var footer = CreateFooter();
         DockPanel.SetDock(footer, Dock.Bottom);
-        var sections = Look.Stack(0, CreateState(), CreateFacts(), openSection, noticeBox,
+        DockPanel.SetDock(noticeBox, Dock.Bottom);
+        var sections = Look.Stack(0, CreateState(), CreateFacts(), openSection,
             Look.Section(Look.Stack(6, Look.RightOf(queueSummary, Look.Title(AppTexts.Queue)), queueNote, queueRows)), detachedSection, failureSection);
         if (folders is not null)
-            sections.Children.Insert(sections.Children.IndexOf(noticeBox) + 1, Look.Section(new FolderSection(folders, () => PickFolder())));
+            sections.Children.Insert(sections.Children.IndexOf(openSection) + 1, Look.Section(new FolderSection(folders, () => PickFolder())));
         var root = new DockPanel();
-        root.Children.AddRange([footer, new ScrollViewer { Content = sections }]);
+        root.Children.AddRange([footer, noticeBox, new ScrollViewer { Content = sections }]);
         Content = root;
 
         checkBlock.Click += OnCheckBlock;
