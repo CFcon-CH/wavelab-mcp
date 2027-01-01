@@ -64,7 +64,7 @@ public sealed class LoudnessFileAccessTests : IDisposable
 
     [Fact]
     public void AFolderSwappedForAJunctionWhileOpeningIsRefused() =>
-        AssertSwapRefused(() => TestFolders.Junction(folders.Folder, folders.Outside));
+        AssertSwapRefused(() => folders.Junction(folders.Folder, folders.Outside));
 
     [Fact]
     public void AFolderSwappedForALinkToAShareWhileOpeningIsRefused()
@@ -106,7 +106,7 @@ public sealed class LoudnessFileAccessTests : IDisposable
         string folderLink = Path.Combine(folders.Chosen, "folder");
         File.CreateSymbolicLink(link, secret);
         TestFolders.HardLink(hardLink, secret);
-        TestFolders.Junction(junction, folders.Outside);
+        folders.Junction(junction, folders.Outside);
         Directory.CreateSymbolicLink(folderLink, folders.Outside);
         string[] paths = [link, hardLink, Path.Combine(junction, TestFolders.FileName), Path.Combine(folderLink, TestFolders.FileName)];
 
@@ -180,7 +180,7 @@ public sealed class LoudnessFileAccessTests : IDisposable
     public void OnlyARealFolderOnALocalDriveCanBeChosen()
     {
         string junction = Path.Combine(folders.Root, "junction");
-        TestFolders.Junction(junction, folders.Chosen);
+        folders.Junction(junction, folders.Chosen);
         string[] refused = [Path.GetPathRoot(folders.Root)!, "Musik", @"\\localhost\C$\Windows", Path.Combine(folders.Root, "nichts"),
             folders.AudioFile, junction, Path.Combine(junction, TestFolders.FolderName), Path.Combine(folders.Substitute(), "Musik")];
 

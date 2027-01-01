@@ -12,6 +12,7 @@ internal sealed class TestFolders : IChosenFolder, IDisposable
     public const string FileName = "Titel.wav";
     public const string FolderName = "Album";
     private readonly List<string> drives = [];
+    private readonly List<string> junctions = [];
 
     public TestFolders()
     {
@@ -38,7 +39,11 @@ internal sealed class TestFolders : IChosenFolder, IDisposable
 
     public ChosenFolder? Current { get; set; }
 
-    public static void Junction(string link, string target) => Run("cmd.exe", "/c", "mklink", "/J", link, target);
+    public void Junction(string link, string target)
+    {
+        Run("cmd.exe", "/c", "mklink", "/J", link, target);
+        junctions.Add(link);
+    }
 
     public static void HardLink(string link, string target) => Run("cmd.exe", "/c", "mklink", "/H", link, target);
 
@@ -56,7 +61,8 @@ internal sealed class TestFolders : IChosenFolder, IDisposable
     {
         foreach (string drive in drives)
             Run("subst.exe", drive, "/D");
-        // Removes links, never what they point to.
+        // Each junction on its own, because the recursive deletion fails on them. What a link points to stays.
+        junctions.ForEach(Directory.Delete);
         Directory.Delete(Root, recursive: true);
     }
 
