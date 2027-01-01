@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using ModelContextProtocol.Client;
+using WaveLab.Mcp.App.Clients;
 using WaveLab.Mcp.Contracts.BuildInfo;
 using Xunit.Abstractions;
 
@@ -49,6 +50,9 @@ public sealed class ProgramTests(ITestOutputHelper report)
         Assert.Equal("installation_unproven", diagnosis.GetProperty("session_block").GetProperty("value").GetProperty("code").GetString());
         Assert.All(diagnosis.GetProperty("capabilities").EnumerateArray(),
             capability => Assert.True(capability.GetProperty("block").GetProperty("blocked").GetBoolean()));
+
+        // The check of the dialog starts the adapter itself, like a client does.
+        Assert.Equal(ConnectionFinding.Works, await ConnectionCheck.RunAsync(ClientPlace.ForThisComputer().Adapter, ConnectionCheck.Limit));
     }
 
     /// <summary>The adapter connects in the background, so the first answers may come before the connection.</summary>
