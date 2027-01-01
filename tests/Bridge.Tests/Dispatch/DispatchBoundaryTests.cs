@@ -250,28 +250,21 @@ public sealed class DispatchBoundaryTests
     {
         var fixture = new DispatchFixture { Execution = order => Task.FromResult<OrderAnswer>(new OrderFailed(order.RequestId, ErrorCode.OutcomeUnknown)) };
         var queue = fixture.Create();
-        using var finishPublish = new ManualResetEventSlim();
-        var publishing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var peer = Guid.NewGuid();
+        var late = NewRequest();
+        Task<OrderAnswer>? refused = null;
+        bool refusedDuringPublication = false;
         fixture.Publication = _ =>
         {
-            publishing.TrySetResult();
-            return finishPublish.Wait(TimeSpan.FromSeconds(10)) ? null : ErrorCode.OutcomeUnknown;
+            refused = queue.SubmitAsync(late, peer);
+            refusedDuringPublication = refused.IsCompleted;
+            return null;
         };
-        var peer = Guid.NewGuid();
         var active = queue.SubmitAsync(NewRequest(), peer);
-        try
-        {
-            await publishing.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            var late = NewRequest();
-            var refused = queue.SubmitAsync(late, peer);
-            Assert.True(refused.IsCompleted, "The known-unknown order must stop admission before publication returns.");
-            Assert.Equal(new OrderFailed(late.CorrelationId, ErrorCode.PredecessorUnresolved), await refused);
-        }
-        finally
-        {
-            finishPublish.Set();
-        }
         Assert.IsType<OrderFailed>(await active.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.NotNull(refused);
+        Assert.True(refusedDuringPublication, "The known-unknown order must stop admission before publication returns.");
+        Assert.Equal(new OrderFailed(late.CorrelationId, ErrorCode.PredecessorUnresolved), await refused);
     }
 
     [Fact]
@@ -279,33 +272,22 @@ public sealed class DispatchBoundaryTests
     {
         var fixture = new DispatchFixture();
         var queue = fixture.Create();
-        using var finishPublish = new ManualResetEventSlim();
-        var publishing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var peer = Guid.NewGuid();
+        var request = NewRequest();
+        var active = queue.SubmitAsync(request, peer);
+        bool? completedDuringPublication = null;
         fixture.Publication = entry =>
         {
             if (entry.Evidence.ExecutionEnded)
             {
-                publishing.TrySetResult();
-                if (!finishPublish.Wait(TimeSpan.FromSeconds(10)))
-                    return ErrorCode.OutcomeUnknown;
+                completedDuringPublication = active.IsCompleted;
+                queue.Abandon(peer);
             }
             return null;
         };
-        var peer = Guid.NewGuid();
-        var request = NewRequest();
-        var active = queue.SubmitAsync(request, peer);
         fixture.Release.SetResult();
-        try
-        {
-            await publishing.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            Assert.False(active.IsCompleted);
-            queue.Abandon(peer);
-        }
-        finally
-        {
-            finishPublish.Set();
-        }
         Assert.Equal(new OrderFailed(request.CorrelationId, ErrorCode.ResultNotAvailable), await active.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal<bool?>(false, completedDuringPublication);
         Assert.Contains(fixture.Published, entry => entry.Evidence is { ExecutionEnded: true, EffectProven: true });
         Assert.Equal(new("read", null, fixture.Clock.GetUtcNow()), Assert.Single(queue.ReadView().Detached));
     }

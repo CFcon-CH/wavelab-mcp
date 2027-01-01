@@ -23,8 +23,9 @@ public enum CapabilityName
 public sealed record BlockFinding(ErrorCode? Reason);
 
 /// <param name="Block">Null: not blocked. A capability that does not exist yet is blocked without a reason.</param>
+/// <param name="Released">The bridge accepts orders for it. A missing block alone does not say so.</param>
 [method: JsonConstructor]
-public readonly record struct CapabilityFinding(CapabilityName Name, BlockFinding? Block);
+public readonly record struct CapabilityFinding(CapabilityName Name, BlockFinding? Block, bool Released);
 
 /// <summary>Answered by the bridge itself, never through the queue.</summary>
 public sealed record DiagnosticsRequest(Guid CorrelationId) : BridgeMessage;

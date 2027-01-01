@@ -62,9 +62,9 @@ public sealed class DiagnosticToolsTests
         await using var bridge = new TestBridge
         {
             Answer = TestBridge.AnswerWith(TestBridge.Status, new BlockFinding(ErrorCode.PredecessorUnresolved),
-                new CapabilityFinding(CapabilityName.Connect, null),
-                new CapabilityFinding(CapabilityName.MontageOverview, new BlockFinding(ErrorCode.ProfileMismatch)),
-                new CapabilityFinding(CapabilityName.RenderCopy, new BlockFinding(null))),
+                new CapabilityFinding(CapabilityName.Connect, null, true),
+                new CapabilityFinding(CapabilityName.MontageOverview, new BlockFinding(ErrorCode.ProfileMismatch), false),
+                new CapabilityFinding(CapabilityName.RenderCopy, new BlockFinding(null), false)),
         };
         var (summary, data) = await AskAsync("diagnostics", bridge);
         Assert.StartsWith("Die Sitzung ist gesperrt. Ein früherer Auftrag ist ungeklärt.", summary, StringComparison.Ordinal);
