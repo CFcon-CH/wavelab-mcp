@@ -40,7 +40,7 @@ public sealed class BridgeMessageCodecTests
             CapabilityName.Connect => null,
             CapabilityName.MontageOverview => new BlockFinding(ErrorCode.ProfileMismatch),
             _ => new BlockFinding(null),
-        }))];
+        }, name == CapabilityName.Connect))];
         var sent = new DiagnosticsReport(Correlation, new BlockFinding(ErrorCode.JournalMissing), findings);
 
         var received = Assert.IsType<DiagnosticsReport>(RoundTrip(sent));
@@ -58,10 +58,12 @@ public sealed class BridgeMessageCodecTests
     [InlineData("""{"reason":"Kundenprojekt.mon"}""", "[]")]
     [InlineData("""{"reason":null,"text":"Kundenprojekt.mon"}""", "[]")]
     [InlineData("{}", "[]")]
-    [InlineData("null", """[{"name":"Kundenprojekt.mon","block":null}]""")]
-    [InlineData("null", """[{"name":"connect","block":{"reason":"Kundenprojekt.mon"}}]""")]
-    [InlineData("null", """[{"name":"connect"}]""")]
-    [InlineData("null", """[{"block":null}]""")]
+    [InlineData("null", """[{"name":"Kundenprojekt.mon","block":null,"released":false}]""")]
+    [InlineData("null", """[{"name":"connect","block":{"reason":"Kundenprojekt.mon"},"released":false}]""")]
+    [InlineData("null", """[{"name":"connect","released":false}]""")]
+    [InlineData("null", """[{"name":"connect","block":null}]""")]
+    [InlineData("null", """[{"name":"connect","block":null,"released":null}]""")]
+    [InlineData("null", """[{"block":null,"released":false}]""")]
     [InlineData("null", "[null]")]
     [InlineData("null", "null")]
     public void DiagnosticsCarryNothingOutsideTheFixedLists(string sessionBlock, string capabilities) =>

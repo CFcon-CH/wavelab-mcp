@@ -72,5 +72,23 @@ public sealed class BridgeDiagnosticsTests
         Assert.Equal(Enum.GetValues<CapabilityName>(), report.Capabilities.Select(finding => finding.Name));
         Assert.Equal(reason is null ? null : new BlockFinding(reason), report.Capabilities[0].Block);
         Assert.All(report.Capabilities.Skip(1), finding => Assert.Equal(new BlockFinding(null), finding.Block));
+        Assert.DoesNotContain(report.Capabilities, finding => finding.Released);
+    }
+
+    [Theory]
+    [InlineData(CapabilityName.Connect, null, null, true)]
+    [InlineData(CapabilityName.Connect, ErrorCode.JournalMissing, null, false)]
+    [InlineData(CapabilityName.Connect, null, ErrorCode.ProfileMismatch, false)]
+    [InlineData(CapabilityName.RenderCopy, null, null, false)]
+    public void OnlyAPermittedCapabilityWithoutAnyBlockIsReleased(CapabilityName permitted, ErrorCode? session, ErrorCode? own, bool released)
+    {
+        // "connect" is registered, "render_copy" is not.
+        var fixture = new DispatchFixture { Block = session, CapabilityBlock = own };
+        var diagnostics = new BridgeDiagnostics(fixture.Create(SessionState.Disconnected), fixture, fixture, name => name == permitted);
+
+        var report = diagnostics.Answer(new DiagnosticsRequest(Guid.NewGuid()));
+
+        CapabilityName[] expected = released ? [permitted] : [];
+        Assert.Equal(expected, report.Capabilities.Where(finding => finding.Released).Select(finding => finding.Name));
     }
 }
