@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using ModelContextProtocol.Protocol;
 using WaveLab.Mcp.Adapter.Host;
 using WaveLab.Mcp.Contracts.Errors;
@@ -97,6 +98,7 @@ internal static class ConnectTools
 
     private sealed record ConnectAnswer(string State);
 
-    private sealed record ReadyAnswer(SessionState State, long AgeMs, string? WaveLabVersion, bool VersionVerified,
+    private sealed record ReadyAnswer(SessionState State, long AgeMs,
+        [property: JsonPropertyName("wavelab_version")] string? WaveLabVersion, bool VersionVerified,
         IReadOnlyList<CapabilityName> Capabilities, ErrorCode? Block);
 }
