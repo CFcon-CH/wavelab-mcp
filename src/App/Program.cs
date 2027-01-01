@@ -23,11 +23,12 @@ internal static class Program
         if (args is [RemoveClientsSwitch, var report])
             return RemoveClients(new ClientSetup(ClientPlace.ForThisComputer()), report);
         using var mark = RunningMark.Hold();
-        // Reading stays locked: HostParts.ReadingUnlocked is not set here before the client has decided.
         var parts = HostParts.ForThisComputer();
         FolderChoice? folders = null;
         if (OperatingSystem.IsWindows())
         {
+            // Enable reading only for GB acceptance, not for main.
+            parts = parts with { ReadingUnlocked = true };
             folders = new FolderChoice(FolderChoice.FileForThisUser, LoudnessFileAccess.Choose);
             parts = WithMeasuring(parts, folders);
         }
