@@ -30,11 +30,33 @@ internal enum ClientOutcome
     DesktopNotAnswered,
     DesktopTaken,
     DesktopUnsure,
+
+    /// <summary>The extension is created and opened. Whether it gets installed, only the user can see.</summary>
+    Prepared,
+
+    /// <summary>The extension is created, but the computer did not open it.</summary>
+    NotOpened,
+
+    /// <summary>The user has confirmed the installation.</summary>
+    Confirmed,
+
+    /// <summary>The file is missing or is not the one this program prepared, so there is no proof.</summary>
+    NotConfirmed,
+
+    /// <summary>The extension comes from this program.</summary>
+    Own,
+
+    /// <summary>The user still sees the extension or is not sure.</summary>
+    StillThere,
+
+    /// <summary>A file of this program could not be read, written or deleted.</summary>
+    FileFailed,
 }
 
 /// <param name="Path">The file or folder the outcome is about.</param>
 /// <param name="Backup">Copy of the settings from before the change.</param>
-internal sealed record ClientResult(ClientOutcome Outcome, string? Path = null, string? Backup = null);
+/// <param name="Extension">Name of the extension for Claude Desktop.</param>
+internal sealed record ClientResult(ClientOutcome Outcome, string? Path = null, string? Backup = null, string? Extension = null);
 
 /// <summary>What the user found in both lists of Claude Desktop. The highest value of several answers counts.</summary>
 internal enum DesktopAnswer

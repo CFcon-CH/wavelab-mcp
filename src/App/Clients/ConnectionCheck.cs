@@ -8,6 +8,9 @@ internal enum ConnectionFinding
     NoAdapter,
     NoBridge,
     Works,
+
+    /// <summary>There is no readable extension that starts the installed adapter.</summary>
+    NoExtension,
 }
 
 /// <summary>

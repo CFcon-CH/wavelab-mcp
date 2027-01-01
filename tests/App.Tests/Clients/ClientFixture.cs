@@ -16,11 +16,14 @@ internal sealed class ClientFixture : IDisposable
         CodexFolder = Directory.CreateDirectory(Path.Combine(Home, ".codex")).FullName;
         CodexSettings = Path.Combine(CodexFolder, "config.toml");
         Answer = PlayClaude;
+        Opening = Opened.Add;
         Place = new ClientPlace(Home, Path.Combine(Home, "data"), Adapter)
         {
             Find = name => Missing.Contains(name) ? null : name,
             Variable = name => Variables.GetValueOrDefault(name),
             RunAsync = RunAsync,
+            Clock = new StandingClock(),
+            Open = file => Opening(file),
         };
     }
 
@@ -42,6 +45,11 @@ internal sealed class ClientFixture : IDisposable
     public List<CommandCall> Calls { get; } = [];
 
     public Func<CommandCall, CommandResult?> Answer { get; set; }
+
+    /// <summary>Every file that was opened.</summary>
+    public List<string> Opened { get; } = [];
+
+    public Action<string> Opening { get; set; }
 
     public string[] Backups => [.. Directory.EnumerateFiles(Home, "*.bak", SearchOption.AllDirectories)];
 
@@ -71,5 +79,11 @@ internal sealed class ClientFixture : IDisposable
     {
         Calls.Add(call);
         return Task.FromResult(Answer(call));
+    }
+
+    /// <summary>Several steps in the same millisecond are possible, so here it is always the same one.</summary>
+    private sealed class StandingClock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch;
     }
 }

@@ -12,6 +12,11 @@ internal sealed class ClientsDialog : Window
 {
     private readonly ClientSetup setup;
     private readonly DesktopQuestions questions = new();
+    private readonly RadioButton chooseDesktop = Choice(ClientTexts.ChooseDesktop);
+    private readonly RadioButton chooseCode = Choice(ClientTexts.ChooseCode);
+    private readonly StackPanel ways;
+    private readonly DesktopSection desktop;
+    private readonly StackPanel code;
     private readonly StackPanel sections;
     private readonly TextBlock result = Look.Label(ClientTexts.Intro);
 
@@ -29,9 +34,18 @@ internal sealed class ClientsDialog : Window
 
         var check = ButtonFor(ClientTexts.Check, OnCheck);
         check.HorizontalAlignment = HorizontalAlignment.Left;
+        desktop = new DesktopSection(setup, questions, RunAsync);
+        code = CreateClient(setup.Claude, OnAddClaude, OnRemoveClaude);
+        ways = Look.Stack(12, questions, desktop, code);
+        ways.IsVisible = false;
+        chooseDesktop.IsCheckedChanged += OnChoice;
+        chooseCode.IsCheckedChanged += OnChoice;
+        var choice = Look.Stack(4, Look.Title(ClientTexts.ChoiceTitle), Look.Label(ClientTexts.ChoiceIntro, brush: Look.Muted), chooseDesktop, chooseCode);
+        var codex = CreateClient(setup.Codex, OnAddCodex, OnRemoveCodex);
+        codex.Children.Insert(1, Look.Label(ClientTexts.CodexScope, brush: Look.Muted));
         sections = Look.Stack(0,
-            Look.Section(Look.Stack(12, questions, CreateClient(setup.Claude, ClientTexts.ClaudeScope, OnAddClaude, OnRemoveClaude))),
-            Look.Section(CreateClient(setup.Codex, ClientTexts.CodexScope, OnAddCodex, OnRemoveCodex)),
+            Look.Section(Look.Stack(12, choice, ways)),
+            Look.Section(codex),
             Look.Section(Look.Stack(6, Look.Title(ClientTexts.CheckTitle), Look.Label(ClientTexts.CheckIntro, brush: Look.Muted), check)));
         var close = ButtonFor(ClientTexts.Close, OnClose);
         close.IsCancel = true;
@@ -43,12 +57,13 @@ internal sealed class ClientsDialog : Window
         Closing += OnClosing;
     }
 
-    private static StackPanel CreateClient(Client client, string scope, EventHandler<RoutedEventArgs> add, EventHandler<RoutedEventArgs> remove)
+    private static RadioButton Choice(string text) => new() { GroupName = "way", Content = text };
+
+    private static StackPanel CreateClient(Client client, EventHandler<RoutedEventArgs> add, EventHandler<RoutedEventArgs> remove)
     {
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         buttons.Children.AddRange([ButtonFor(ClientTexts.Add(client), add), ButtonFor(ClientTexts.Remove(client), remove)]);
-        return Look.Stack(6, Look.Title(client.DisplayName), Look.Label(scope, brush: Look.Muted),
-            Look.Label(ClientTexts.Preview(client), 12.5, Look.Muted), buttons);
+        return Look.Stack(6, Look.Title(client.DisplayName), Look.Label(ClientTexts.Preview(client), 12.5, Look.Muted), buttons);
     }
 
     private static Button ButtonFor(string text, EventHandler<RoutedEventArgs> click)
@@ -56,6 +71,14 @@ internal sealed class ClientsDialog : Window
         var button = new Button { Content = text };
         button.Click += click;
         return button;
+    }
+
+    /// <summary>Nothing is chosen in advance. Only the steps of the chosen way are shown.</summary>
+    private void OnChoice(object? sender, RoutedEventArgs e)
+    {
+        ways.IsVisible = true;
+        desktop.IsVisible = chooseDesktop.IsChecked == true;
+        code.IsVisible = chooseCode.IsChecked == true;
     }
 
     private async void OnAddClaude(object? sender, RoutedEventArgs e)
@@ -71,11 +94,9 @@ internal sealed class ClientsDialog : Window
 
     private async void OnRemoveCodex(object? sender, RoutedEventArgs e) => await ShowAsync(setup.Codex, setup.Codex.RemoveAsync);
 
-    private async void OnCheck(object? sender, RoutedEventArgs e)
-    {
-        Begin();
-        End(ClientTexts.Describe(await Task.Run(setup.CheckAsync)));
-    }
+    private async void OnCheck(object? sender, RoutedEventArgs e) => await RunAsync(CheckAsync);
+
+    private async Task<string> CheckAsync() => ClientTexts.Describe(await setup.CheckAsync().ConfigureAwait(false));
 
     private void OnClose(object? sender, RoutedEventArgs e) => Close();
 
@@ -87,21 +108,18 @@ internal sealed class ClientsDialog : Window
         e.Cancel = !sections.IsEnabled && e.CloseReason != WindowCloseReason.OSShutdown;
 
     /// <summary>Files and commands may take a while, for example on a network drive. Only one step runs at a time.</summary>
-    private async Task ShowAsync(Client client, Func<Task<ClientResult>> change)
-    {
-        Begin();
-        End(ClientTexts.Describe(client, await Task.Run(change)));
-    }
-
-    private void Begin()
+    private async Task RunAsync(Func<Task<string>> step)
     {
         sections.IsEnabled = false;
         result.Text = ClientTexts.Working;
+        result.Text = await Task.Run(step);
+        sections.IsEnabled = true;
     }
 
-    private void End(string text)
+    private Task ShowAsync(Client client, Func<Task<ClientResult>> change)
     {
-        result.Text = text;
-        sections.IsEnabled = true;
+        return RunAsync(DescribeAsync);
+
+        async Task<string> DescribeAsync() => ClientTexts.Describe(client, await change().ConfigureAwait(false));
     }
 }
