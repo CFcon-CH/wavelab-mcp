@@ -49,7 +49,8 @@ public static class LoudnessMeter
         cancellationToken.ThrowIfCancellationRequested();
         if (reader.FrameCount >= 3L * rate)
             AddRangeSilence(windows, left, right, hop, remaining, energy);
-        return windows.Finish(peak.Finish());
+        var source = new LoudnessSource(TimeSpan.FromSeconds((double)reader.FrameCount / rate), rate, channels, reader.Encoding);
+        return windows.Finish(peak.Finish(), source);
     }
 
     private static double AddEnergy(ReadOnlySpan<double> samples, int channels, double energy,

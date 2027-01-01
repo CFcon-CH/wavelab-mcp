@@ -1,11 +1,27 @@
 using WaveLab.Mcp.Bridge.Loudness.Meter;
 using WaveLab.Mcp.Bridge.Tests.Loudness.Signals;
+using WaveLab.Mcp.Contracts.Messages;
 using Xunit.Abstractions;
 
 namespace WaveLab.Mcp.Bridge.Tests.Loudness.Meter;
 
 public sealed class LoudnessMeterTests(ITestOutputHelper output)
 {
+    [Theory]
+    [InlineData(1, 16, 44100, 1, false, SampleFormat.Pcm16)]
+    [InlineData(1, 24, 48000, 2, false, SampleFormat.Pcm24)]
+    [InlineData(1, 32, 88200, 2, true, SampleFormat.Pcm32)]
+    [InlineData(3, 32, 96000, 1, true, SampleFormat.Float32)]
+    [InlineData(3, 64, 192000, 2, false, SampleFormat.Float64)]
+    public void MeasurementReportsSourceFormatAndFullFrameDuration(int tag, int bits, int rate, int channels,
+        bool extended, SampleFormat format)
+    {
+        int frames = rate / 10 + 13; // Includes a partial analysis hop.
+        using var wave = WaveFixture.Create(tag, bits, channels, rate, extended, new double[frames * channels]);
+        var result = LoudnessMeter.Measure(wave);
+        Assert.Equal(new LoudnessSource(TimeSpan.FromSeconds((double)frames / rate), rate, channels, format), result.Source);
+    }
+
     [Theory]
     [InlineData(44100, -23)]
     [InlineData(48000, -23)]

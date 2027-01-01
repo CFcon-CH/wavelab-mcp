@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using WaveLab.Mcp.Contracts.Messages;
 
 namespace WaveLab.Mcp.Bridge.Loudness.Wav;
 
@@ -10,6 +11,7 @@ internal sealed class WaveReader(Stream stream, WaveFormat format, uint size)
 
     public int SampleRate => format.SampleRate;
     public int Channels => format.Channels;
+    public SampleFormat Encoding => format.Encoding;
     public long FrameCount => size / format.FrameBytes;
 
     public static WaveReader Open(Stream stream, CancellationToken cancellationToken = default)
