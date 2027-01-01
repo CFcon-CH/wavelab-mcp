@@ -6,6 +6,7 @@ using WaveLab.Mcp.App.Clients;
 using WaveLab.Mcp.App.Loudness;
 using WaveLab.Mcp.Bridge.Composition;
 using WaveLab.Mcp.Contracts.BuildInfo;
+using WaveLab.Mcp.Contracts.Ports;
 using WaveLab.Mcp.Windows.LoudnessAccess;
 using WaveLab.Mcp.Windows.Profile;
 
@@ -24,14 +25,20 @@ internal static class Program
         if (args is [RemoveClientsSwitch, var report])
             return RemoveClients(new ClientSetup(ClientPlace.ForThisComputer()), report);
         using var mark = RunningMark.Hold();
-        // Reading stays locked: HostParts.ReadingUnlocked is not set here before the client has decided.
         var parts = HostParts.ForThisComputer();
-        FolderChoice? folders = null;
         if (OperatingSystem.IsWindows())
-        {
-            folders = new FolderChoice(FolderChoice.FileForThisUser, LoudnessFileAccess.Choose);
-            parts = WithConnection(WithMeasuring(parts, folders));
-        }
+            return RunWindows(parts, args);
+        return Run(new BridgeHost(parts), AppBuilderDesktopExtensions.UsePlatformDetect, args);
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static int RunWindows(HostParts parts, string[] args)
+    {
+        using var connection = WaveLabConnection.ForThisComputer(parts.Clock);
+        var folders = new FolderChoice(FolderChoice.FileForThisUser, LoudnessFileAccess.Choose);
+        // S3 test stand only: do not carry this reading override into main.
+        parts = WithMeasuring(parts with { ReadingUnlocked = true }, folders);
+        parts = WithConnection(parts, connection.Profile, connection.Platform);
         return Run(new BridgeHost(parts), AppBuilderDesktopExtensions.UsePlatformDetect, args, folders);
     }
 
@@ -40,11 +47,8 @@ internal static class Program
     internal static HostParts WithMeasuring(HostParts parts, FolderChoice folders) =>
         parts with { AudioFiles = new LoudnessFileAccess(folders), Measuring = folders };
 
-    internal static HostParts WithConnection(HostParts parts)
-    {
-        var profile = ConnectionProfile.Unqualified;
-        return ConnectionTools.Register(parts, profile.Block, null, profile.VerifyProcess);
-    }
+    internal static HostParts WithConnection(HostParts parts, ConnectionProfile profile, Func<IPlatformAccess>? platform) =>
+        ConnectionTools.RegisterDeferred(parts, profile.Block, platform, profile.VerifyProcess);
 
     /// <summary>The bridge runs exactly as long as the user interface, whatever ends it.</summary>
     /// <param name="folders">Null: this computer cannot measure, and the window does not mention it.</param>

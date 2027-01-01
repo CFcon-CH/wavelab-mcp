@@ -119,6 +119,9 @@ public interface IProbeDispatch
     [DispId(2)]
     [return: MarshalAs(UnmanagedType.VariantBool)]
     bool IsReady();
+
+    [DispId(3)]
+    void Quit();
 }
 
 [ComVisible(true)]
@@ -143,6 +146,12 @@ public sealed class ProbeDispatch : IProbeDispatch
         if (mode == ProbeMode.InvokeDenied)
             throw new COMException("Disposable fixture denied the invocation.", PlatformErrors.AccessDenied);
         return mode != ProbeMode.NotReady;
+    }
+
+    public void Quit()
+    {
+        Console.WriteLine("quit-called");
+        Console.Out.Flush();
     }
 }
 

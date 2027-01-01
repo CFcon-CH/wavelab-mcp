@@ -13,14 +13,18 @@ public static class ConnectionTools
 {
     /// <param name="platform">The STA binding for an approved profile; null in the offline product.</param>
     /// <param name="verifyProcess">Checks cached evidence of the instance reached by that binding, never the registered version alone.</param>
-    public static HostParts Register(HostParts parts, ErrorCode? profileBlock, IPlatformAccess? platform, Func<Version?> verifyProcess)
+    public static HostParts Register(HostParts parts, ErrorCode? profileBlock, IPlatformAccess? platform, Func<Version?> verifyProcess) =>
+        RegisterDeferred(parts, profileBlock, platform is null ? null : () => platform, verifyProcess);
+
+    public static HostParts RegisterDeferred(HostParts parts, ErrorCode? profileBlock, Func<IPlatformAccess>? platform,
+        Func<Version?> verifyProcess)
     {
         var connect = new Connect(parts.Clock, profileBlock, platform, verifyProcess);
         parts.Capabilities.Register(connect);
         return parts with { Permission = connect, Permits = connect.Permits, ReadReadiness = connect.Read };
     }
 
-    private sealed class Connect(TimeProvider clock, ErrorCode? profileBlock, IPlatformAccess? platform, Func<Version?> verifyProcess)
+    private sealed class Connect(TimeProvider clock, ErrorCode? profileBlock, Func<IPlatformAccess>? platform, Func<Version?> verifyProcess)
         : ICapability, IDispatchPermission
     {
         private static readonly TimeSpan Limit = DeadlineTable.Get(DeadlineKind.TotalStart).Limit;
@@ -82,14 +86,15 @@ public static class ConnectionTools
 
         private async Task<(Version?, ErrorCode?)> ReachAsync(CancellationToken deadline)
         {
-            PlatformReply activation = await platform!.ActivateAsync().WaitAsync(deadline).ConfigureAwait(false);
+            var access = platform!();
+            PlatformReply activation = await access.ActivateAsync().WaitAsync(deadline).ConfigureAwait(false);
             if (activation.Error is { } failure)
                 return (null, failure == ErrorCode.AccessDenied ? failure : ErrorCode.OutcomeUnknown);
             if (!activation.Value)
                 return (null, ErrorCode.OutcomeUnknown);
 
             deadline.ThrowIfCancellationRequested();
-            PlatformReply ready = await platform.CheckReadyAsync().WaitAsync(deadline).ConfigureAwait(false);
+            PlatformReply ready = await access.CheckReadyAsync().WaitAsync(deadline).ConfigureAwait(false);
             if (ready.Error is not null || !ready.Value)
                 return (null, ErrorCode.OutcomeUnknown);
             return verifyProcess() is { } version ? (version, null) : (null, ErrorCode.VerificationFailed);

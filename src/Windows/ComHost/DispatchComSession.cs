@@ -21,6 +21,9 @@ internal sealed class DispatchComSession : IComSession
     // Supply this cached, immutable value to ConnectionProfile.Check; it does not call COM.
     public ProcessImage? Reached => Volatile.Read(ref reached);
 
+    // The standalone S3 test tool invokes its test-only command on this exact STA reference.
+    internal nint Proxy => proxy;
+
     public static DispatchComSession Open(RegisteredContract contract) =>
         Open(contract, ProcessEvidence.Sample, DispatchNative.ProxyPid);
 

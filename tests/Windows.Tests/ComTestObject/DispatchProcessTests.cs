@@ -49,6 +49,7 @@ public sealed class DispatchProcessTests
         Process? expected = null;
         Process? responder = null;
         StaComHost? host = null;
+        WaveLabConnection? connection = null;
         try
         {
             bool foreign = scenario == "foreign";
@@ -97,7 +98,6 @@ public sealed class DispatchProcessTests
                 return stamp;
             }
 
-            var profile = ConnectionProfile.Check(contract, approved, () => session?.Reached);
             int? ProxyPid(nint proxy) => scenario switch
             {
                 "marshal-denied" => throw new COMException("Fixture denied marshaling.", PlatformErrors.AccessDenied),
@@ -105,22 +105,24 @@ public sealed class DispatchProcessTests
                 "replacement" when snapshots == 2 => 1,
                 _ => DispatchNative.ProxyPid(proxy),
             };
-            host = new StaComHost(() => session = scenario switch
+            connection = new WaveLabConnection(contract, approved, TimeProvider.System, binding => session = scenario switch
             {
-                "matching" => DispatchComSession.Open(contract),
-                _ => DispatchComSession.Open(contract, Sample, ProxyPid),
-            }, TimeProvider.System, Watchdog);
+                "matching" => DispatchComSession.Open(binding),
+                _ => DispatchComSession.Open(binding, Sample, ProxyPid),
+            });
+            var profile = connection.Profile;
             Assert.Null(profile.Block);
             Assert.Null(profile.VerifyProcess());
             var parts = HostParts.ForThisComputer();
             using var ownership = parts.Ownership;
-            parts = ConnectionTools.Register(parts, profile.Block, host, profile.VerifyProcess);
+            parts = ConnectionTools.RegisterDeferred(parts, profile.Block, connection.Platform, profile.VerifyProcess);
             var capability = Assert.IsType<ICapability>(parts.Capabilities.Find("connect"), exactMatch: false);
             var order = new Order(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 1, "connect", EffectClass.None,
                 JsonSerializer.SerializeToElement(new { allow_start = false }));
             Assert.Equal(ErrorCode.StartForbidden, parts.Permission.Check(order));
             Assert.Null(session);
 
+            host = Assert.IsType<StaComHost>(connection.Platform!());
             var result = await capability.ExecuteAsync(order with { Arguments = JsonSerializer.SerializeToElement(new { allow_start = true }) })
                 .WaitAsync(Watchdog);
             Assert.Equal("factory-entered", await ReadAsync(responder));
@@ -141,7 +143,7 @@ public sealed class DispatchProcessTests
         }
         finally
         {
-            host?.Dispose();
+            connection?.Dispose();
             End(responder);
             End(expected);
             responder?.Dispose();
@@ -150,6 +152,26 @@ public sealed class DispatchProcessTests
                 await host.Completion.WaitAsync(Watchdog);
             File.Delete(uniqueHost);
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ABlockedProfileNeverObtainsAnActivationBinding(bool foreign)
+    {
+        var approved = WaveLabConnection.Approved;
+        var contract = new RegisteredContract(approved.ClassId, "fixture.exe", new Version(0, 0),
+            approved.TypeLibraryId, approved.TypeLibraryVersion, "fixture.tlb", approved.TypeLibraryHash);
+        using var connection = new WaveLabConnection(foreign ? contract : null, approved,
+            TimeProvider.System, _ => throw new InvalidOperationException("Activation must not be attempted."));
+        var parts = ConnectionTools.RegisterDeferred(HostParts.ForThisComputer(), connection.Profile.Block,
+            connection.Platform, connection.Profile.VerifyProcess);
+        using var ownership = parts.Ownership;
+        var order = new Order(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 1, "connect", EffectClass.None,
+            JsonSerializer.SerializeToElement(new { allow_start = true }));
+        Assert.Equal(ErrorCode.ProfileMismatch, parts.Permission.Check(order));
+        Assert.Null(connection.Platform);
+        Assert.Null(connection.Profile.VerifyProcess());
     }
 
     private static int? MalformedProxyPid(string scenario, int pid)
