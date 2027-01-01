@@ -41,7 +41,7 @@ public sealed class DesktopSectionTests : IDisposable
 
     [Fact]
     public Task TheCheckNeedsAnExtension() => HeadlessApp.RunAsync(() =>
-        Assert.StartsWith("Es gibt keine lesbare Erweiterung.", ClientsDialogTests.After(Open(), ClientTexts.DesktopCheck), StringComparison.Ordinal));
+        Assert.StartsWith("Es gibt keine lesbare Erweiterung für den installierten Adapter.", ClientsDialogTests.After(Open(), ClientTexts.DesktopCheck), StringComparison.Ordinal));
 
     [Fact]
     public Task TheDialogStaysWhileTheExtensionIsPrepared() => HeadlessApp.RunAsync(() =>

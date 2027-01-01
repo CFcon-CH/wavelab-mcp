@@ -141,9 +141,53 @@ public sealed class ClaudeDesktopExtensionTests : IDisposable
         if (content is not null)
             File.WriteAllText(desktop.Package, content);
 
-        Assert.Equal(new ClientResult(ClientOutcome.FileFailed, desktop.Package), desktop.ConfirmInstalled());
+        AssertNotConfirmed();
+    }
 
-        Assert.False(fixture.Place.HasProof(Proof));
+    /// <summary>Also a complete manifest with the right name is not the prepared file.</summary>
+    [Theory]
+    [InlineData("WaveLab MCP 00000000")]
+    [InlineData(null)]
+    public void AReplacedFileGetsNoProof(string? otherName)
+    {
+        string name = desktop.Prepare(DesktopAnswer.Absent).Extension!;
+        ReplaceManifest(manifest => otherName is null ? $"{manifest} " : manifest.Replace(name, otherName, StringComparison.Ordinal));
+
+        AssertNotConfirmed();
+    }
+
+    [Fact]
+    public void ADeletedFileGetsNoProof()
+    {
+        desktop.Prepare(DesktopAnswer.Absent);
+        File.Delete(desktop.Package);
+
+        AssertNotConfirmed();
+        Assert.True(desktop.LeavesFiles);
+    }
+
+    /// <summary>The bridge may be restarted while the user installs the extension.</summary>
+    [Fact]
+    public void ThePreparedFileIsStillKnownAfterARestart()
+    {
+        string name = desktop.Prepare(DesktopAnswer.Absent).Extension!;
+
+        Assert.Equal(name, new ClientSetup(fixture.Place).Desktop.ConfirmInstalled().Extension);
+    }
+
+    /// <summary>The other command is a real adapter, so a start would find it.</summary>
+    [Fact]
+    public async Task TheCheckStartsOnlyTheInstalledAdapter()
+    {
+        desktop.Prepare(DesktopAnswer.Absent);
+        ReplaceManifest(text =>
+        {
+            var manifest = JsonNode.Parse(text)!;
+            manifest["server"]!["mcp_config"]!["command"] = ClientPlace.ForThisComputer().Adapter;
+            return manifest.ToJsonString();
+        });
+
+        Assert.Equal(ConnectionFinding.NoExtension, await desktop.CheckAsync(TimeSpan.FromSeconds(10)));
     }
 
     [Theory]
@@ -151,7 +195,34 @@ public sealed class ClaudeDesktopExtensionTests : IDisposable
     [InlineData("null")]
     [InlineData("{}")]
     [InlineData("""{"Name":null,"Version":"1","Sha256":"1","Manifest":"1"}""")]
-    public void AProofThatCannotBeReadIsUnclear(string proof)
+    [InlineData("""{"Name":"","Version":"","Sha256":"","Manifest":""}""")]
+    public void AProofThatCannotBeReadIsUnclear(string proof) => AssertUnclear(proof);
+
+    /// <summary>Each case spoils one value of a valid proof. The manifest follows where it can, so that only this value is wrong.</summary>
+    [Theory]
+    [InlineData("", "1.2.3", 64, "", "1.2.3")]
+    [InlineData("Other", "1.2.3", 64, "Other", "1.2.3")]
+    [InlineData("WaveLab MCP 4F7A21C9", "", 64, "WaveLab MCP 4F7A21C9", "")]
+    [InlineData("WaveLab MCP 4F7A21C9", "1.2.3", 0, "WaveLab MCP 4F7A21C9", "1.2.3")]
+    [InlineData("WaveLab MCP 4F7A21C9", "1.2.3", 64, "WaveLab MCP 00000000", "1.2.3")]
+    [InlineData("WaveLab MCP 4F7A21C9", "1.2.3", 64, "WaveLab MCP 4F7A21C9", "1.2.4")]
+    public void AProofWithAWrongValueIsUnclear(string name, string version, int digits, string manifestName, string manifestVersion) =>
+        AssertUnclear(ProofOf(name, version, digits, manifestName, manifestVersion));
+
+    /// <summary>Control for the cases above.</summary>
+    [Fact]
+    public void AProofWithoutAWrongValueIsOwn()
+    {
+        fixture.Place.StoreProof(Proof, ProofOf("WaveLab MCP 4F7A21C9", "1.2.3", 64, "WaveLab MCP 4F7A21C9", "1.2.3"));
+
+        Assert.Equal(new ClientResult(ClientOutcome.Own, desktop.Package, Extension: "WaveLab MCP 4F7A21C9, Version 1.2.3"), desktop.ShowOrigin());
+    }
+
+    private static string ProofOf(string name, string version, int digits, string manifestName, string manifestVersion) =>
+        JsonSerializer.Serialize(new DesktopProof(name, version, new string('A', digits),
+            new JsonObject { ["display_name"] = manifestName, ["version"] = manifestVersion }.ToJsonString()));
+
+    private void AssertUnclear(string proof)
     {
         fixture.Place.StoreProof(Proof, proof);
 
@@ -203,6 +274,27 @@ public sealed class ClaudeDesktopExtensionTests : IDisposable
 
         Assert.Equal(OperatingSystem.IsWindows() ? new ClientResult(ClientOutcome.FileFailed, desktop.Package) : new ClientResult(ClientOutcome.Removed), result);
         Assert.Equal(OperatingSystem.IsWindows(), fixture.Place.HasProof(Proof));
+    }
+
+    private void AssertNotConfirmed()
+    {
+        var result = desktop.ConfirmInstalled();
+
+        Assert.Equal(new ClientResult(ClientOutcome.NotConfirmed, desktop.Package), result);
+        Assert.Contains("ist nicht festgehalten", ClientTexts.DescribeDesktop(result), StringComparison.Ordinal);
+        Assert.Equal(ClientOutcome.NoProof, desktop.ShowOrigin().Outcome);
+    }
+
+    private void ReplaceManifest(Func<string, string> change)
+    {
+        using var archive = ZipFile.Open(desktop.Package, ZipArchiveMode.Update);
+        var entry = archive.GetEntry("manifest.json")!;
+        string text;
+        using (var reader = new StreamReader(entry.Open()))
+            text = reader.ReadToEnd();
+        entry.Delete();
+        using var writer = new StreamWriter(archive.CreateEntry("manifest.json").Open());
+        writer.Write(change(text));
     }
 
     private void AssertNothingPrepared(ClientResult expected, DesktopAnswer answer = DesktopAnswer.Absent)

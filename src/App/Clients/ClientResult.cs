@@ -40,6 +40,9 @@ internal enum ClientOutcome
     /// <summary>The user has confirmed the installation.</summary>
     Confirmed,
 
+    /// <summary>The file is missing or is not the one this program prepared, so there is no proof.</summary>
+    NotConfirmed,
+
     /// <summary>The extension comes from this program.</summary>
     Own,
 

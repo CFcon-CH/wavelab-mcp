@@ -55,7 +55,7 @@ Type: dirifempty; Name: "{localappdata}\CFcon\WaveLabMcpClients"
 { The app removes its own, unchanged entries at the clients and writes down what it did. The uninstaller only shows that. }
 procedure CurUninstallStepChanged(Step: TUninstallStep);
 var
-  Report, Text, Extension, Proof: String;
+  Report, Text, Extension, Prepared, Proof: String;
   Lines: TArrayOfString;
   Code, I: Integer;
 begin
@@ -76,15 +76,17 @@ begin
   if UninstallSilent then
     Exit;
   MsgBox(Text, mbInformation, MB_OK);
-  { Names from ClaudeDesktopExtension.cs. Both files stay unless the user says that the extension is gone. }
+  { Names from ClaudeDesktopExtension.cs. All files stay unless the user says that the extension is gone. }
   Extension := ExpandConstant('{localappdata}\CFcon\WaveLabMcpClients\WaveLabMcpBridge.mcpb');
+  Prepared := ExpandConstant('{localappdata}\CFcon\WaveLabMcpClients\claude-desktop-prepared.txt');
   Proof := ExpandConstant('{localappdata}\CFcon\WaveLabMcpClients\claude-desktop.txt');
-  if (FileExists(Extension) or FileExists(Proof))
+  if (FileExists(Extension) or FileExists(Prepared) or FileExists(Proof))
     and (MsgBox('Ist WaveLab in Claude Desktop schon entfernt?' + #13#10#13#10
       + 'Bei Ja werden die vorbereitete Erweiterung und ihr Herkunftsnachweis gelöscht. Im Zweifel Nein wählen, dann bleiben beide liegen.',
       mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES) then
   begin
     DeleteFile(Extension);
+    DeleteFile(Prepared);
     DeleteFile(Proof);
   end;
 end;

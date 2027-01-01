@@ -52,7 +52,7 @@ internal static class ClientTexts
         [ConnectionFinding.NoAdapter] = "Der Adapter antwortet nicht. Bitte die Bridge neu installieren.",
         [ConnectionFinding.NoBridge] = "Der Adapter antwortet, erreicht die Bridge aber nicht. Bitte die Bridge neu starten.",
         [ConnectionFinding.Works] = "Adapter und Bridge antworten. Status und Diagnose sind angekommen.",
-        [ConnectionFinding.NoExtension] = "Es gibt keine lesbare Erweiterung. Bitte zuerst „Erweiterung vorbereiten“ wählen.",
+        [ConnectionFinding.NoExtension] = "Es gibt keine lesbare Erweiterung für den installierten Adapter. Bitte zuerst „Erweiterung vorbereiten“ wählen.",
     };
 
     public static string Add(Client client) => $"Bei {client.DisplayName} eintragen";
@@ -107,6 +107,7 @@ internal static class ClientTexts
             ClientOutcome.Prepared => $"{name}: „{result.Extension}“ ist bereit und geöffnet. {InstallByHand(result)}",
             ClientOutcome.NotOpened => $"{name}: „{result.Extension}“ ist bereit, liess sich aber nicht öffnen. {InstallByHand(result)}",
             ClientOutcome.Confirmed => $"{name}: Die Installation von „{result.Extension}“ ist festgehalten.",
+            ClientOutcome.NotConfirmed => $"{name}: Die Installation ist nicht festgehalten. {result.Path} fehlt, ist nicht lesbar oder ist nicht mehr die vorbereitete Datei. {byHand}",
             ClientOutcome.Own => $"{name}: Von der Bridge stammt „{result.Extension}“. Bitte unter „Extensions“ nur entfernen, wenn genau ein Eintrag passt. "
                 + $"Ist die Kennung dort nicht sichtbar, genügt genau ein Eintrag „{ClaudeDesktopExtension.ListName}“. Erteilte Freigaben für Werkzeuge können dabei verloren gehen.",
             ClientOutcome.StillThere => $"{name}: Datei und Nachweis bleiben, bis WaveLab dort sicher weg ist. {NothingChanged}",

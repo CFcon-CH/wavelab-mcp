@@ -20,6 +20,9 @@ internal sealed class ClaudeDesktopExtension(ClientPlace place, Client claude)
     public const string DisplayName = "Claude Desktop";
     public const string ListName = "WaveLab MCP";
     private const string ProofName = "claude-desktop";
+
+    /// <summary>What was prepared last. It says nothing about an installation.</summary>
+    private const string PreparedName = "claude-desktop-prepared";
     private const string ManifestName = "manifest.json";
     private const string TextName = "liesmich.txt";
 
@@ -28,7 +31,7 @@ internal sealed class ClaudeDesktopExtension(ClientPlace place, Client claude)
     public string Adapter => place.Adapter;
 
     /// <summary>True until the user has confirmed that the extension is gone.</summary>
-    public bool LeavesFiles => File.Exists(Package) || place.HasProof(ProofName);
+    public bool LeavesFiles => File.Exists(Package) || place.HasProof(PreparedName) || place.HasProof(ProofName);
 
     /// <summary>Creates the file and opens it. Only if the user saw no WaveLab in Claude Desktop and Claude Code has none.</summary>
     public ClientResult Prepare(DesktopAnswer desktop)
@@ -40,12 +43,15 @@ internal sealed class ClaudeDesktopExtension(ClientPlace place, Client claude)
         if (new ClaudeSources(claude.Settings, place.Adapter).Look() is { } found)
             return new ClientResult(found.Taken ? ClientOutcome.Taken : ClientOutcome.Unreadable, found.Source);
         string name = $"{ListName} {RandomNumberGenerator.GetHexString(8)}";
+        string version = typeof(ClaudeDesktopExtension).Assembly.GetName().Version!.ToString(3);
+        string manifest = Manifest(name, version);
+        byte[] package = Pack(manifest);
         try
         {
             // The user has just seen that an earlier extension is gone, so its proof must not speak for the new one.
             place.DeleteProof(ProofName);
-            Directory.CreateDirectory(place.Data);
-            File.WriteAllBytes(Package, Pack(name));
+            place.StoreProof(PreparedName, JsonSerializer.Serialize(new DesktopProof(name, version, Hash(package), manifest)));
+            File.WriteAllBytes(Package, package);
         }
         catch (Exception)
         {
@@ -62,21 +68,21 @@ internal sealed class ClaudeDesktopExtension(ClientPlace place, Client claude)
         }
     }
 
-    /// <summary>The user says that the extension is installed. Until then, also after a break, its origin is not proven.</summary>
+    /// <summary>The user says that the extension is installed. Only the file that was prepared here, byte for byte, gets a proof.</summary>
     public ClientResult ConfirmInstalled()
     {
         try
         {
-            string manifest = ReadManifest();
-            var content = JsonElement.Parse(manifest);
-            var proof = new DesktopProof(content.GetProperty("display_name").GetString()!, content.GetProperty("version").GetString()!,
-                Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Package))), manifest);
-            place.StoreProof(ProofName, JsonSerializer.Serialize(proof));
-            return new ClientResult(ClientOutcome.Confirmed, Package, Extension: proof.Name);
+            string text = place.ReadProof(PreparedName)!;
+            var prepared = Parse(text);
+            if (prepared.Sha256 != Hash(File.ReadAllBytes(Package)))
+                return new ClientResult(ClientOutcome.NotConfirmed, Package);
+            place.StoreProof(ProofName, text);
+            return new ClientResult(ClientOutcome.Confirmed, Package, Extension: prepared.Name);
         }
         catch (Exception)
         {
-            return new ClientResult(ClientOutcome.FileFailed, Package);
+            return new ClientResult(ClientOutcome.NotConfirmed, Package);
         }
     }
 
@@ -87,7 +93,7 @@ internal sealed class ClaudeDesktopExtension(ClientPlace place, Client claude)
         {
             if (place.ReadProof(ProofName) is not { } text)
                 return new ClientResult(ClientOutcome.NoProof);
-            var proof = JsonSerializer.Deserialize<DesktopProof>(text, JsonSerializerOptions.Strict)!;
+            var proof = Parse(text);
             return new ClientResult(ClientOutcome.Own, Package, Extension: $"{proof.Name}, Version {proof.Version}");
         }
         catch (Exception)
@@ -107,6 +113,7 @@ internal sealed class ClaudeDesktopExtension(ClientPlace place, Client claude)
         {
             if (File.Exists(Package))
                 File.Delete(Package);
+            place.DeleteProof(PreparedName);
             place.DeleteProof(ProofName);
             return new ClientResult(ClientOutcome.Removed);
         }
@@ -116,30 +123,44 @@ internal sealed class ClaudeDesktopExtension(ClientPlace place, Client claude)
         }
     }
 
-    /// <summary>Starts exactly what Claude Desktop would start.</summary>
+    /// <summary>Starts what Claude Desktop would start, but only if that is the installed adapter.</summary>
     public async Task<ConnectionFinding> CheckAsync(TimeSpan limit)
     {
-        string command;
         try
         {
-            command = JsonElement.Parse(ReadManifest()).GetProperty("server").GetProperty("mcp_config").GetProperty("command").GetString()!;
+            if (JsonElement.Parse(ReadManifest()).GetProperty("server").GetProperty("mcp_config").GetProperty("command").GetString() != place.Adapter)
+                return ConnectionFinding.NoExtension;
         }
         catch (Exception)
         {
             return ConnectionFinding.NoExtension;
         }
-        return await ConnectionCheck.RunAsync(command, limit).ConfigureAwait(false);
+        return await ConnectionCheck.RunAsync(place.Adapter, limit).ConfigureAwait(false);
     }
 
-    private byte[] Pack(string name)
+    /// <summary>Throws unless every value is one that <see cref="Prepare"/> writes. The file itself is not needed.</summary>
+    private static DesktopProof Parse(string text)
     {
-        // The adapter stays where it is installed, so an update of the bridge needs no new extension.
-        var manifest = new JsonObject
+        var proof = JsonSerializer.Deserialize<DesktopProof>(text, JsonSerializerOptions.Strict)!;
+        var manifest = JsonElement.Parse(proof.Manifest);
+        bool valid = proof.Name.StartsWith($"{ListName} ", StringComparison.Ordinal)
+            && Version.TryParse(proof.Version, out _)
+            && Convert.FromHexString(proof.Sha256).Length == SHA256.HashSizeInBytes
+            && manifest.GetProperty("display_name").GetString() == proof.Name
+            && manifest.GetProperty("version").GetString() == proof.Version;
+        return valid ? proof : throw new FormatException();
+    }
+
+    private static string Hash(byte[] package) => Convert.ToHexString(SHA256.HashData(package));
+
+    /// <summary>The adapter stays where it is installed, so an update of the bridge needs no new extension.</summary>
+    private string Manifest(string name, string version) =>
+        new JsonObject
         {
             ["manifest_version"] = "0.3",
             ["name"] = "wavelab-mcp-bridge",
             ["display_name"] = name,
-            ["version"] = typeof(ClaudeDesktopExtension).Assembly.GetName().Version!.ToString(3),
+            ["version"] = version,
             ["description"] = "Startet den Adapter der installierten WaveLab MCP Bridge. Kein Produkt von Steinberg.",
             ["author"] = new JsonObject { ["name"] = "CFcon" },
             ["server"] = new JsonObject
@@ -149,11 +170,14 @@ internal sealed class ClaudeDesktopExtension(ClientPlace place, Client claude)
                 ["mcp_config"] = new JsonObject { ["command"] = place.Adapter, ["args"] = new JsonArray() },
             },
             ["compatibility"] = new JsonObject { ["platforms"] = new JsonArray("win32") },
-        };
+        }.ToJsonString();
+
+    private static byte[] Pack(string manifest)
+    {
         using var stream = new MemoryStream();
         using (var archive = new ZipArchive(stream, ZipArchiveMode.Create))
         {
-            Write(archive, ManifestName, manifest.ToJsonString());
+            Write(archive, ManifestName, manifest);
             Write(archive, TextName, "Diese Erweiterung enthält kein Programm. Sie startet den Adapter der installierten WaveLab MCP Bridge.");
         }
         return stream.ToArray();

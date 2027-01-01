@@ -9,7 +9,7 @@ internal enum ConnectionFinding
     NoBridge,
     Works,
 
-    /// <summary>There is no readable extension to take the command from.</summary>
+    /// <summary>There is no readable extension that starts the installed adapter.</summary>
     NoExtension,
 }
 

@@ -33,9 +33,9 @@ Die Bridge ändert in Claude Desktop nichts. Sie bereitet eine Erweiterung vor, 
 1. Beide Listen ansehen und am besten als Bildschirmfoto festhalten, dann die Fragen im Dialog beantworten.
 2. „Erweiterung vorbereiten“ wählen. Die Bridge erzeugt eine Datei und öffnet sie. Der Name enthält eine zufällige Kennung, zum Beispiel „WaveLab MCP 4F7A21C9“. Öffnet Windows die Datei nicht, in Claude Desktop in den Einstellungen unter „Extensions“ die Datei installieren, die der Dialog nennt.
 3. Die Erweiterung in Claude Desktop installieren.
-4. Im Dialog „Installation bestätigen“ wählen. Erst damit hält die Bridge fest, dass die Erweiterung von ihr stammt.
+4. Im Dialog „Installation bestätigen“ wählen. Erst damit hält die Bridge fest, dass die Erweiterung von ihr stammt. Fehlt die vorbereitete Datei oder wurde sie ersetzt, hält sie nichts fest.
 
-„Erweiterung prüfen“ startet den Adapter mit dem Befehl aus der Datei. Die Datei enthält den Ordner der Installation und damit meist den Benutzernamen, bitte nicht weitergeben. Nach einem Update der Bridge braucht es keine neue Erweiterung.
+„Erweiterung prüfen“ startet den Adapter, wenn der Befehl in der Datei zum installierten Adapter gehört. Die Datei enthält den Ordner der Installation und damit meist den Benutzernamen, bitte nicht weitergeben. Nach einem Update der Bridge braucht es keine neue Erweiterung.
 
 ### Danach
 
