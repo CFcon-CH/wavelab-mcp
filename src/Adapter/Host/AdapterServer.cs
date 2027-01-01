@@ -50,12 +50,17 @@ internal static class AdapterServer
     private static async Task PassAsync(McpMessageHandler next, MessageContext context, ToolListChanges changes, CancellationToken cancellationToken)
     {
         await next(context, cancellationToken).ConfigureAwait(false);
-        if (context.JsonRpcMessage is JsonRpcNotification
-            {
-                Method: NotificationMethods.InitializedNotification or NotificationMethods.SubscriptionsAcknowledgedNotification
-            })
+        if (context.JsonRpcMessage is JsonRpcNotification message && AllowsReports(message))
             changes.Open();
     }
+
+    /// <summary>A subscription may be acknowledged without the tool list. Reports would then still get lost.</summary>
+    private static bool AllowsReports(JsonRpcNotification message) => message.Method switch
+    {
+        NotificationMethods.InitializedNotification => true,
+        NotificationMethods.SubscriptionsAcknowledgedNotification => (bool?)message.Params!["notifications"]!["toolsListChanged"] == true,
+        _ => false,
+    };
 
     /// <summary>
     /// The SDK would accept two older versions that <see cref="McpErrorLayer"/> does not cover and that have no typed results.

@@ -93,6 +93,26 @@ public sealed class ToolListChangesTests(ITestOutputHelper report)
     }
 
     [Fact]
+    public async Task ASubscriptionWithoutTheToolListDoesNotUseUpTheReport()
+    {
+        await using var bridge = new TestBridge { Answer = Answer(true) };
+        await using var client = TestClient.Start(bridge.CreateClient().ConnectOnceAsync, Tools());
+        await client.NegotiateAsync(TestClient.Modern);
+        await client.RequestWithoutReplyAsync("subscriptions/listen",
+            new JsonObject { ["notifications"] = new JsonObject { ["promptsListChanged"] = true } });
+        var granted = (await client.NextNotificationAsync()).GetProperty("params").GetProperty("notifications");
+        Assert.Empty(granted.EnumerateObject());
+        // The adapter takes in the release while nobody listens for it.
+        await client.CallAsync("diagnostics");
+
+        int? subscription = await PrepareAsync(client, TestClient.Modern);
+        AssertChange(await client.NextNotificationAsync(), subscription);
+        Assert.Equal(Full, await ListAsync(client));
+        await client.EndAsync();
+        Assert.Single(client.Notifications, IsChange);
+    }
+
+    [Fact]
     public async Task WithoutASubscriptionTheNewestVersionGetsNoMessageButTheRightList()
     {
         await using var bridge = new TestBridge { Answer = Answer(false) };
