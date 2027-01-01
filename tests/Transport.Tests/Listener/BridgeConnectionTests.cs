@@ -66,6 +66,31 @@ public sealed class BridgeConnectionTests
             BridgeMessageCodec.Decode(await TransportFrame.ReadAsync(reply, CancellationToken.None)).Message).CorrelationId);
     }
 
+    [Fact]
+    public async Task MeasurementRequestIsDispatchedOnceAndReceivesExactlyOneReply()
+    {
+        var request = new MeasurementRequest(Guid.NewGuid(), "synthetic.wav");
+        var answer = new MeasurementFailed(request.CorrelationId, new MeasurementFailure(ErrorCode.MeasurementOff, null));
+        using var encoded = new MemoryStream();
+        Assert.True(BridgeMessageCodec.TryEncode(request, out byte[] payload));
+        await TransportFrame.WriteAsync(encoded, payload, CancellationToken.None);
+        using var duplex = new Transcript(encoded.ToArray());
+        Guid connection = Guid.NewGuid();
+        int received = 0;
+        await ServeAsync(duplex, connection, (id, message, _) =>
+        {
+            Assert.Equal(connection, id);
+            Assert.Equal(request, Assert.IsType<MeasurementRequest>(message));
+            received++;
+            return ValueTask.FromResult<BridgeMessage>(answer);
+        });
+        Assert.Equal(1, received);
+        using var reply = new MemoryStream(duplex.Written);
+        byte[] frame = await TransportFrame.ReadAsync(reply, CancellationToken.None);
+        Assert.Equal(answer, Assert.IsType<MeasurementFailed>(BridgeMessageCodec.Decode(frame).Message));
+        Assert.Equal(reply.Length, reply.Position);
+    }
+
     [Theory]
     [InlineData(1)]
     [InlineData(2)]

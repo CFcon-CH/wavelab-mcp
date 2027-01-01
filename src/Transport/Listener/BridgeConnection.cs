@@ -30,7 +30,7 @@ public static class BridgeConnection
         try
         {
             Task<BridgeMessage?> next = ReadAsync(stream, cancellationToken);
-            while (await next.ConfigureAwait(false) is { } message and (StatusRequest or DiagnosticsRequest or OrderRequest))
+            while (await next.ConfigureAwait(false) is { } message and (StatusRequest or DiagnosticsRequest or OrderRequest or MeasurementRequest))
             {
                 Task<BridgeMessage> reply = dispatch(connection, message, cancellationToken).AsTask();
                 // Nobody awaits an abandoned request any more, its late failure still counts as observed.
