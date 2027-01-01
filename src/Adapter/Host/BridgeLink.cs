@@ -161,8 +161,9 @@ internal sealed class BridgeLink : IAsyncDisposable
             return;
         Volatile.Write(ref current, new Finding(null, failure, clock.GetTimestamp()));
         log.Write(Describe(failure));
-        if (renew)
-            Volatile.Write(ref series, RunSeriesAsync(series));
+        if (!renew)
+            return;
+        Volatile.Write(ref series, RunSeriesAsync(series));
     }
 
     private async Task RunSeriesAsync(Task previous)
