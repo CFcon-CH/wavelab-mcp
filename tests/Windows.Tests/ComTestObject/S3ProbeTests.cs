@@ -10,6 +10,12 @@ public sealed class S3ProbeTests
     private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(20);
 
     [Fact]
+    public void MissingProcessLeavesDcomParentUnknown()
+    {
+        Assert.Null((bool?)LaunchParent.IsDcomLaunch(-1));
+    }
+
+    [Fact]
     public void LookReportsTheFullNumberSeparatelyAndNeverActivates()
     {
         var candidate = new Candidate(65536, DateTime.UnixEpoch, true);
