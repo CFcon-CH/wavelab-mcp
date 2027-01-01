@@ -396,7 +396,8 @@
         "dependencies": {
           "Avalonia.Desktop": "[12.2.2, 12.2.2]",
           "Avalonia.Themes.Fluent": "[12.2.2, 12.2.2]",
-          "Bridge": "[1.0.0, )"
+          "Bridge": "[1.0.0, )",
+          "ModelContextProtocol": "[2.5.0, 2.5.0]"
         }
       },
       "Avalonia": {
