@@ -16,6 +16,9 @@ public sealed class MeasurementService(IAudioFileAccess files, IMeasurementSwitc
     private static readonly TimeSpan Limit = DeadlineTable.Get(DeadlineKind.MeasurementInBridge).Limit;
     private bool occupied;
 
+    /// <summary>Whether a folder is chosen. Says nothing about a running measurement.</summary>
+    public bool IsOn => !control.Selection.IsCancellationRequested;
+
     /// <exception cref="OperationCanceledException">The bridge stops. There is no answer any more.</exception>
     public async Task<MeasurementAnswer> MeasureAsync(MeasurementRequest request, CancellationToken stopping)
     {

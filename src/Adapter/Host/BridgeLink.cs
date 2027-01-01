@@ -13,6 +13,7 @@ internal sealed record Exchange<T>(T? Report, ConnectionFailure? Failure, TimeSp
 /// <summary>
 /// The connection of this adapter to the bridge. One bounded series of attempts runs at the start, one after each loss of an
 /// admitted connection and one when a call finds neither a connection nor a running series. Without calls there are no more.
+/// Each measurement has a short connection of its own.
 /// </summary>
 internal sealed class BridgeLink : IAsyncDisposable
 {
@@ -101,6 +102,34 @@ internal sealed class BridgeLink : IAsyncDisposable
                 !Volatile.Read(ref series).IsCompleted);
         }
     }
+
+    /// <summary>
+    /// Measures over a connection of its own, because a connection carries only one exchange at a time and status and diagnosis
+    /// must not wait for it. There is one attempt to connect, and the request is sent at most once. The connection ends with the
+    /// call, so a call that is given up ends the measurement in the bridge as well.
+    /// </summary>
+    public async Task<MeasurementAnswer> MeasureAsync(string path, CancellationToken cancellationToken)
+    {
+        var request = new MeasurementRequest(Guid.NewGuid(), path);
+        using var patience = new CancellationTokenSource(ReconnectPolicy.AttemptLimit, clock);
+        using var attempt = CancellationTokenSource.CreateLinkedTokenSource(patience.Token, cancellationToken);
+        try
+        {
+            (ClientConnection? connection, ConnectionFailure? failure) = await ConnectAsync(attempt.Token).ConfigureAwait(false);
+            if (failure is not null)
+                return new MeasurementFailed(request.CorrelationId, new MeasurementFailure(failure.Code, null));
+            using (connection)
+                return await connection!.SendMeasurementAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Given up before anything was sent.
+            return ConnectionErrors.AfterMeasurementSend(request.CorrelationId, null);
+        }
+    }
+
+    /// <summary>Ends one second before the deadline of the answer, which is left for sending it.</summary>
+    public CancellationTokenSource LimitAnswer(DeadlineKind kind) => new(DeadlineTable.Get(kind).Limit - TimeSpan.FromSeconds(1), clock);
 
     public async ValueTask DisposeAsync()
     {

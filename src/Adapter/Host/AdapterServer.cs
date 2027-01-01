@@ -29,12 +29,12 @@ internal static class AdapterServer
             // Without this no change is announced. A list that cannot change must not promise one.
             options.ToolCollection = changes;
             link.ReleasesChanged += changes.Check;
-            McpMessageFilter opening = next => (context, token) => PassAsync(next, context, changes, token);
-            options.Filters.Message.IncomingFilters.Add(opening);
-            options.Filters.Message.OutgoingFilters.Add(opening);
+            options.Filters.Message.IncomingFilters.Add(next => (context, token) => PassAsync(next, context, EndsHandshake, changes, token));
+            options.Filters.Message.OutgoingFilters.Add(next => (context, token) => PassAsync(next, context, GrantsReports, changes, token));
         }
+        using var gone = new CancellationTokenSource();
         options.Handlers.ListToolsHandler = (_, _) => ListAsync(link, changes);
-        options.Handlers.CallToolHandler = (request, _) => CallAsync(request, link, tools);
+        options.Handlers.CallToolHandler = (request, token) => CallAsync(request, link, tools, gone.Token, token);
         options.Filters.Message.IncomingFilters.Add(next => (context, token) =>
         {
             OfferCheckedVersion(context.JsonRpcMessage);
@@ -43,24 +43,35 @@ internal static class AdapterServer
         });
         // No logger: the SDK would write client data to the error channel.
         await using var server = McpServer.Create(transport, options);
+        Task watching = CancelAfterAsync(transport.MessageReader.Completion, gone);
         await server.RunAsync().ConfigureAwait(false);
+        await watching.ConfigureAwait(false);
+    }
+
+    /// <summary>After the end of the input the SDK waits for every running call. A measurement would hold up the end for its whole deadline.</summary>
+    private static async Task CancelAfterAsync(Task input, CancellationTokenSource gone)
+    {
+        await input.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        await gone.CancelAsync().ConfigureAwait(false);
     }
 
     /// <summary>No report may precede the end of the handshake or, since 2026-07-28, the acknowledged subscription.</summary>
-    private static async Task PassAsync(McpMessageHandler next, MessageContext context, ToolListChanges changes, CancellationToken cancellationToken)
+    private static async Task PassAsync(McpMessageHandler next, MessageContext context, Func<JsonRpcNotification, bool> allowsReports,
+        ToolListChanges changes, CancellationToken cancellationToken)
     {
         await next(context, cancellationToken).ConfigureAwait(false);
-        if (context.JsonRpcMessage is JsonRpcNotification message && AllowsReports(message))
+        if (context.JsonRpcMessage is JsonRpcNotification message && allowsReports(message))
             changes.Open();
     }
 
-    /// <summary>A subscription may be acknowledged without the tool list. Reports would then still get lost.</summary>
-    private static bool AllowsReports(JsonRpcNotification message) => message.Method switch
-    {
-        NotificationMethods.InitializedNotification => true,
-        NotificationMethods.SubscriptionsAcknowledgedNotification => (bool?)message.Params!["notifications"]!["toolsListChanged"] == true,
-        _ => false,
-    };
+    private static bool EndsHandshake(JsonRpcNotification received) => received.Method == NotificationMethods.InitializedNotification;
+
+    /// <summary>
+    /// Only for what the SDK sends, so the fields exist. A client may send the same message with any content, which means nothing.
+    /// A subscription may be acknowledged without the tool list. Reports would then still get lost.
+    /// </summary>
+    private static bool GrantsReports(JsonRpcNotification sent) =>
+        sent.Method == NotificationMethods.SubscriptionsAcknowledgedNotification && (bool?)sent.Params!["notifications"]!["toolsListChanged"] == true;
 
     /// <summary>
     /// The SDK would accept two older versions that <see cref="McpErrorLayer"/> does not cover and that have no typed results.
@@ -102,18 +113,23 @@ internal static class AdapterServer
         return new ListToolsResult { Tools = changes.Show() };
     }
 
-    private static async ValueTask<CallToolResult> CallAsync(RequestContext<CallToolRequestParams> request, BridgeLink link, ToolList tools)
+    /// <param name="gone">The client has ended the input.</param>
+    /// <param name="cancellationToken">The client has given up this request. The SDK then sends no answer.</param>
+    private static async ValueTask<CallToolResult> CallAsync(RequestContext<CallToolRequestParams> request, BridgeLink link, ToolList tools,
+        CancellationToken gone, CancellationToken cancellationToken)
     {
         // Neither text repeats what the client has sent. A call without parameters arrives as null.
         CallToolRequestParams? call = request.Params;
         if (tools.Find(call?.Name) is not { } tool)
             throw new McpProtocolException("Unbekanntes Werkzeug.", McpErrorCode.InvalidParams);
-        if (call!.Arguments is not { Count: > 0 })
+        if (tool.TryRead(call!.Arguments, out string? value))
         {
+            using CancellationTokenSource limit = link.LimitAnswer(tool.Deadline);
+            using var end = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, gone, cancellationToken);
             // A client may still know a tool that is gone from the list. Whether a connected bridge accepts it, the bridge says.
             if (tool.Needs is not null && (await link.DiagnoseAsync().ConfigureAwait(false)).Failure is { } failure)
                 return Refuse(TextOf(failure.Code));
-            return await tool.Call(link).ConfigureAwait(false);
+            return await tool.Call(link, value, end.Token).ConfigureAwait(false);
         }
 
         string text = TextOf(ErrorCode.InvalidArguments);

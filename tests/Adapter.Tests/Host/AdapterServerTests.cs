@@ -133,7 +133,9 @@ public sealed class AdapterServerTests
         }
         await toAdapter.Writer.CompleteAsync();
         await running.WaitAsync(TimeSpan.FromSeconds(10));
-        Assert.Collection(bridge.Received, first => Assert.IsType<StatusRequest>(first), second => Assert.IsType<DiagnosticsRequest>(second));
+        // The product also asks for the releases on its own.
+        Assert.Single(bridge.Received, message => message is StatusRequest);
+        Assert.All(bridge.Received, message => Assert.True(message is StatusRequest or DiagnosticsRequest));
     }
 
     private static void AssertInvalidParams(JsonElement reply, string message)
