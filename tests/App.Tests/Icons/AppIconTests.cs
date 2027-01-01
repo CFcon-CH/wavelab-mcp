@@ -62,6 +62,28 @@ public sealed class AppIconTests : IDisposable
         Assert.Equal(IconFixtures.ExpectedIcon(), WindowsIconFile.Read(Store("a.exe", IconFixtures.Program(withGroup: true))));
     }
 
+    /// <summary>On Windows the start menu and the taskbar read the .exe. Elsewhere only the assembly with the same resources is built.</summary>
+    [Fact]
+    public void TheBuiltProgramHasTheNeutralSymbolInEverySize()
+    {
+        string program = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "WaveLabMcpBridge.exe" : "WaveLabMcpBridge.dll");
+
+        byte[] icon = WindowsIconFile.Read(program)!;
+
+        Assert.Equal([16, 32, 48, 0], Enumerable.Range(0, icon[4]).Select(i => (int)icon[6 + 16 * i]));
+        // The first image is a bitmap of 16 x 16 pixels after 40 bytes of header: blue, green, red and opacity.
+        byte[][] line = [.. icon.Skip(BitConverter.ToInt32(icon, 18) + 40).Take(16 * 16 * 4).Chunk(4).Where(pixel => pixel[3] == 255)];
+        Assert.NotEmpty(line);
+        Assert.All(line, pixel =>
+        {
+            double own = 0.2126 * Linear(pixel[2]) + 0.7152 * Linear(pixel[1]) + 0.0722 * Linear(pixel[0]);
+            Assert.True((Linear(0xF3) + 0.05) / (own + 0.05) >= 3, "light taskbar");
+            Assert.True((own + 0.05) / (Linear(0x20) + 0.05) >= 3, "dark taskbar");
+        });
+
+        static double Linear(byte part) => Math.Pow((part / 255d + 0.055) / 1.055, 2.4);
+    }
+
     [Fact]
     public void WindowsProgramWithoutUsableIconGivesNothing()
     {
