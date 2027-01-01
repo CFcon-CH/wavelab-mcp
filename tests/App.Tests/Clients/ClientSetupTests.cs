@@ -84,6 +84,20 @@ public sealed class ClientSetupTests : IDisposable
         Assert.Equal(confirmed, fixture.Place.HasProof("claude-desktop"));
     }
 
+    [Fact]
+    public async Task ACopyNeverReplacesAnEarlierOneFromTheSameMoment()
+    {
+        string[] contents = ["first", "second", "third"];
+        var copies = new List<string>();
+        foreach (string content in contents)
+        {
+            await File.WriteAllTextAsync(fixture.ClaudeSettings, content);
+            copies.Add(fixture.Place.BackUp(fixture.ClaudeSettings)!);
+        }
+
+        Assert.Equal(contents, copies.Select(File.ReadAllText));
+    }
+
     /// <summary>This goes through the real start of the program. It ends before any client is looked at.</summary>
     [Fact]
     public void WithoutAReportNothingIsRemoved() => Assert.Throws<DirectoryNotFoundException>(

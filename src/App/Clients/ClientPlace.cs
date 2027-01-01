@@ -39,12 +39,16 @@ internal sealed record ClientPlace(string Home, string Data, string Adapter)
             File.Delete(ProofFile(client));
     }
 
-    /// <summary>The copy stays next to the original, because both may contain secrets. Null if there is no original.</summary>
+    /// <summary>The copy stays next to the original, because both may contain secrets. An earlier copy is never replaced. Null if there is no original.</summary>
     public string? BackUp(string file)
     {
         if (!File.Exists(file))
             return null;
-        string copy = string.Create(CultureInfo.InvariantCulture, $"{file}.wavelab-mcp-{Clock.GetLocalNow():yyyyMMdd-HHmmss-fff}.bak");
+        string name = string.Create(CultureInfo.InvariantCulture, $"{file}.wavelab-mcp-{Clock.GetLocalNow():yyyyMMdd-HHmmss-fff}");
+        string copy = $"{name}.bak";
+        int number = 1;
+        while (File.Exists(copy))
+            copy = $"{name}-{++number}.bak";
         File.Copy(file, copy);
         return copy;
     }

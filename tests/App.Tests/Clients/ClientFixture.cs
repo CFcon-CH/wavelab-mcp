@@ -22,6 +22,7 @@ internal sealed class ClientFixture : IDisposable
             Find = name => Missing.Contains(name) ? null : name,
             Variable = name => Variables.GetValueOrDefault(name),
             RunAsync = RunAsync,
+            Clock = new StandingClock(),
             Open = file => Opening(file),
         };
     }
@@ -78,5 +79,11 @@ internal sealed class ClientFixture : IDisposable
     {
         Calls.Add(call);
         return Task.FromResult(Answer(call));
+    }
+
+    /// <summary>Several steps in the same millisecond are possible, so here it is always the same one.</summary>
+    private sealed class StandingClock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch;
     }
 }
