@@ -10,7 +10,7 @@ namespace WaveLab.Mcp.Windows.Tests.LoudnessAccess;
 /// On the real file system of Windows. Content is only readable through the returned file, so an answer without a file is the proof
 /// that no byte was read.
 /// </summary>
-public sealed class LoudnessFileAccessTests : IDisposable
+public sealed class LoudnessFileAccessTests(ITestOutputHelper report) : IDisposable
 {
     private const uint SymbolicLinkTag = 0xA000000C;
     private const int SharePort = 445;
@@ -75,16 +75,22 @@ public sealed class LoudnessFileAccessTests : IDisposable
     [Fact]
     public void AFolderSwappedForALinkToAShareWhileOpeningIsRefusedWithoutContactToTheShare()
     {
-        // The administrative share of this machine. Windows lists every connection to a share, also for a while after its end.
+        // The administrative share of this machine.
         string share = $@"\\localhost\{folders.Outside[0]}$\{folders.Outside[3..]}";
         Assert.Empty(ConnectionsToShares());
+        string[] before = TestFolders.ShareTotals();
 
         AssertSwapRefused(() => Directory.CreateSymbolicLink(folders.Folder, share), SymbolicLinkTag);
+        string[] after = TestFolders.ShareTotals();
+        Assert.Equal(before, after);
         Assert.Empty(ConnectionsToShares());
 
-        // Control, only after the observation above has ended: following the same link is a contact, and it is seen.
+        // Control, only after the observation above has ended: following the same link is a contact, and both see it.
         AssertFullPathReadsTheOtherFile();
         Assert.NotEmpty(ConnectionsToShares());
+        string[] counted = [.. TestFolders.ShareTotals().Except(after)];
+        report.WriteLine("Changed by the control:" + Environment.NewLine + string.Join(Environment.NewLine, counted));
+        Assert.NotEmpty(counted);
     }
 
     [Fact]

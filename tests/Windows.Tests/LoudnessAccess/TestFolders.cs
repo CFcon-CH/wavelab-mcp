@@ -57,6 +57,12 @@ internal sealed class TestFolders : IChosenFolder, IDisposable
         return letter + '\\';
     }
 
+    /// <summary>
+    /// The running totals of the SMB client of Windows since its start: connections, failed ones, requests and bytes. They only grow,
+    /// so they also keep a short contact between two readings.
+    /// </summary>
+    public static string[] ShareTotals() => Run("net.exe", "statistics", "workstation").Split(Environment.NewLine);
+
     public void Dispose()
     {
         foreach (string drive in drives)
@@ -66,13 +72,14 @@ internal sealed class TestFolders : IChosenFolder, IDisposable
         Directory.Delete(Root, recursive: true);
     }
 
-    private static void Run(string tool, params string[] arguments)
+    private static string Run(string tool, params string[] arguments)
     {
         var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, tool), arguments) { RedirectStandardOutput = true };
         using var process = Process.Start(start)!;
-        process.StandardOutput.ReadToEnd();
+        string output = process.StandardOutput.ReadToEnd();
         process.WaitForExit();
         Assert.Equal(0, process.ExitCode);
+        return output;
     }
 }
 
