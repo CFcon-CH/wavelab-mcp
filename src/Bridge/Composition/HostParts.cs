@@ -21,6 +21,13 @@ public sealed record HostParts(IHostPlatform Platform, ISessionOwnership Ownersh
     public Listen Listen { get; init; } = BridgeListener.ServeAsync;
     public ICapabilityRegistry Capabilities { get; init; } = new CapabilityRegistry();
     public IDispatchPermission Permission { get; init; } = new NoPermission();
+
+    /// <summary>Diagnostic view of the handoff policy, supplied with <see cref="Permission"/>. Null: none permitted.</summary>
+    public Func<CapabilityName, bool>? Permits { get; init; }
+
+    /// <summary>Reads the last readiness observation without any platform call. Null: not available.</summary>
+    public Func<ReadinessFinding?>? ReadReadiness { get; init; }
+
     public IReconciliation Reconciliation { get; init; } = new NoReconciliation();
 
     /// <summary>Set together with <see cref="Measuring"/>, both for the same folder.</summary>

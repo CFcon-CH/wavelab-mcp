@@ -148,6 +148,41 @@ public sealed class BridgeHostTests : IDisposable
     }
 
     [Fact]
+    public async Task DiagnosticsReadTheCurrentFindingAndPermitThroughTheHost()
+    {
+        await fixture.SetUpAsync();
+        var observedAt = fixture.Clock.GetUtcNow();
+        ReadinessFinding? observation = null;
+        bool allowed = false;
+        var host = new BridgeHost(fixture.Parts() with
+        {
+            Permits = name => name == CapabilityName.Connect && allowed,
+            ReadReadiness = () => observation,
+        });
+        try
+        {
+            var connection = Guid.NewGuid();
+            var request = new DiagnosticsRequest(Guid.NewGuid());
+            var first = Assert.IsType<DiagnosticsReport>(await fixture.SendAsync(connection, request));
+            Assert.Null(first.Readiness);
+            Assert.DoesNotContain(first.Capabilities, finding => finding.Released);
+
+            observation = new ReadinessFinding(SessionState.Ready, observedAt, new Version(13, 0, 40));
+            allowed = true;
+            fixture.Clock.Advance(TimeSpan.FromSeconds(3));
+            var next = Assert.IsType<DiagnosticsReport>(await fixture.SendAsync(connection, request));
+
+            Assert.Equal(observation, next.Readiness);
+            Assert.Equal(CapabilityName.Connect, Assert.Single(next.Capabilities, finding => finding.Released).Name);
+            Assert.Equal(SessionState.Disconnected, host.Read().Status.State);
+        }
+        finally
+        {
+            await host.StopAsync();
+        }
+    }
+
+    [Fact]
     public void ProductPartsKeepReadingLockedAndRefuseEveryHandoff()
     {
         var parts = new HostParts(fixture, new FakeSessionOwnership(new SemaphoreSlim(1)), fixture.Folders, new ProcessIdentity(1, default));
@@ -159,6 +194,8 @@ public sealed class BridgeHostTests : IDisposable
         Assert.True(parts.Measuring.Selection.IsCancellationRequested);
         Assert.Equal(new AudioFileOpening(null, new MeasurementFailure(ErrorCode.MeasurementOff, null)), parts.AudioFiles.Open("x", CancellationToken.None));
         Assert.Null(parts.Activations);
+        Assert.Null(parts.Permits);
+        Assert.Null(parts.ReadReadiness);
         Assert.Equal(ErrorCode.NotDispatched, parts.Permission.Check(order));
         Assert.Contains(Environment.ProcessId, parts.ReadProcesses().Keys);
     }

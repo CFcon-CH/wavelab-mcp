@@ -39,6 +39,7 @@ public sealed class BridgeDiagnosticsTests
 
         Assert.Equal(request.CorrelationId, report.CorrelationId);
         Assert.Equal(reason is null ? null : new BlockFinding(reason), report.SessionBlock);
+        Assert.Null(report.Readiness);
         Assert.Empty(fixture.Started);
         Assert.Equal(0, fixture.Intents);
     }
@@ -48,13 +49,17 @@ public sealed class BridgeDiagnosticsTests
     {
         var fixture = new DispatchFixture();
         var queue = fixture.Create();
+        var observation = new ReadinessFinding(SessionState.Ready, fixture.Clock.GetUtcNow(), null);
         var running = queue.SubmitAsync(new OrderRequest(Guid.NewGuid(), Guid.NewGuid(), "read", JsonSerializer.SerializeToElement(1)), Guid.NewGuid());
         await fixture.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
         fixture.Block = ErrorCode.PredecessorUnresolved;
 
-        var report = new BridgeDiagnostics(queue, fixture, fixture).Answer(new DiagnosticsRequest(Guid.NewGuid()));
+        var report = new BridgeDiagnostics(queue, fixture, fixture, readReadiness: () => observation).Answer(new DiagnosticsRequest(Guid.NewGuid()));
 
         Assert.Null(report.SessionBlock);
+        Assert.Equal(SessionState.Ready, report.Readiness?.State);
+        Assert.Equal(observation.ObservedAt, report.Readiness?.ObservedAt);
+        Assert.Null(report.Readiness?.WaveLabVersion);
         fixture.Release.SetResult();
         await running.WaitAsync(TimeSpan.FromSeconds(10));
     }

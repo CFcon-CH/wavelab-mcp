@@ -12,8 +12,9 @@ namespace WaveLab.Mcp.Bridge.Diagnostics;
 /// <param name="permits">
 /// Capabilities whose orders the permission check at handoff lets pass. Null: none. The slice that brings a permission sets both.
 /// </param>
+/// <param name="readReadiness">Reads an existing observation only. Null: not available.</param>
 public sealed class BridgeDiagnostics(IStatusSource status, IJournal journal, ICapabilityRegistry capabilities,
-    Func<CapabilityName, bool>? permits = null)
+    Func<CapabilityName, bool>? permits = null, Func<ReadinessFinding?>? readReadiness = null)
 {
     public StatusReport Answer(StatusRequest request) => new(request.CorrelationId, status.Read());
 
@@ -21,7 +22,10 @@ public sealed class BridgeDiagnostics(IStatusSource status, IJournal journal, IC
     {
         // The status decides: while an order runs, the journal reports its open entry, which is no block.
         BlockFinding? session = status.Read().Block == BlockScope.Session ? new BlockFinding(journal.FindBlock()) : null;
-        return new DiagnosticsReport(request.CorrelationId, session, [.. Enum.GetValues<CapabilityName>().Select(name => Find(name, session is null))]);
+        return new DiagnosticsReport(request.CorrelationId, session, [.. Enum.GetValues<CapabilityName>().Select(name => Find(name, session is null))])
+        {
+            Readiness = readReadiness?.Invoke(),
+        };
     }
 
     private CapabilityFinding Find(CapabilityName name, bool sessionFree)
