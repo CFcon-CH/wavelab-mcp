@@ -15,18 +15,26 @@ internal static class AdapterServer
     public const string Name = "wavelab-mcp";
     private const string NewestHandshake = "2025-11-25";
 
-    public static async Task RunAsync(ITransport transport, BridgeLink link)
+    public static Task RunAsync(ITransport transport, BridgeLink link) => RunAsync(transport, link, ToolList.Product);
+
+    public static async Task RunAsync(ITransport transport, BridgeLink link, ToolList tools)
     {
+        var changes = new ToolListChanges(tools, link);
         var options = new McpServerOptions
         {
             ServerInfo = new Implementation { Name = Name, Version = BridgeBuildInfo.Current.Version },
         };
-        options.Handlers.ListToolsHandler = (_, _) =>
+        if (tools.CanChange)
         {
-            link.Renew();
-            return ValueTask.FromResult(new ListToolsResult { Tools = ToolList.Tools });
-        };
-        options.Handlers.CallToolHandler = (request, _) => CallAsync(request, link);
+            // Without this no change is announced. A list that cannot change must not promise one.
+            options.ToolCollection = changes;
+            link.ReleasesChanged += changes.Check;
+            McpMessageFilter opening = next => (context, token) => PassAsync(next, context, changes, token);
+            options.Filters.Message.IncomingFilters.Add(opening);
+            options.Filters.Message.OutgoingFilters.Add(opening);
+        }
+        options.Handlers.ListToolsHandler = (_, _) => ListAsync(link, changes);
+        options.Handlers.CallToolHandler = (request, _) => CallAsync(request, link, tools);
         options.Filters.Message.IncomingFilters.Add(next => (context, token) =>
         {
             OfferCheckedVersion(context.JsonRpcMessage);
@@ -37,6 +45,22 @@ internal static class AdapterServer
         await using var server = McpServer.Create(transport, options);
         await server.RunAsync().ConfigureAwait(false);
     }
+
+    /// <summary>No report may precede the end of the handshake or, since 2026-07-28, the acknowledged subscription.</summary>
+    private static async Task PassAsync(McpMessageHandler next, MessageContext context, ToolListChanges changes, CancellationToken cancellationToken)
+    {
+        await next(context, cancellationToken).ConfigureAwait(false);
+        if (context.JsonRpcMessage is JsonRpcNotification message && AllowsReports(message))
+            changes.Open();
+    }
+
+    /// <summary>A subscription may be acknowledged without the tool list. Reports would then still get lost.</summary>
+    private static bool AllowsReports(JsonRpcNotification message) => message.Method switch
+    {
+        NotificationMethods.InitializedNotification => true,
+        NotificationMethods.SubscriptionsAcknowledgedNotification => (bool?)message.Params!["notifications"]!["toolsListChanged"] == true,
+        _ => false,
+    };
 
     /// <summary>
     /// The SDK would accept two older versions that <see cref="McpErrorLayer"/> does not cover and that have no typed results.
@@ -72,20 +96,34 @@ internal static class AdapterServer
         return !call.AsObject().TryGetPropertyValue("arguments", out JsonNode? arguments) || arguments is not null;
     }
 
-    private static async ValueTask<CallToolResult> CallAsync(RequestContext<CallToolRequestParams> request, BridgeLink link)
+    private static async ValueTask<ListToolsResult> ListAsync(BridgeLink link, ToolListChanges changes)
+    {
+        await link.RefreshAsync().ConfigureAwait(false);
+        return new ListToolsResult { Tools = changes.Show() };
+    }
+
+    private static async ValueTask<CallToolResult> CallAsync(RequestContext<CallToolRequestParams> request, BridgeLink link, ToolList tools)
     {
         // Neither text repeats what the client has sent. A call without parameters arrives as null.
         CallToolRequestParams? call = request.Params;
-        if (ToolList.Find(call?.Name) is not { } tool)
+        if (tools.Find(call?.Name) is not { } tool)
             throw new McpProtocolException("Unbekanntes Werkzeug.", McpErrorCode.InvalidParams);
         if (call!.Arguments is not { Count: > 0 })
-            return await tool(link).ConfigureAwait(false);
+        {
+            // A client may still know a tool that is gone from the list. Whether a connected bridge accepts it, the bridge says.
+            if (tool.Needs is not null && (await link.DiagnoseAsync().ConfigureAwait(false)).Failure is { } failure)
+                return Refuse(TextOf(failure.Code));
+            return await tool.Call(link).ConfigureAwait(false);
+        }
 
-        ErrorEntry refusal = ErrorCatalog.Get(ErrorCode.InvalidArguments);
-        string text = $"{refusal.WireName}: {refusal.Answer}";
+        string text = TextOf(ErrorCode.InvalidArguments);
         string version = request.Server.NegotiatedProtocolVersion ?? NewestHandshake;
         if (McpErrorLayer.For(version, McpFault.InvalidArguments) == McpLayer.JsonRpcError)
             throw new McpProtocolException(text, McpErrorCode.InvalidParams);
-        return new CallToolResult { IsError = true, Content = [new TextContentBlock { Text = text }] };
+        return Refuse(text);
     }
+
+    private static string TextOf(ErrorCode code) => $"{ErrorCatalog.Get(code).WireName}: {ErrorCatalog.Get(code).Answer}";
+
+    private static CallToolResult Refuse(string text) => new() { IsError = true, Content = [new TextContentBlock { Text = text }] };
 }

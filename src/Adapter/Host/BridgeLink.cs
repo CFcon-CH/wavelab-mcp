@@ -1,5 +1,6 @@
 using WaveLab.Mcp.Contracts.Deadlines;
 using WaveLab.Mcp.Contracts.Errors;
+using WaveLab.Mcp.Contracts.Messages;
 using WaveLab.Mcp.Transport.Client;
 
 namespace WaveLab.Mcp.Adapter.Host;
@@ -18,6 +19,9 @@ internal sealed class BridgeLink : IAsyncDisposable
     // Start value. Leaves one second of the answer's deadline for sending it.
     private static readonly TimeSpan AskLimit = DeadlineTable.Get(DeadlineKind.StatusAnswer).Limit - TimeSpan.FromSeconds(1);
 
+    // Start value. Counts from the call, so an exchange on the new connection keeps two seconds.
+    private static readonly TimeSpan SeriesWait = TimeSpan.FromSeconds(2);
+
     private readonly Func<CancellationToken, Task<(ClientConnection?, ConnectionFailure?)>> connect;
     private readonly TimeProvider clock;
     private readonly ErrorLog log;
@@ -25,6 +29,8 @@ internal sealed class BridgeLink : IAsyncDisposable
     private readonly CancellationTokenSource stop = new();
     private readonly TaskCompletionSource found = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Lock starting = new();
+    // One exchange at a time, as on the connection itself. So the last report is also the last one that is remembered.
+    private readonly SemaphoreSlim turn = new(1);
     private Finding current;
     private Task series;
 
@@ -39,6 +45,15 @@ internal sealed class BridgeLink : IAsyncDisposable
         series = RunSeriesAsync(Task.CompletedTask);
     }
 
+    /// <summary>
+    /// The releases may have changed. Only while somebody listens, the adapter asks for them: once after each admission and
+    /// with each <see cref="RefreshAsync"/>. There is no polling.
+    /// </summary>
+    public event Action? ReleasesChanged;
+
+    /// <summary>What the bridge has released on the current connection as far as known. Empty without a connection.</summary>
+    public IReadOnlyList<CapabilityName> Released => Volatile.Read(ref current).Released;
+
     /// <summary>Starts another series in the background if there is no connection and the last series has ended.</summary>
     public void Renew()
     {
@@ -48,28 +63,37 @@ internal sealed class BridgeLink : IAsyncDisposable
             Volatile.Write(ref series, RunSeriesAsync(Task.CompletedTask));
     }
 
+    /// <summary>Reads the releases again if there is a connection. Without one it starts a series like a call, but never waits for it.</summary>
+    public Task RefreshAsync()
+    {
+        Renew();
+        return ReadReleasesAsync(renew: true);
+    }
+
+    public Task<Exchange<DiagnosticsReport>> DiagnoseAsync() => AskAsync(RequestReportAsync);
+
     /// <summary>
-    /// Asks once and answers within the deadline, with or without a bridge. Without one the answer is the last finding, and
-    /// only a later call sees what the renewed series finds. A client that gives up does not end the exchange, because that
-    /// would cost the connection.
+    /// Asks once and answers within the deadline, with or without a bridge. Without one it waits briefly for the renewed
+    /// series. If that finds none in time, the answer is the last finding. A client that gives up does not end the exchange,
+    /// because that would cost the connection.
     /// </summary>
     public async Task<Exchange<T>> AskAsync<T>(Func<ClientConnection, CancellationToken, Task<(T?, ConnectionFailure?)>> ask) where T : class
     {
+        using var patience = new CancellationTokenSource(SeriesWait, clock);
         using var limit = new CancellationTokenSource(AskLimit, clock);
         try
         {
             await found.Task.WaitAsync(limit.Token).ConfigureAwait(false);
-            Finding used = Volatile.Read(ref current);
-            if (used.Connection is null)
+            if (Volatile.Read(ref current).Connection is null)
             {
                 Renew();
-                return new Exchange<T>(null, used.Failure, clock.GetElapsedTime(used.Stamp), true);
+                // It stores a connection before it ends, and ends with the first one.
+                await Volatile.Read(ref series).WaitAsync(patience.Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             }
-            (T? report, ConnectionFailure? failure) = await ask(used.Connection, limit.Token).ConfigureAwait(false);
-            if (failure is null)
-                return new Exchange<T>(report, null, TimeSpan.Zero, false);
-            Replace(used, failure);
-            return new Exchange<T>(null, failure, TimeSpan.Zero, true);
+            Finding used = Volatile.Read(ref current);
+            return used.Connection is null
+                ? new Exchange<T>(null, used.Failure, clock.GetElapsedTime(used.Stamp), !Volatile.Read(ref series).IsCompleted)
+                : await ExchangeAsync(used, ask, true, limit.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -82,18 +106,63 @@ internal sealed class BridgeLink : IAsyncDisposable
     {
         await stop.CancelAsync().ConfigureAwait(false);
         await series.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        // The turn stays usable, because an exchange may still run and gives it back.
         current.Connection?.Dispose();
         stop.Dispose();
     }
 
-    /// <summary>Several calls may notice the same loss. Only the first one starts a series.</summary>
-    private void Replace(Finding lost, ConnectionFailure failure)
+    private static Task<(DiagnosticsReport?, ConnectionFailure?)> RequestReportAsync(ClientConnection connection, CancellationToken cancellationToken) =>
+        connection.RequestDiagnosticsAsync(new DiagnosticsRequest(Guid.NewGuid()), cancellationToken);
+
+    /// <param name="renew">Whether a loss starts a series.</param>
+    private async Task<Exchange<T>> ExchangeAsync<T>(Finding used, Func<ClientConnection, CancellationToken, Task<(T?, ConnectionFailure?)>> ask,
+        bool renew, CancellationToken cancellationToken) where T : class
+    {
+        await turn.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            (T? report, ConnectionFailure? failure) = await ask(used.Connection!, cancellationToken).ConfigureAwait(false);
+            if (failure is not null)
+                Replace(used, failure, renew);
+            else if (report is DiagnosticsReport { Capabilities: var findings })
+                Volatile.Write(ref current, used with { Released = [.. findings.Where(finding => finding.Released).Select(finding => finding.Name)] });
+            ReleasesChanged?.Invoke();
+            return new Exchange<T>(report, failure, TimeSpan.Zero, failure is not null);
+        }
+        finally
+        {
+            turn.Release();
+        }
+    }
+
+    /// <summary>A connection that stays busy until the deadline proves neither a loss nor a withdrawal, so the last report stays.</summary>
+    private async Task ReadReleasesAsync(bool renew)
+    {
+        Finding used = Volatile.Read(ref current);
+        if (ReleasesChanged is null || used.Connection is null)
+            return;
+        using var limit = new CancellationTokenSource(AskLimit, clock);
+        using var either = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, stop.Token);
+        try
+        {
+            await ExchangeAsync(used, RequestReportAsync, renew, either.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // See above.
+        }
+    }
+
+    /// <summary>Several calls may notice the same loss. Only the first one starts a series. The end of the adapter is no loss.</summary>
+    private void Replace(Finding lost, ConnectionFailure failure, bool renew)
     {
         using Lock.Scope alone = starting.EnterScope();
-        if (!ReferenceEquals(Volatile.Read(ref current), lost))
+        if (stop.IsCancellationRequested || !ReferenceEquals(Volatile.Read(ref current).Connection, lost.Connection))
             return;
         Volatile.Write(ref current, new Finding(null, failure, clock.GetTimestamp()));
         log.Write(Describe(failure));
+        if (!renew)
+            return;
         Volatile.Write(ref series, RunSeriesAsync(series));
     }
 
@@ -101,6 +170,8 @@ internal sealed class BridgeLink : IAsyncDisposable
     {
         await previous.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
         await attempts.RunAsync(TryAsync, stop.Token).ConfigureAwait(false);
+        // A bridge that admits and then fails must not cause attempts without end.
+        await ReadReleasesAsync(renew: false).ConfigureAwait(false);
     }
 
     private async Task<(ClientConnection?, ConnectionFailure?)> TryAsync(CancellationToken cancellationToken)
@@ -132,5 +203,8 @@ internal sealed class BridgeLink : IAsyncDisposable
 
     private static string Describe(ConnectionFailure failure) => $"{ErrorCatalog.Get(failure.Code).WireName} ({failure.Reason})";
 
-    private sealed record Finding(ClientConnection? Connection, ConnectionFailure? Failure, long Stamp);
+    private sealed record Finding(ClientConnection? Connection, ConnectionFailure? Failure, long Stamp)
+    {
+        public IReadOnlyList<CapabilityName> Released { get; init; } = [];
+    }
 }

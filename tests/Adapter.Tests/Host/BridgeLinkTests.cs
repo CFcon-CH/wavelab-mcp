@@ -22,17 +22,17 @@ public sealed class BridgeLinkTests
     }
 
     [Theory]
-    [InlineData(Peer.Foreign, "port_in_use", "foreign_listener")]
-    [InlineData(Peer.WrongTicket, "client_not_authorized", "credential_rejected")]
-    [InlineData(Peer.WrongVersion, "protocol_mismatch", "version_mismatch")]
-    [InlineData(Peer.Silent, "disconnected", "silent_until_deadline")]
-    [InlineData(Peer.ClosesEarly, "disconnected", "closed_early")]
-    [InlineData(Peer.AnswersInvalid, "disconnected", "invalid_reply")]
-    public async Task EveryFailedCheckKeepsItsOwnCode(Peer peer, string code, string reason)
+    [InlineData(Peer.Foreign, "port_in_use", "foreign_listener", false)]
+    [InlineData(Peer.WrongTicket, "client_not_authorized", "credential_rejected", false)]
+    [InlineData(Peer.WrongVersion, "protocol_mismatch", "version_mismatch", false)]
+    [InlineData(Peer.Silent, "disconnected", "silent_until_deadline", true)]
+    [InlineData(Peer.ClosesEarly, "disconnected", "closed_early", true)]
+    [InlineData(Peer.AnswersInvalid, "disconnected", "invalid_reply", true)]
+    public async Task EveryFailedCheckKeepsItsOwnCode(Peer peer, string code, string reason, bool retrying)
     {
         await using var bridge = new TestBridge(peer);
         await using var client = TestClient.Start(bridge.CreateClient());
-        await AssertFailureAsync(client, code, reason);
+        await AssertFailureAsync(client, code, reason, retrying);
         Assert.Empty(bridge.Received);
     }
 
@@ -41,7 +41,7 @@ public sealed class BridgeLinkTests
         Task.WhenAll(AssertFindsALateBridgeAsync("tools/list"), AssertFindsALateBridgeAsync("wavelab_status"), AssertFindsALateBridgeAsync("diagnostics"));
 
     [Fact]
-    public async Task ManyCallsStartOneSeriesAndDoNotWaitForIt()
+    public async Task ManyCallsStartOneSeriesAndWaitOnlyBrieflyForIt()
     {
         var failure = ConnectionErrors.BeforeFirstOrder(ConnectionFinding.ForeignListener);
         int attempts = 0;
@@ -68,7 +68,7 @@ public sealed class BridgeLinkTests
             return link.AskAsync<StatusReport>((_, _) => throw new InvalidOperationException("There is no connection"));
         }));
         var results = await Task.WhenAll(calls);
-        Assert.True(taken.Elapsed < TimeSpan.FromSeconds(2));
+        Assert.InRange(taken.Elapsed, TimeSpan.FromSeconds(1.9), TimeSpan.FromSeconds(4));
         Assert.All(results, result =>
         {
             Assert.Equal(failure, result.Failure);
@@ -81,6 +81,33 @@ public sealed class BridgeLinkTests
         // A second series beside the running one would hide it from the end of the adapter.
         await link.DisposeAsync();
         Assert.True(Volatile.Read(ref ended));
+    }
+
+    [Fact]
+    public async Task ABridgeThatNeedsLongerThanTheWaitIsSeenByALaterCall()
+    {
+        await using var bridge = new TestBridge();
+        int attempts = 0;
+        async Task<(ClientConnection?, ConnectionFailure?)> Connect(CancellationToken token)
+        {
+            // A wrong version ends the first series at once.
+            if (Interlocked.Increment(ref attempts) == 1)
+                return (null, ConnectionErrors.BeforeFirstOrder(ConnectionFinding.VersionMismatch));
+            await Task.Delay(2500, token);
+            return await bridge.CreateClient().ConnectOnceAsync(token);
+        }
+        var errors = new StringWriter();
+        await using var link = new BridgeLink(Connect, TimeProvider.System, new ErrorLog(TextWriter.Synchronized(errors)));
+        await WaitUntilAsync(() => errors.ToString().Length > 0);
+        await Task.Delay(200);
+
+        var taken = Stopwatch.StartNew();
+        var early = await link.DiagnoseAsync();
+        Assert.InRange(taken.Elapsed, TimeSpan.FromSeconds(1.9), TimeSpan.FromSeconds(2.5));
+        Assert.Equal(ErrorCode.ProtocolMismatch, early.Failure!.Code);
+        Assert.True(early.Retrying);
+        Assert.Null((await link.DiagnoseAsync()).Failure);
+        Assert.Equal(2, Volatile.Read(ref attempts));
     }
 
     [Fact]
@@ -145,15 +172,13 @@ public sealed class BridgeLinkTests
         await using (var link = new BridgeLink(bridge.CreateClient().ConnectOnceAsync, TimeProvider.System, new ErrorLog(errors)))
         {
             var failure = ConnectionErrors.BeforeFirstOrder(ConnectionFinding.ClosedEarly);
-            var both = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            int waiting = 0;
             async Task<(StatusReport?, ConnectionFailure?)> Lose(ClientConnection connection, CancellationToken token)
             {
-                if (Interlocked.Increment(ref waiting) == 2)
-                    both.SetResult();
-                await both.Task.WaitAsync(token);
+                await Task.Delay(200, token);
                 return (null, failure);
             }
+            // From here on a call takes the connection at once, so the second one waits with the one that the first one loses.
+            Assert.Null((await link.DiagnoseAsync()).Failure);
             var results = await Task.WhenAll(link.AskAsync(Lose), link.AskAsync(Lose));
             Assert.All(results, result => Assert.Equal(failure, result.Failure));
         }
@@ -223,7 +248,7 @@ public sealed class BridgeLinkTests
         await Assert.ThrowsAsync<NotSupportedException>(() => local.OpenIssuerAsync([], null!, CancellationToken.None).AsTask());
     }
 
-    private static async Task AssertFailureAsync(TestClient client, string code, string reason)
+    private static async Task AssertFailureAsync(TestClient client, string code, string reason, bool retrying = true)
     {
         await client.NegotiateAsync("2025-11-25");
         foreach (string tool in Tools)
@@ -234,7 +259,7 @@ public sealed class BridgeLinkTests
             Assert.False(connection.GetProperty("verified").GetBoolean());
             Assert.Equal(code, connection.GetProperty("code").GetString());
             Assert.Equal(reason, connection.GetProperty("reason").GetString());
-            Assert.Contains("versucht es noch", connection.GetProperty("hint").GetString(), StringComparison.Ordinal);
+            Assert.Contains(retrying ? "versucht es noch" : "nicht mehr von selbst", connection.GetProperty("hint").GetString(), StringComparison.Ordinal);
         }
     }
 
@@ -274,9 +299,9 @@ public sealed class BridgeLinkTests
         }
         else
         {
-            var connection = Data(await client.CallAsync(trigger)).GetProperty("connection");
-            Assert.Equal("bridge_not_running", connection.GetProperty("code").GetString());
-            Assert.Contains("versucht es noch", connection.GetProperty("hint").GetString(), StringComparison.Ordinal);
+            // The call that starts the series already delivers what the bridge says.
+            Assert.True(Verified(await client.CallAsync(trigger)));
+            Assert.True(bridge.Received.TryDequeue(out _));
         }
         await WaitUntilAsync(() => client.Errors.ToString().Contains("connected" + Environment.NewLine, StringComparison.Ordinal));
         Assert.Empty(bridge.Received);
