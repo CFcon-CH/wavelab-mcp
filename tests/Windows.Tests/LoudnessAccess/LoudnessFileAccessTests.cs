@@ -79,19 +79,25 @@ public sealed class LoudnessFileAccessTests(ITestOutputHelper report) : IDisposa
         // The administrative share of this machine.
         string share = $@"\\localhost\{folders.Outside[0]}$\{folders.Outside[3..]}";
         Assert.Empty(ConnectionsToShares());
-        string[] before = TestFolders.ShareTotals();
+        // Reading the totals may itself be counted, so two readings with nothing between them show what that adds.
+        var first = TestFolders.ShareTotals();
+        var before = TestFolders.ShareTotals();
 
         AssertSwapRefused(() => Directory.CreateSymbolicLink(folders.Folder, share), SymbolicLinkTag);
-        string[] after = TestFolders.ShareTotals();
-        Assert.Equal(before, after);
+        var after = TestFolders.ShareTotals();
         Assert.Empty(ConnectionsToShares());
 
         // Control, only after the observation above has ended: following the same link is a contact, and both see it.
         AssertFullPathReadsTheOtherFile();
+        var control = TestFolders.ShareTotals();
         Assert.NotEmpty(ConnectionsToShares());
-        string[] counted = [.. TestFolders.ShareTotals().Except(after)];
-        report.WriteLine("Changed by the control:" + Environment.NewLine + string.Join(Environment.NewLine, counted));
-        Assert.NotEmpty(counted);
+
+        string reading = Growth("reading alone", first, before);
+        string refusal = Growth("refusal", before, after);
+        string contact = Growth("control", after, control);
+        Assert.NotEmpty(first);
+        Assert.Equal(reading, refusal);
+        Assert.NotEqual(reading, contact);
     }
 
     [Fact]
@@ -322,6 +328,15 @@ public sealed class LoudnessFileAccessTests(ITestOutputHelper report) : IDisposa
     /// <summary>Control: a second way over the full path would have read the other file.</summary>
     private void AssertFullPathReadsTheOtherFile() =>
         Assert.Equal(TestFolders.Secret, File.ReadAllBytes(folders.AudioFile));
+
+    /// <summary>Every total that grew between two readings, also written to the test report.</summary>
+    private string Growth(string step, List<(string Name, long Total)> from, List<(string Name, long Total)> to)
+    {
+        string growth = string.Join(", ", from.Zip(to).Where(pair => pair.First != pair.Second)
+            .Select(pair => $"{pair.First.Name} +{pair.Second.Total - pair.First.Total}"));
+        report.WriteLine($"{step}: {growth}");
+        return growth;
+    }
 
     private static IEnumerable<IPEndPoint> ConnectionsToShares() =>
         IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpConnections().Select(connection => connection.RemoteEndPoint)

@@ -61,7 +61,18 @@ internal sealed class TestFolders : IChosenFolder, IDisposable
     /// The running totals of the SMB client of Windows since its start: connections, failed ones, requests and bytes. They only grow,
     /// so they also keep a short contact between two readings.
     /// </summary>
-    public static string[] ShareTotals() => Run("net.exe", "statistics", "workstation").Split(Environment.NewLine);
+    public static List<(string Name, long Total)> ShareTotals()
+    {
+        List<(string, long)> totals = [];
+        foreach (string line in Run("net.exe", "statistics", "workstation").Split(Environment.NewLine))
+        {
+            int end = line.LastIndexOf(' ') + 1;
+            if (long.TryParse(line[end..], out long total))
+                totals.Add((line[..end].Trim(), total));
+        }
+
+        return totals;
+    }
 
     public void Dispose()
     {
