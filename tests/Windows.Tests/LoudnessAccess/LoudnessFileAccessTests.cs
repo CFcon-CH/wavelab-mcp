@@ -3,6 +3,7 @@ using System.Net.NetworkInformation;
 using WaveLab.Mcp.Contracts.Errors;
 using WaveLab.Mcp.Contracts.Ports;
 using WaveLab.Mcp.Windows.LoudnessAccess;
+using Xunit.Abstractions;
 
 namespace WaveLab.Mcp.Windows.Tests.LoudnessAccess;
 
