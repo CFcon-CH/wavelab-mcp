@@ -116,6 +116,11 @@ public sealed class BridgeListener : IDisposable
             {
                 // The pending peer vanished; the listening socket remains usable.
             }
+            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.OperationAborted && token.IsCancellationRequested)
+            {
+                // On Windows an accept that is cancelled while it starts reports the aborted I/O instead of the cancellation.
+                throw new OperationCanceledException(ex.Message, ex, token);
+            }
         }
     }
 
