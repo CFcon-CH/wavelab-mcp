@@ -17,7 +17,7 @@ internal static class ChildRoles
     {
         [Client, var report] => RunClient(report),
         [Server, var id] => RunServer(Guid.Parse(id)),
-        _ => 1,
+        _ => 64,
     };
 
     private static bool IsAdmin()
@@ -51,7 +51,20 @@ internal static class ChildRoles
 
     private static int RunClient(string report)
     {
-        using var evidence = new StreamWriter(report) { AutoFlush = true };
+        try
+        {
+            using var evidence = new StreamWriter(report) { AutoFlush = true };
+            return RunClient(evidence);
+        }
+        catch (Exception error)
+        {
+            // If the report cannot be opened, the parent can still read the HRESULT from the process handle.
+            return error.HResult;
+        }
+    }
+
+    private static int RunClient(StreamWriter evidence)
+    {
         try
         {
             bool admin = IsAdmin();

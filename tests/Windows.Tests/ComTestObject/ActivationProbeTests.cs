@@ -12,7 +12,7 @@ public sealed class ActivationProbeTests(ITestOutputHelper output)
         {
             string report = Path.Combine(directory.FullName, "result.txt");
             int exitCode = RestrictedChild.Run(report);
-            string evidence = File.Exists(report) ? File.ReadAllText(report) : "No probe result.";
+            string evidence = File.Exists(report) ? File.ReadAllText(report) : $"No probe result; client-exit=0x{exitCode:X8}.";
             output.WriteLine(evidence);
             Assert.True(exitCode == 0, evidence);
             Assert.Contains("client-admin=False", evidence, StringComparison.Ordinal);
