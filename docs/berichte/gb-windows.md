@@ -1,8 +1,8 @@
 # Abnahme GB Windows
 
-Abnahme der Bridge-App ohne WaveLab nach Issue 10, am 01.01.2027.
+Abnahme der Bridge-App ohne WaveLab nach Issue 10, am 01.01.2027, Nachprüfung der Lesefreigabe in der Nacht zum 02.01.2027.
 
-**Ergebnis:** GB Windows ist nach Issue 10 noch nicht bestanden. Im Produkt ist weder die Erstinstallation durch einen qualifizierten Nachweis belegt noch die Lesefreigabe aktiviert und erteilt. Alle hier ausgeführten Einzelprüfungen sind bestanden. Zwei Fehler wurden gefunden und behoben. Was fehlt, steht unter „Offen“.
+**Ergebnis:** GB Windows ist bestanden, nur als Grundlage für reines Lesen unter Windows (S3 bis S7). Die Lesefreigabe ist im Produkt eingeschaltet und im Testrechner wie vorgesehen erteilt. Eine belegte Erstinstallation ist das nicht, Änderungen an WaveLab bleiben gesperrt. Auf `main` gibt es noch kein zugelassenes WaveLab-Profil, deshalb endet jede Verbindung mit `profile_mismatch`. Zwei Punkte sind nicht am Testrechner, sondern nur in den automatischen Tests belegt, echte Aufrufe von Claude und Codex stehen aus. Beides steht unter „Offen“. Zwei Fehler wurden gefunden und behoben.
 
 ## Stand und Testort
 
@@ -12,6 +12,7 @@ Abnahme der Bridge-App ohne WaveLab nach Issue 10, am 01.01.2027.
 | Pakete | 0.1.0 und 0.1.1 aus diesem Stand, im Testrechner gebaut. Unterschied ist nur die Versionsnummer |
 | Teststand | 0.1.2 aus `cc7cdc82`, Branch `test/gb-windows`. Er beruht auf `90d18f0` und schaltet die Lesefreigabe ein. Ihm fehlt gegenüber `c973873` nur Verbindungscode, den die App dort noch nicht benutzt. Der Branch wird nicht gemergt |
 | Nachprüfung | 0.1.3 und 0.1.4 aus den Zwischenständen `92ecd72` und `ea2f48d` von PR 73: Symbol, Fenstergrösse, Ziehen und Entfernen mit Antwort „Ja“. 0.1.5 aus `f8311e6` auf `main`: Update über 0.1.4, beide Fenster bei 100 %, Symbol, Messung, stilles Entfernen |
+| Lesefreigabe im Produkt | 0.1.7 aus `a46f0de` auf `main`, im Testrechner gebaut |
 | Testort | Virtueller PC auf einem NAS, Windows 11 Enterprise Evaluation, Bildschirm 1280x800 |
 | Konten | Ein Administrator und zwei normale Konten, ohne Passwort. Geprüft wurde in den normalen Konten |
 | WaveLab | nicht installiert |
@@ -24,6 +25,7 @@ Prüfsummen (SHA-256):
 - 0.1.3: `f614911dbd56f49711c945a4a3bb6bfd0e2c1622c4f557634c00e5c2a34fbfa9`
 - 0.1.4: `3635fe203fbfe8cd3454820d1d7e63907ce77b3bc36bed9b8d3266ec5295c887`
 - 0.1.5: `581d5a73ad17662eaaaaa8b7cd10021f432623ecd4ddf6c84e54b2d399984813`
+- 0.1.7: `9bc9b923247885aa36a1e379bcf86d78a380f6ac32d4db18d6d8d26e303dd1e5`
 
 Als Client diente ein Prüfskript, das den installierten Adapter startet und MCP über die Standardkanäle spricht. Für `claude` und `codex` standen Attrappen bereit, die ihre Aufrufe aufzeichnen. WaveLab ersetzte ein harmloses Programm unter dem Namen `WaveLab13.exe`.
 
@@ -50,15 +52,22 @@ Als Client diente ein Prüfskript, das den installierten Adapter startet und MCP
 
 Der bewusst akzeptierte Restfall bleibt: Gehen Journal und Nachweis zugleich verloren, fällt eine alte Sperre nach einer neuen Lesefreigabe nicht auf. Der Dialog nennt das.
 
-## Lesefreigabe (nur Teststand)
+## Lesefreigabe
+
+Geprüft am Paket 0.1.7 aus `main`, in einem normalen Konto. Journal und Nachweis früherer Tests waren vorher weggelegt. Die Fälle „WaveLab“ läuft, Abbrechen und Erlauben waren zuvor schon am Teststand 0.1.2 bestanden.
 
 | Fall | Beobachtung | Ergebnis |
 |---|---|---|
-| „WaveLab“ läuft | abgelehnt, nichts geändert | bestanden |
-| Abbrechen | nichts geändert | bestanden |
-| Erlauben | erst nach dem Häkchen möglich, gilt nach dem Neustart der Bridge | bestanden |
+| Erster Start | „Gesperrt: noch nicht eingerichtet“, `connect` endet mit `installation_unproven` | bestanden |
+| „WaveLab“ läuft | abgelehnt mit „WaveLab läuft“, kein Dialog | bestanden |
+| Abbrechen | weder Journal noch Nachweis. Es bleiben nur leere Ordner und eine leere Sperrdatei | bestanden |
+| Erlauben | erst nach dem Häkchen möglich, gilt erst nach dem Neustart der Bridge | bestanden |
+| Nach dem Neustart | keine Sperre mehr, „Nicht mit WaveLab verbunden“ | bestanden |
+| `connect` mit und ohne Starterlaubnis | `profile_mismatch`, kein Prozess namens WaveLab | bestanden |
+| Umgebung | nur `127.0.0.1:7730`, Port 7720 frei, Firewall und Defender eingeschaltet, keine Regel für die App | bestanden |
+| Stilles Entfernen | Programm weg, Journal und Nachweis bleiben | bestanden |
 
-In den Paketen 0.1.0 und 0.1.1 bietet das Fenster die Lesefreigabe nicht an.
+Die Pakete bis 0.1.5 ausser dem Teststand 0.1.2 bieten die Lesefreigabe nicht an.
 
 ## Fenster, Infobereich und Symbol
 
@@ -106,10 +115,10 @@ Beobachtung ohne Fehler: Ist das Fenster geschlossen und startet man die App noc
 
 ## Offen
 
-- Versuch mit Claude Desktop sowie echte Aufrufe von Claude Code und Codex. Sie brauchen eine Anmeldung des Auftraggebers.
-- Beenden mit gefüllter Warteschlange oder laufendem Auftrag und die Fälle der Verbindungsgrenze aus S8. Ohne WaveLab-Werkzeuge nimmt die Bridge keinen Auftrag an. Diese Fälle sind nur in den automatischen Tests belegt.
+- Versuch mit Claude Desktop sowie echte Aufrufe von Claude Code und Codex. Der Client in dieser Abnahme war ein Skript, das den ausgelieferten Adapter benutzt.
+- Beenden mit gefüllter Warteschlange oder laufendem Auftrag und die Fälle der Verbindungsgrenze aus S8. Ohne zugelassenes WaveLab-Profil nimmt die Bridge keinen Auftrag in die Warteschlange. Diese Fälle sind nur in den automatischen Tests an der zusammengesetzten Bridge mit einer Attrappe belegt (`BridgeHostTests`, `MessageDispatchTests`).
 - Messordner auf einem NAS über NFS. Dafür wäre eine zusätzliche Windows-Funktion nötig.
-- Qualifizierter Nachweis der Erstinstallation oder eine im Produkt aktivierte und erteilte Lesefreigabe. Eines von beiden verlangt Issue 10 für ein bestandenes GB. Die Lesefreigabe ist nur im Teststand geprüft und bleibt auf `main` ausgeschaltet.
+- Qualifizierter Nachweis der Erstinstallation. Für reines Lesen unter Windows ersetzt ihn die Lesefreigabe, für Änderungen bleibt er nötig.
 - Ziehen zwischen zwei Bildschirmen mit verschiedener Skalierung. Der Testrechner hat nur einen, geprüft ist das nur in den automatischen Tests.
 - Die letzte Korrektur aus PR 73 (Inhalt wächst während des Ziehens). Belegt nur in den automatischen Tests.
 - macOS.
