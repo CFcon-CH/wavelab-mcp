@@ -12,7 +12,8 @@ public sealed class S3ProbeTests
     [Fact]
     public void MissingProcessLeavesDcomParentUnknown()
     {
-        Assert.Null((bool?)LaunchParent.IsDcomLaunch(-1));
+        bool? parent = LaunchParent.IsDcomLaunch(-1);
+        Assert.False(parent.HasValue);
     }
 
     [Fact]
