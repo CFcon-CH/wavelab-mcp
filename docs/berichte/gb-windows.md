@@ -2,7 +2,7 @@
 
 Abnahme der Bridge-App ohne WaveLab nach Issue 10, am 01.01.2027.
 
-**Ergebnis:** Bestanden, soweit ohne WaveLab und ohne Anmeldung bei Claude und Codex prüfbar. Zwei Fehler gefunden und behoben. Was fehlt, steht unter „Offen“.
+**Ergebnis:** GB Windows ist nach Issue 10 noch nicht bestanden. Im Produkt ist weder die Erstinstallation durch einen qualifizierten Nachweis belegt noch die Lesefreigabe aktiviert und erteilt. Alle hier ausgeführten Einzelprüfungen sind bestanden. Zwei Fehler wurden gefunden und behoben. Was fehlt, steht unter „Offen“.
 
 ## Stand und Testort
 
@@ -86,13 +86,13 @@ In den Paketen 0.1.0 und 0.1.1 bietet das Fenster die Lesefreigabe nicht an.
 |---|---|---|
 | Installation | ohne Administratorrechte, Warnung von Windows wie in der Anleitung | bestanden |
 | Codex und Claude Code eintragen und entfernen (Attrappen) | richtige Aufrufe, Sicherung vorher, ein vorhandener Eintrag bleibt | bestanden |
-| Claude Desktop vorbereiten | Datei und Nachweis angelegt, kein doppelter Weg neben Claude Code | bestanden |
+| Erweiterung für Claude Desktop vorbereiten | Lokale Erweiterungsdatei und Eintrag zur Vorbereitung angelegt. Das belegt keine Installation in Claude Desktop. Kein doppelter Weg neben Claude Code | bestanden |
 | Update bei laufender Bridge oder laufendem Adapter | Das Setup wartet. Einträge, Ordner und Nachweise bleiben | bestanden |
 | Zurück auf die ältere Version | möglich, Daten bleiben | bestanden |
 | Stilles Entfernen bei laufender Bridge | entfernt nichts | bestanden |
 | Entfernen | Programm und Startmenü weg, eigener Eintrag entfernt. Journal, Nachweis und Sicherungen bleiben | bestanden |
-| Frage zu Claude Desktop, Antwort „Nein“ | Datei und Nachweis bleiben | bestanden |
-| Frage zu Claude Desktop, Antwort „Ja“ | Erweiterung und Nachweis gelöscht, Journal und Einrichtungsnachweis bleiben | bestanden |
+| Frage zu Claude Desktop, Antwort „Nein“ | Lokale Erweiterungsdatei und ihr Eintrag bleiben | bestanden |
+| Frage zu Claude Desktop, Antwort „Ja“ | Lokale Erweiterungsdatei und ihr Eintrag gelöscht, Journal und Einrichtungsnachweis bleiben. In Claude Desktop selbst ändert das Setup nichts | bestanden |
 | Firewall, Defender, Port 7720 | Firewall und Defender bleiben eingeschaltet, keine Regel verweist auf die App, Port 7720 frei | bestanden |
 
 Die Zahl der Firewall-Regeln stieg während der Prüfung mit den Anmeldungen der Konten. Keine der Regeln nennt die App, weder im Namen noch im Programmpfad.
@@ -109,7 +109,7 @@ Beobachtung ohne Fehler: Ist das Fenster geschlossen und startet man die App noc
 - Versuch mit Claude Desktop sowie echte Aufrufe von Claude Code und Codex. Sie brauchen eine Anmeldung des Auftraggebers.
 - Beenden mit gefüllter Warteschlange oder laufendem Auftrag und die Fälle der Verbindungsgrenze aus S8. Ohne WaveLab-Werkzeuge nimmt die Bridge keinen Auftrag an. Diese Fälle sind nur in den automatischen Tests belegt.
 - Messordner auf einem NAS über NFS. Dafür wäre eine zusätzliche Windows-Funktion nötig.
-- Lesefreigabe im Produkt. Sie bleibt auf `main` ausgeschaltet.
+- Qualifizierter Nachweis der Erstinstallation oder eine im Produkt aktivierte und erteilte Lesefreigabe. Eines von beiden verlangt Issue 10 für ein bestandenes GB. Die Lesefreigabe ist nur im Teststand geprüft und bleibt auf `main` ausgeschaltet.
 - Ziehen zwischen zwei Bildschirmen mit verschiedener Skalierung. Der Testrechner hat nur einen, geprüft ist das nur in den automatischen Tests.
 - Die letzte Korrektur aus PR 73 (Inhalt wächst während des Ziehens). Belegt nur in den automatischen Tests.
 - macOS.
