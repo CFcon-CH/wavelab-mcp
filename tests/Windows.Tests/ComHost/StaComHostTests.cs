@@ -181,11 +181,12 @@ public sealed class StaComHostTests
                 using var unsignalled = new AutoResetEvent(false);
                 nint handle = unsignalled.SafeWaitHandle.DangerousGetHandle();
                 Assert.True(StaMessageLoop.DispatchOne());
+                // Use a non-null invalid handle before posting anything to this private queue.
+                Assert.Throws<Win32Exception>(() => StaMessageLoop.WaitAndDispatch(0x7FFFFFFC, UnexpectedWork));
                 Assert.NotEqual(0, QueueNative.PostThread(QueueNative.ThreadId(), 0, 0, 0)); // WM_NULL
                 Assert.True(StaMessageLoop.WaitAndDispatch(handle, UnexpectedWork));
                 QueueNative.PostQuit(0);
                 Assert.False(StaMessageLoop.WaitAndDispatch(handle, UnexpectedWork));
-                Assert.Throws<Win32Exception>(() => StaMessageLoop.WaitAndDispatch(0, UnexpectedWork));
                 result.SetResult();
             }
             catch (Exception error)

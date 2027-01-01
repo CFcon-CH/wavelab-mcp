@@ -118,9 +118,13 @@ public sealed class StaComHost : IPlatformAccess, IDisposable
             finally
             {
                 Dispose();
-                using (wake)
+                try
                 {
                     session?.Dispose();
+                }
+                finally
+                {
+                    wake.Dispose();
                 }
             }
             completion.SetResult();
