@@ -34,9 +34,18 @@ internal sealed class OrderDispatch(IJournal journal, IDispatchPermission permis
         if (!proven)
             blockAdmission();
         var finding = intent with { Evidence = new OrderEvidence(false, proven), Error = error };
-        var publicationError = journal.Publish(finding);
-        if (publicationError is null && proven)
-            publicationError = journal.Publish(finding with { Evidence = new OrderEvidence(true, true) });
+        ErrorCode? publicationError;
+        try
+        {
+            publicationError = journal.Publish(finding);
+            if (publicationError is null && proven)
+                publicationError = journal.Publish(finding with { Evidence = new OrderEvidence(true, true) });
+        }
+        catch (Exception)
+        {
+            // A thrown publication cannot prove the outcome and must not strand the active order.
+            publicationError = ErrorCode.OutcomeUnknown;
+        }
 
         return publicationError switch
         {
