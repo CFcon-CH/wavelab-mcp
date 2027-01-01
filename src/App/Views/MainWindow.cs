@@ -6,6 +6,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using WaveLab.Mcp.App.Clients;
 using WaveLab.Mcp.App.Icons;
 using WaveLab.Mcp.App.Texts;
 using WaveLab.Mcp.Bridge.Composition;
@@ -19,6 +20,7 @@ internal sealed class MainWindow : Window, IReadConfirmation
     private readonly IBridgeHost host;
     private readonly AppIcon icon;
     private readonly Action quit;
+    private readonly ClientSetup? clients;
     private readonly Ellipse dot = new() { Width = 14, Height = 14 };
     private readonly TextBlock heading = Look.Label(size: 21, weight: FontWeight.SemiBold);
     private readonly TextBlock detail = Look.Label(brush: Look.Muted);
@@ -46,11 +48,13 @@ internal sealed class MainWindow : Window, IReadConfirmation
     private readonly Border openSection;
     private bool staysOpen;
 
-    public MainWindow(IBridgeHost host, AppIcon icon, Action quit)
+    /// <param name="clients">Null: the window does not offer to set up clients.</param>
+    public MainWindow(IBridgeHost host, AppIcon icon, Action quit, ClientSetup? clients = null)
     {
         this.host = host;
         this.icon = icon;
         this.quit = quit;
+        this.clients = clients;
         Title = AppTexts.AppName;
         Width = 700;
         MinWidth = 480;
@@ -180,12 +184,16 @@ internal sealed class MainWindow : Window, IReadConfirmation
     {
         var button = new Button { Content = AppTexts.Quit };
         button.Click += OnQuit;
+        var setUp = new Button { Content = ClientTexts.Title, IsVisible = clients is not null, Margin = new Thickness(0, 0, 10, 0) };
+        setUp.Click += OnSetUpClients;
         var hint = Look.Stack(0, FactLabel(AppTexts.QuitHint), FactLabel(AppTexts.NoSteinbergProduct));
         hint.VerticalAlignment = VerticalAlignment.Center;
-        return new Border { Background = Look.Footer, Padding = new Thickness(24, 14), Child = Look.RightOf(button, hint) };
+        return new Border { Background = Look.Footer, Padding = new Thickness(24, 14), Child = Look.RightOf(button, Look.RightOf(setUp, hint)) };
     }
 
     private void OnQuit(object? sender, RoutedEventArgs e) => quit();
+
+    private async void OnSetUpClients(object? sender, RoutedEventArgs e) => await new ClientsDialog(clients!) { Icon = Icon }.ShowDialog(this);
 
     private static TextBlock Fact() => Look.Label(size: 15, weight: FontWeight.SemiBold);
 

@@ -29,6 +29,10 @@ public sealed class MainWindowTests
     });
 
     [Fact]
+    public Task ClientsAreOfferedOnlyWithASetup() => HeadlessApp.RunAsync(() =>
+        Assert.False(HeadlessApp.ButtonOf(Open(FakeBridgeHost.Create()), ClientTexts.Title).IsVisible));
+
+    [Fact]
     public Task OptionalPartsAppearAndDisappear() => HeadlessApp.RunAsync(() =>
     {
         var queue = new QueueView(4, new RunningOrderView("list_clips", FakeBridgeHost.Now), [],

@@ -1,0 +1,80 @@
+using System.Text.Json;
+
+namespace WaveLab.Mcp.App.Clients;
+
+/// <param name="Source">The file in question.</param>
+/// <param name="Taken">False: the file could not be read for certain.</param>
+internal sealed record SourceFinding(string Source, bool Taken);
+
+/// <summary>
+/// Every place where Claude Code may already have WaveLab: for the user, per project and in the project file of each known
+/// project. Projects that Claude Code does not know yet are not checked.
+/// </summary>
+internal sealed class ClaudeSources(string settings, string adapter)
+{
+    private static readonly JsonDocumentOptions Strict = new() { AllowDuplicateProperties = false };
+
+    /// <summary>The first source that is taken or unclear. Null: WaveLab is in none of them.</summary>
+    public SourceFinding? Look()
+    {
+        string[] folders = [];
+        return Ask(settings, LookAtSettings)
+            ?? folders.Select(folder => Ask(Path.Combine(folder, ".mcp.json"), () => ProjectFileHolds(folder))).FirstOrDefault(found => found is not null);
+
+        bool LookAtSettings()
+        {
+            if (Read(settings) is not { } user)
+                return false;
+            JsonProperty[] projects = user.TryGetProperty("projects", out var known) ? [.. known.EnumerateObject()] : [];
+            folders = [.. projects.Select(project => project.Name)];
+            return Holds(user) || projects.Any(project => Holds(project.Value));
+        }
+    }
+
+    /// <summary>Null if the file does not exist. Everything that is not plain JSON without repeated names is an error.</summary>
+    internal static JsonElement? Read(string file)
+    {
+        try
+        {
+            return JsonElement.Parse(File.ReadAllText(file), Strict);
+        }
+        catch (FileNotFoundException)
+        {
+            return null;
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    internal static bool Starts(JsonElement entry, string adapter) => entry.TryGetProperty("command", out var command)
+        && string.Equals(Plain(command.GetString()), Plain(adapter), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A source that cannot be read, or that looks different than expected, never counts as free.</summary>
+    private static SourceFinding? Ask(string source, Func<bool> holds)
+    {
+        try
+        {
+            return holds() ? new SourceFinding(source, true) : null;
+        }
+        catch (Exception)
+        {
+            return new SourceFinding(source, false);
+        }
+    }
+
+    private bool ProjectFileHolds(string folder)
+    {
+        // A drive that is not there says nothing about the file on it.
+        if (!Path.IsPathFullyQualified(folder) || !Directory.Exists(Path.GetPathRoot(folder)))
+            throw new IOException("The folder of this project cannot be reached.");
+        return Read(Path.Combine(folder, ".mcp.json")) is { } project && Holds(project);
+    }
+
+    private bool Holds(JsonElement section) => section.TryGetProperty("mcpServers", out var servers)
+        && servers.EnumerateObject().Any(server =>
+            server.Name.Equals(Client.Entry, StringComparison.OrdinalIgnoreCase) || Starts(server.Value, adapter));
+
+    private static string? Plain(string? path) => path?.Replace('\\', '/');
+}

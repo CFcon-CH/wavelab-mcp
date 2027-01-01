@@ -4,6 +4,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Styling;
 using Avalonia.Themes.Fluent;
 using Avalonia.Threading;
+using WaveLab.Mcp.App.Clients;
 using WaveLab.Mcp.App.Icons;
 using WaveLab.Mcp.App.Texts;
 using WaveLab.Mcp.App.Views;
@@ -36,7 +37,9 @@ internal sealed class BridgeApp(IBridgeHost host) : Application
         desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
         // It is not settled whether the icon of the local WaveLab may be used.
         var icon = AppIcon.ForThisComputer(permitted: false);
-        var window = new MainWindow(host, icon, () => desktop.Shutdown());
+        // The setup of the clients is decided for Windows only.
+        var clients = OperatingSystem.IsWindows() ? new ClientSetup(ClientPlace.ForThisComputer()) : null;
+        var window = new MainWindow(host, icon, () => desktop.Shutdown(), clients);
         var tray = new TrayMenu(icon, window.Reopen, () => desktop.Shutdown());
         TrayIcon.SetIcons(this, [tray.Icon]);
         desktop.MainWindow = window;
