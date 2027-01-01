@@ -19,6 +19,7 @@ internal sealed class ClaudeDesktopExtension(ClientPlace place, Client claude)
 {
     public const string DisplayName = "Claude Desktop";
     public const string ListName = "WaveLab MCP";
+    private const int MarkLength = 8;
     private const string ProofName = "claude-desktop";
 
     /// <summary>What was prepared last. It says nothing about an installation.</summary>
@@ -42,7 +43,7 @@ internal sealed class ClaudeDesktopExtension(ClientPlace place, Client claude)
             return redirection;
         if (new ClaudeSources(claude.Settings, place.Adapter).Look() is { } found)
             return new ClientResult(found.Taken ? ClientOutcome.Taken : ClientOutcome.Unreadable, found.Source);
-        string name = $"{ListName} {RandomNumberGenerator.GetHexString(8)}";
+        string name = $"{ListName} {RandomNumberGenerator.GetHexString(MarkLength)}";
         string version = typeof(ClaudeDesktopExtension).Assembly.GetName().Version!.ToString(3);
         string manifest = Manifest(name, version);
         byte[] package = Pack(manifest);
@@ -144,6 +145,8 @@ internal sealed class ClaudeDesktopExtension(ClientPlace place, Client claude)
         var proof = JsonSerializer.Deserialize<DesktopProof>(text, JsonSerializerOptions.Strict)!;
         var manifest = JsonElement.Parse(proof.Manifest);
         bool valid = proof.Name.StartsWith($"{ListName} ", StringComparison.Ordinal)
+            && proof.Name.Length == ListName.Length + 1 + MarkLength
+            && !proof.Name.AsSpan(ListName.Length + 1).ContainsAnyExcept("0123456789ABCDEF")
             && Version.TryParse(proof.Version, out _)
             && Convert.FromHexString(proof.Sha256).Length == SHA256.HashSizeInBytes
             && manifest.GetProperty("display_name").GetString() == proof.Name

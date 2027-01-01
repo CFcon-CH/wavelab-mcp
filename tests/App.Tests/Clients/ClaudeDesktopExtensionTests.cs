@@ -202,6 +202,8 @@ public sealed class ClaudeDesktopExtensionTests : IDisposable
     [Theory]
     [InlineData("", "1.2.3", 64, "", "1.2.3")]
     [InlineData("Other", "1.2.3", 64, "Other", "1.2.3")]
+    [InlineData("WaveLab MCP ", "1.2.3", 64, "WaveLab MCP ", "1.2.3")]
+    [InlineData("WaveLab MCP invalid!", "1.2.3", 64, "WaveLab MCP invalid!", "1.2.3")]
     [InlineData("WaveLab MCP 4F7A21C9", "", 64, "WaveLab MCP 4F7A21C9", "")]
     [InlineData("WaveLab MCP 4F7A21C9", "1.2.3", 0, "WaveLab MCP 4F7A21C9", "1.2.3")]
     [InlineData("WaveLab MCP 4F7A21C9", "1.2.3", 64, "WaveLab MCP 00000000", "1.2.3")]
