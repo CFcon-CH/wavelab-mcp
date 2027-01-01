@@ -8,12 +8,13 @@ internal static class ChildRoles
     private const string Server = "--s3-com-probe-server";
 
     // Use an entry point, not a module initializer: COM invokes the factory on RPC threads.
-    private static int Main(string[] args) => args is [Server, var id] ? RunServer(Guid.Parse(id)) : 64;
+    private static int Main(string[] args) => args is [Server, var id, var mode]
+        ? RunServer(Guid.Parse(id), Enum.Parse<ProbeMode>(mode)) : 64;
 
-    public static Process StartServer(Guid clsid)
+    public static Process StartServer(Guid clsid, ProbeMode mode)
     {
         string dotnet = Path.GetFullPath("../../../dotnet.exe", RuntimeEnvironment.GetRuntimeDirectory());
-        return Process.Start(new ProcessStartInfo(dotnet, [typeof(ChildRoles).Assembly.Location, Server, clsid.ToString("D")])
+        return Process.Start(new ProcessStartInfo(dotnet, [typeof(ChildRoles).Assembly.Location, Server, clsid.ToString("D"), mode.ToString()])
         {
             RedirectStandardOutput = true,
             RedirectStandardInput = true,
@@ -21,7 +22,7 @@ internal static class ChildRoles
         })!;
     }
 
-    private static int RunServer(Guid clsid)
+    private static int RunServer(Guid clsid, ProbeMode mode)
     {
         int init = ComProbe.Initialize(0);
         Say(HResult("server-init", init));
@@ -29,7 +30,7 @@ internal static class ChildRoles
             return 1;
         try
         {
-            int result = ComProbe.Register(clsid, out uint cookie);
+            int result = ComProbe.Register(clsid, mode, out uint cookie);
             Say(HResult("register", result));
             if (result < 0)
                 return 1;

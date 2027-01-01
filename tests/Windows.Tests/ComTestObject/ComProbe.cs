@@ -1,5 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
+using WaveLab.Mcp.Contracts.Errors;
+using WaveLab.Mcp.Windows.ComHost;
 
 namespace WaveLab.Mcp.Windows.Tests.ComTestObject;
 
@@ -14,9 +16,9 @@ internal static class ComProbe
     public static int Initialize(uint apartment) => Export<InitializeCall>("CoInitializeEx")(0, apartment);
     public static void Uninitialize() => Export<UninitializeCall>("CoUninitialize")();
 
-    public static int Register(in Guid clsid, out uint cookie)
+    public static int Register(in Guid clsid, ProbeMode mode, out uint cookie)
     {
-        nint factory = Marshal.GetComInterfaceForObject(new ProbeFactory(), typeof(IProbeFactory));
+        nint factory = Marshal.GetComInterfaceForObject(new ProbeFactory(mode), typeof(IProbeFactory));
         try
         {
             return Export<RegisterCall>("CoRegisterClassObject")(clsid, factory, LocalServer, MultipleUse, out cookie);
@@ -75,6 +77,10 @@ public interface IProbeFactory
 [ClassInterface(ClassInterfaceType.None)]
 public sealed class ProbeFactory : IProbeFactory
 {
+    private readonly ProbeMode mode;
+
+    internal ProbeFactory(ProbeMode mode) => this.mode = mode;
+
     public int CreateInstance(nint outer, in Guid iid, out nint instance)
     {
         instance = 0;
@@ -82,6 +88,12 @@ public sealed class ProbeFactory : IProbeFactory
             return unchecked((int)0x80040110); // CLASS_E_NOAGGREGATION
         Console.WriteLine("factory-entered");
         Console.Out.Flush();
+        if (mode == ProbeMode.Blocked)
+            Thread.Sleep(Timeout.Infinite); // Only the disposable test process may be ended.
+        if (mode == ProbeMode.Denied)
+            return PlatformErrors.AccessDenied;
+        if (mode == ProbeMode.Unknown)
+            return ProbeSession.Unclassified;
         nint unknown = Marshal.GetIUnknownForObject(new ProbeDispatch());
         try
         {
@@ -113,5 +125,42 @@ public sealed class ProbeDispatch : IProbeDispatch
     {
         Console.WriteLine("server-ping");
         Console.Out.Flush();
+    }
+}
+
+public enum ProbeMode
+{
+    Normal,
+    Denied,
+    Unknown,
+    Blocked,
+}
+
+internal sealed class ProbeSession(nint instance, Action<string> report) : IComSession
+{
+    public const int Unclassified = unchecked((int)0x80004005);
+
+    public static IComSession Open(Guid clsid, Action<string> report)
+    {
+        int result = ComProbe.Create(clsid, out nint instance);
+        report(ChildRoles.HResult("activate", result));
+        RequireSuccess(result);
+        return new ProbeSession(instance, report);
+    }
+
+    public bool CheckReady()
+    {
+        int result = ComProbe.Ping(instance);
+        report(ChildRoles.HResult("call", result));
+        RequireSuccess(result);
+        return true;
+    }
+
+    public void Dispose() => Marshal.Release(instance);
+
+    private static void RequireSuccess(int result)
+    {
+        if (result < 0)
+            throw new COMException("COM probe returned a failure.", result);
     }
 }

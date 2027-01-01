@@ -1,6 +1,8 @@
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using WaveLab.Mcp.Contracts.Errors;
 using WaveLab.Mcp.Contracts.Ports;
+using WaveLab.Mcp.Contracts.States;
 using WaveLab.Mcp.Windows.ComHost;
 
 namespace WaveLab.Mcp.Windows.Tests.ComHost;
@@ -25,6 +27,8 @@ public sealed class StaComHostTests
         IPlatformAccess access = host;
 
         Assert.False((await access.CheckReadyAsync().WaitAsync(Watchdog)).Value);
+        var order = new Order(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 1, "fixture", EffectClass.None, default);
+        Assert.Equal(ErrorCode.NotDispatched, (await access.ExecuteAsync(order).WaitAsync(Watchdog)).Error);
         Assert.Null((await access.ActivateAsync().WaitAsync(Watchdog)).Error);
         Assert.True((await access.CheckReadyAsync().WaitAsync(Watchdog)).Value);
         host.Dispose();
@@ -100,6 +104,123 @@ public sealed class StaComHostTests
         Assert.Equal(0, session.CallThread);
         Assert.NotEqual(0, session.ReleaseThread);
         Assert.Equal(1, opens);
+    }
+
+    [Fact]
+    public async Task QueuedTimerFromACompletedCallDoesNotCloseTheHost()
+    {
+        var clock = new ManualTimeProvider();
+        using var host = new StaComHost(() => new Session(), clock, Limit);
+        Assert.True((await host.ActivateAsync().WaitAsync(Watchdog)).Value);
+        clock.DeliverQueuedCallback();
+        Assert.True((await host.CheckReadyAsync().WaitAsync(Watchdog)).Value);
+        host.Dispose();
+        await host.Completion.WaitAsync(Watchdog);
+    }
+
+    [Fact]
+    public async Task ExpiredAdmissionDoesNotOpenEvenIfTheTimerHasNotRun()
+    {
+        int opens = 0;
+        var clock = new ManualTimeProvider { TickPerRead = Limit };
+        using var host = new StaComHost(() =>
+        {
+            opens++;
+            return new Session();
+        }, clock, Limit);
+
+        Assert.Equal(ErrorCode.OutcomeUnknown, (await host.ActivateAsync().WaitAsync(Watchdog)).Error);
+        await host.Completion.WaitAsync(Watchdog);
+        Assert.Equal(0, opens);
+    }
+
+    [Fact]
+    public async Task ResultAtDeadlineCannotWinAgainstAQueuedTimer()
+    {
+        var clock = new ManualTimeProvider();
+        var session = new Session();
+        using var host = new StaComHost(() =>
+        {
+            clock.Advance(Limit, fire: false);
+            return session;
+        }, clock, Limit);
+
+        Assert.Equal(ErrorCode.OutcomeUnknown, (await host.ActivateAsync().WaitAsync(Watchdog)).Error);
+        await host.Completion.WaitAsync(Watchdog);
+        Assert.NotEqual(0, session.ReleaseThread);
+        Assert.False((await host.CheckReadyAsync().WaitAsync(Watchdog)).Value);
+    }
+
+    [Fact]
+    public async Task UnexpectedManagedFailureIsUnknownAndStopsTheHost()
+    {
+        using var host = new StaComHost(() => throw new InvalidOperationException("Fixture failure"), new ManualTimeProvider(), Limit);
+        Assert.Equal(ErrorCode.OutcomeUnknown, (await host.ActivateAsync().WaitAsync(Watchdog)).Error);
+        await host.Completion.WaitAsync(Watchdog);
+    }
+
+    [Fact]
+    public async Task CleanupFailureIsObservedWithoutMakingTheHostAvailable()
+    {
+        var failure = new InvalidOperationException("Fixture cleanup failure");
+        using var host = new StaComHost(() => new FailingRelease(failure), new ManualTimeProvider(), Limit);
+        Assert.True((await host.ActivateAsync().WaitAsync(Watchdog)).Value);
+        host.Dispose();
+        Assert.Same(failure, await Assert.ThrowsAsync<InvalidOperationException>(() => host.Completion.WaitAsync(Watchdog)));
+        Assert.False((await host.CheckReadyAsync().WaitAsync(Watchdog)).Value);
+    }
+
+    [Fact]
+    public async Task MessageLoopHandlesAnEmptyQueueMessagesQuitAndAnInvalidWaitHandle()
+    {
+        var result = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                using var unsignalled = new AutoResetEvent(false);
+                nint handle = unsignalled.SafeWaitHandle.DangerousGetHandle();
+                Assert.True(StaMessageLoop.DispatchOne());
+                Assert.NotEqual(0, QueueNative.PostThread(QueueNative.ThreadId(), 0, 0, 0)); // WM_NULL
+                Assert.True(StaMessageLoop.WaitAndDispatch(handle, UnexpectedWork));
+                QueueNative.PostQuit(0);
+                Assert.False(StaMessageLoop.WaitAndDispatch(handle, UnexpectedWork));
+                Assert.Throws<Win32Exception>(() => StaMessageLoop.WaitAndDispatch(0, UnexpectedWork));
+                result.SetResult();
+            }
+            catch (Exception error)
+            {
+                result.SetException(error);
+            }
+        }) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        await result.Task.WaitAsync(Watchdog);
+    }
+
+    private static bool UnexpectedWork() => throw new InvalidOperationException("No work was signalled.");
+
+    private static class QueueNative
+    {
+        internal static readonly ThreadIdCall ThreadId = Bind<ThreadIdCall>("kernel32.dll", "GetCurrentThreadId");
+        internal static readonly PostThreadCall PostThread = Bind<PostThreadCall>("user32.dll", "PostThreadMessageW");
+        internal static readonly PostQuitCall PostQuit = Bind<PostQuitCall>("user32.dll", "PostQuitMessage");
+
+        private static T Bind<T>(string library, string export) where T : Delegate => Marshal.GetDelegateForFunctionPointer<T>(
+            NativeLibrary.GetExport(NativeLibrary.Load(library, typeof(QueueNative).Assembly, DllImportSearchPath.System32), export));
+
+        [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+        internal delegate uint ThreadIdCall();
+        [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+        internal delegate int PostThreadCall(uint thread, uint message, nuint wParam, nint lParam);
+        [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+        internal delegate void PostQuitCall(int code);
+    }
+
+    private sealed class FailingRelease(InvalidOperationException failure) : IComSession
+    {
+        public bool CheckReady() => true;
+        public void Dispose() => throw failure;
     }
 
     private sealed class Session : IComSession

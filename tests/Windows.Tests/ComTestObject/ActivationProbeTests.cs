@@ -1,118 +1,114 @@
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 using Microsoft.Win32;
+using WaveLab.Mcp.Contracts.Errors;
+using WaveLab.Mcp.Windows.ComHost;
+using WaveLab.Mcp.Windows.Tests.ComHost;
 using Xunit.Abstractions;
 
 namespace WaveLab.Mcp.Windows.Tests.ComTestObject;
 
 public sealed class ActivationProbeTests(ITestOutputHelper output)
 {
-    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(5);
 
     [Fact]
-    public async Task StaActivatesAnUnregisteredLocalServerAndDetectsItsDeath()
+    public Task StaActivatesAnUnregisteredLocalServerAndDetectsItsDeath() => WithServerAsync(ProbeMode.Normal,
+        async (server, clsid) =>
+        {
+            using var host = new StaComHost(() => Open(clsid), new ManualTimeProvider(), Deadline);
+            Assert.Equal(PlatformErrors.Success, (await host.ActivateAsync().WaitAsync(Watchdog)).Result);
+            Assert.Equal("factory-entered", await ReadAsync(server));
+            Assert.True((await host.CheckReadyAsync().WaitAsync(Watchdog)).Value);
+            Assert.Equal("server-ping", await ReadAsync(server));
+
+            await EndAsync(server);
+            var disconnected = await host.CheckReadyAsync().WaitAsync(Watchdog);
+            string evidence = ChildRoles.HResult("disconnect", disconnected.Result);
+            output.WriteLine(evidence);
+            Assert.True(unchecked((uint)disconnected.Result) is 0x80010108 or 0x80010007 or 0x80010012 or 0x800706ba or 0x800706be or 0x800706bf, evidence);
+            Assert.Equal(ErrorCode.OutcomeUnknown, disconnected.Error);
+            await host.Completion.WaitAsync(Watchdog);
+        });
+
+    [Theory]
+    [InlineData(ProbeMode.Denied, PlatformErrors.AccessDenied, ErrorCode.AccessDenied)]
+    [InlineData(ProbeMode.Unknown, ProbeSession.Unclassified, ErrorCode.OutcomeUnknown)]
+    public Task FactoryFailurePreservesHResultWithoutRetry(ProbeMode mode, int hr, ErrorCode expected) => WithServerAsync(mode,
+        async (server, clsid) =>
+        {
+            using var host = new StaComHost(() => Open(clsid), new ManualTimeProvider(), Deadline);
+            var result = await host.ActivateAsync().WaitAsync(Watchdog);
+            Assert.Equal("factory-entered", await ReadAsync(server));
+            Assert.Equal(hr, result.Result);
+            Assert.Equal(expected, result.Error);
+            ErrorCode refused = expected == ErrorCode.OutcomeUnknown ? ErrorCode.OutcomeUnknown : ErrorCode.NotDispatched;
+            Assert.Equal(refused, (await host.ActivateAsync().WaitAsync(Watchdog)).Error);
+            host.Dispose();
+            await host.Completion.WaitAsync(Watchdog);
+        });
+
+    [Fact]
+    public Task BlockedFactoryRemainsTheOnlyActivationAfterExpiry() => WithServerAsync(ProbeMode.Blocked,
+        async (server, clsid) =>
+        {
+            var clock = new ManualTimeProvider();
+            int attempts = 0;
+            using var host = new StaComHost(() =>
+            {
+                Interlocked.Increment(ref attempts);
+                return Open(clsid);
+            }, clock, Deadline);
+            var pending = host.ActivateAsync();
+            Assert.Equal("factory-entered", await ReadAsync(server));
+
+            clock.Advance(Deadline);
+            Assert.Equal(ErrorCode.OutcomeUnknown, (await pending.WaitAsync(Watchdog)).Error);
+            Assert.False((await host.ActivateAsync().WaitAsync(Watchdog)).Value);
+            Assert.False((await host.CheckReadyAsync().WaitAsync(Watchdog)).Value);
+            Assert.False(host.Completion.IsCompleted);
+            Assert.Equal(1, Volatile.Read(ref attempts));
+
+            await EndAsync(server);
+            await host.Completion.WaitAsync(Watchdog);
+            Assert.False((await host.CheckReadyAsync().WaitAsync(Watchdog)).Value);
+            Assert.Equal(1, attempts);
+        });
+
+    private IComSession Open(Guid clsid) => ProbeSession.Open(clsid, text => output.WriteLine(text));
+
+    private async Task WithServerAsync(ProbeMode mode, Func<Process, Guid, Task> test)
     {
         Guid clsid = Guid.NewGuid();
         AssertUnregistered(clsid);
-        using var server = ChildRoles.StartServer(clsid);
+        using var server = ChildRoles.StartServer(clsid, mode);
         try
         {
             string init = await ReadAsync(server);
             Assert.True(init is "server-init=0x00000000" or "server-init=0x00000001", init);
-            string register = await ReadAsync(server);
-            Assert.Equal("register=0x00000000", register);
+            Assert.Equal("register=0x00000000", await ReadAsync(server));
             AssertUnregistered(clsid);
-
-            var probe = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var client = new Thread(() => RunSta(clsid, server, probe)) { IsBackground = true };
-            client.SetApartmentState(ApartmentState.STA);
-            client.Start();
-            await probe.Task.WaitAsync(Limit);
+            await test(server, clsid);
         }
         finally
         {
             if (!server.HasExited)
-            {
-                server.StandardInput.Close();
-                if (!await ExitWithinLimitAsync(server))
-                {
-                    server.Kill();
-                    await server.WaitForExitAsync().WaitAsync(Limit);
-                }
-            }
+                await EndAsync(server);
         }
     }
 
-    private void RunSta(Guid clsid, Process server, TaskCompletionSource probe)
+    private static async Task EndAsync(Process server)
     {
-        try
-        {
-            RequireSuccess("client-init", ComProbe.Initialize(2));
-            try
-            {
-                RequireSuccess("activate", ComProbe.Create(clsid, out nint instance));
-                try
-                {
-                    ProveDisconnect(server, instance);
-                }
-                finally
-                {
-                    Marshal.Release(instance);
-                }
-            }
-            finally
-            {
-                ComProbe.Uninitialize();
-            }
-
-            probe.SetResult();
-        }
-        catch (Exception error)
-        {
-            probe.SetException(error);
-        }
-    }
-
-    private void ProveDisconnect(Process server, nint instance)
-    {
-        RequireSuccess("call", ComProbe.Ping(instance));
-        Assert.Equal("factory-entered", ReadAsync(server).GetAwaiter().GetResult());
-        Assert.Equal("server-ping", ReadAsync(server).GetAwaiter().GetResult());
-
+        // This handle is owned by the fixture; no process lookup or tree termination.
         server.Kill();
-        Assert.True(server.WaitForExit((int)Limit.TotalMilliseconds), "The test server did not exit.");
-        uint disconnected = unchecked((uint)ComProbe.Ping(instance));
-        string evidence = ChildRoles.HResult("disconnect", unchecked((int)disconnected));
-        output.WriteLine(evidence);
-        Assert.True(disconnected is 0x80010108 or 0x80010007 or 0x80010012 or 0x800706ba or 0x800706be or 0x800706bf, evidence);
-    }
-
-    private void RequireSuccess(string stage, int hr)
-    {
-        string evidence = ChildRoles.HResult(stage, hr);
-        output.WriteLine(evidence);
-        Assert.True(hr >= 0, evidence);
+        await server.WaitForExitAsync().WaitAsync(Watchdog);
     }
 
     private async Task<string> ReadAsync(Process server)
     {
-        string line = await server.StandardOutput.ReadLineAsync().WaitAsync(Limit) ?? "server-eof";
+        string line = await server.StandardOutput.ReadLineAsync().WaitAsync(Watchdog) ?? "server-eof";
         output.WriteLine(line);
         return line;
-    }
-
-    private static async Task<bool> ExitWithinLimitAsync(Process server)
-    {
-        using var deadline = new CancellationTokenSource(Limit);
-        try
-        {
-            await server.WaitForExitAsync(deadline.Token);
-            return true;
-        }
-        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
-        {
-            return false;
-        }
     }
 
     private static void AssertUnregistered(Guid clsid)
