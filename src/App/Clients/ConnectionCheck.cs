@@ -8,6 +8,9 @@ internal enum ConnectionFinding
     NoAdapter,
     NoBridge,
     Works,
+
+    /// <summary>There is no readable extension to take the command from.</summary>
+    NoExtension,
 }
 
 /// <summary>

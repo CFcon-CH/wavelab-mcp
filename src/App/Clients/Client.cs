@@ -20,6 +20,9 @@ internal abstract class Client(ClientPlace place, string name, string folderVari
 
     public string RemoveCommand => $"{name} {string.Join(' ', RemoveArguments)}";
 
+    /// <summary>Null if the settings are at their usual place.</summary>
+    public ClientResult? Redirection => place.Variable(folderVariable) is null ? null : new ClientResult(ClientOutcome.Redirected, folderVariable);
+
     protected ClientPlace Place => place;
 
     protected abstract string[] AddArguments { get; }
@@ -75,8 +78,8 @@ internal abstract class Client(ClientPlace place, string name, string folderVari
     private async Task<ClientResult> GuardAsync(Func<string, Task<ClientResult>> change, ClientOutcome untouched)
     {
         (started, backup, Copy) = (false, null, null);
-        if (place.Variable(folderVariable) is not null)
-            return new ClientResult(ClientOutcome.Redirected, folderVariable);
+        if (Redirection is { } redirection)
+            return redirection;
         if (place.Find(name) is not { } command)
             return new ClientResult(ClientOutcome.CommandMissing, name);
         try

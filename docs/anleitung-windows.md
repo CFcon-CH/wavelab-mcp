@@ -12,17 +12,32 @@ Die Einrichtung startet WaveLab nicht und erlaubt kein Lesen aus WaveLab.
 
 ## Anbinden
 
-Im Fenster der Bridge „Clients anbinden“ wählen. Der Dialog zeigt für jeden Client den Befehl und die Datei, die dieser Befehl ändert. Vorher legt die Bridge neben der Datei eine Sicherung an. Sie kann Geheimnisse aus den Einstellungen enthalten und lässt sich löschen, sobald alles läuft.
+Im Fenster der Bridge „Clients anbinden“ wählen. Der Dialog zeigt für Claude Code und Codex den Befehl und die Datei, die dieser Befehl ändert. Vorher legt die Bridge neben der Datei eine Sicherung an. Sie kann Geheimnisse aus den Einstellungen enthalten und lässt sich löschen, sobald alles läuft.
 
 | Client | Gilt für |
 |---|---|
+| Claude Desktop | Chat und lokale Code-Sitzungen der Desktop-App |
 | Claude Code | Terminal und lokale Code-Sitzungen der Desktop-App |
 | Codex | Codex, ChatGPT-Desktop-App und IDE-Erweiterung auf diesem Computer |
 
-- **Claude Code:** Lokale Code-Sitzungen laden auch die Server aus Claude Desktop. Bitte deshalb zuerst dort beide Listen ansehen und die Fragen im Dialog beantworten. Steht WaveLab schon dort, oder ist es unklar, trägt die Bridge nichts ein.
-- Die Befehle `claude` und `codex` müssen installiert sein. Die Desktop-App allein genügt nicht.
+- **Claude Desktop oder Claude Code:** Bitte nur einen der beiden Wege wählen. Lokale Code-Sitzungen laden die Server aus beiden, WaveLab würde dort doppelt erscheinen.
+- **Vor jedem Eintragen bei Claude** in den Einstellungen von Claude Desktop beide Listen ansehen und die Fragen im Dialog beantworten. Steht WaveLab schon dort oder bei Claude Code, oder ist es unklar, trägt die Bridge nichts ein.
+- Für Claude Code und Codex müssen die Befehle `claude` und `codex` installiert sein. Die Desktop-App allein genügt dafür nicht.
 - Einen vorhandenen Eintrag `wavelab` überschreibt die Bridge nicht.
 - Sind `CLAUDE_CONFIG_DIR` oder `CODEX_HOME` gesetzt, ändert die Bridge bei diesem Client nichts.
+
+### Claude Desktop
+
+Die Bridge ändert in Claude Desktop nichts. Sie bereitet eine Erweiterung vor, installiert wird sie von Hand:
+
+1. Beide Listen ansehen und am besten als Bildschirmfoto festhalten, dann die Fragen im Dialog beantworten.
+2. „Erweiterung vorbereiten“ wählen. Die Bridge erzeugt eine Datei und öffnet sie. Der Name enthält eine zufällige Kennung, zum Beispiel „WaveLab MCP 4F7A21C9“. Öffnet Windows die Datei nicht, in Claude Desktop in den Einstellungen unter „Extensions“ die Datei installieren, die der Dialog nennt.
+3. Die Erweiterung in Claude Desktop installieren.
+4. Im Dialog „Installation bestätigen“ wählen. Erst damit hält die Bridge fest, dass die Erweiterung von ihr stammt.
+
+„Erweiterung prüfen“ startet den Adapter mit dem Befehl aus der Datei. Die Datei enthält den Ordner der Installation und damit meist den Benutzernamen, bitte nicht weitergeben. Nach einem Update der Bridge braucht es keine neue Erweiterung.
+
+### Danach
 
 Danach den Client neu starten. „Verbindung prüfen“ zeigt, ob Adapter und Bridge antworten. Ob der Client sie benutzt, zeigt ein Aufruf von `wavelab_status` im Client.
 
@@ -42,6 +57,14 @@ claude mcp remove --scope user wavelab
 codex mcp remove wavelab
 ```
 
-Das ganze Programm: Bridge, Claude und Codex beenden, dann in den Windows-Einstellungen unter „Installierte Apps“ die „WaveLab MCP Bridge“ deinstallieren. Dabei werden auch die eigenen, unveränderten Einträge entfernt.
+In Claude Desktop entfernt der Benutzer die Erweiterung selbst:
+
+1. „Herkunft anzeigen“ nennt Name, Kennung und Version der eigenen Erweiterung.
+2. In Claude Desktop unter „Extensions“ den passenden Eintrag entfernen, wenn es genau einen gibt. Ist die Kennung dort nicht sichtbar, genügt genau ein Eintrag „WaveLab MCP“. Erteilte Freigaben für Werkzeuge hindern das nicht, sie können aber verloren gehen.
+3. Noch einmal beide Listen ansehen, die Fragen beantworten und „Entfernen bestätigen“ wählen. Erst dann löscht die Bridge die erzeugte Datei und den Nachweis.
+
+Kann die Bridge die Herkunft nicht bestätigen, etwa weil die Installation nie bestätigt wurde, sagt sie das. Die Erweiterung lässt sich in Claude Desktop trotzdem selbst entfernen.
+
+Das ganze Programm: zuerst die Erweiterung in Claude Desktop entfernen, falls sie dort steht. Dann Bridge, Claude und Codex beenden, dann in den Windows-Einstellungen unter „Installierte Apps“ die „WaveLab MCP Bridge“ deinstallieren. Dabei werden auch die eigenen, unveränderten Einträge bei Claude Code und Codex entfernt. In Claude Desktop entfernt das Deinstallieren nichts. Liegen die erzeugte Datei oder ihr Nachweis noch da, fragt es, ob die Erweiterung dort schon entfernt ist, und löscht beide nur bei „Ja“. Ein stilles Deinstallieren fragt nicht und lässt sie liegen.
 
 Journal und Einrichtungsnachweis bleiben auf dem Computer. Sonst wäre eine alte Sperre nach einer neuen Installation nicht mehr erkennbar. Auch die Sicherungen neben den Einstellungen der Clients bleiben liegen.

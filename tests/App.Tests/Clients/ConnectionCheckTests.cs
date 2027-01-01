@@ -21,6 +21,21 @@ public sealed class ConnectionCheckTests : IDisposable
         Assert.Equal(ConnectionFinding.NoBridge, await ConnectionCheck.RunAsync(Path.Combine(folder, adapter), TimeSpan.FromSeconds(10)));
     }
 
+    /// <summary>The command comes from the extension, like in Claude Desktop.</summary>
+    [Fact]
+    public async Task TheExtensionStartsTheAdapterOfThisInstallation()
+    {
+        var opened = new List<string>();
+        var place = new ClientPlace(folder, Path.Combine(folder, "data"), ClientPlace.ForThisComputer().Adapter) { Open = opened.Add, Variable = _ => null };
+        var desktop = new ClientSetup(place).Desktop;
+        Assert.Equal(ConnectionFinding.NoExtension, await desktop.CheckAsync(TimeSpan.FromSeconds(10)));
+
+        Assert.Equal(ClientOutcome.Prepared, desktop.Prepare(DesktopAnswer.Absent).Outcome);
+
+        Assert.Equal(ConnectionFinding.NoBridge, await desktop.CheckAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal([desktop.Package], opened);
+    }
+
     [Fact]
     public async Task AMissingAdapterIsNamed() =>
         Assert.Equal(ConnectionFinding.NoAdapter, await ConnectionCheck.RunAsync(Path.Combine(folder, "missing"), TimeSpan.FromSeconds(10)));

@@ -43,6 +43,7 @@ public sealed class ClientSetupTests : IDisposable
         string text = await File.ReadAllTextAsync(report);
         Assert.Contains("Claude Code: Der Eintrag ist entfernt.", text, StringComparison.Ordinal);
         Assert.Contains("Von Hand entfernen: codex mcp remove wavelab", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(fixture.Place.Data, text, StringComparison.Ordinal);
         Assert.EndsWith(ClientTexts.StaysAfterUninstall, text, StringComparison.Ordinal);
     }
 
@@ -63,6 +64,24 @@ public sealed class ClientSetupTests : IDisposable
         Assert.Contains("Codex: Der Eintrag ist entfernt.", text, StringComparison.Ordinal);
         Assert.All(fixture.Calls, call => Assert.Equal("codex", call.File));
         Assert.Equal(settings, await File.ReadAllTextAsync(fixture.ClaudeSettings));
+    }
+
+    /// <summary>Nobody has confirmed the removal, so file and proof have to outlive the program.</summary>
+    [Theory]
+    [InlineData(true, "Von der Bridge stammt „WaveLab MCP ")]
+    [InlineData(false, "Die Bridge kann die Herkunft nicht bestätigen.")]
+    public async Task TheUninstallerLeavesTheExtensionAndSaysSo(bool confirmed, string expected)
+    {
+        setup.Desktop.Prepare(DesktopAnswer.Absent);
+        if (confirmed)
+            setup.Desktop.ConfirmInstalled();
+
+        string text = await setup.RemoveAllAsync();
+
+        Assert.Contains($"Claude Desktop: {expected}", text, StringComparison.Ordinal);
+        Assert.Contains($"bleiben in {fixture.Place.Data}", text, StringComparison.Ordinal);
+        Assert.True(File.Exists(setup.Desktop.Package));
+        Assert.Equal(confirmed, fixture.Place.HasProof("claude-desktop"));
     }
 
     /// <summary>This goes through the real start of the program. It ends before any client is looked at.</summary>
@@ -88,5 +107,7 @@ public sealed class ClientSetupTests : IDisposable
         Assert.True(File.Exists(place.Adapter), place.Adapter);
         Assert.EndsWith(Path.Combine("CFcon", "WaveLabMcpClients"), place.Data, StringComparison.Ordinal);
         Assert.Null(place.Find("wavelab-p1-no-such-command"));
+        var refusal = Record.Exception(() => place.Open(Path.Combine(fixture.Home, "missing.mcpb")));
+        Assert.True(refusal is not null || !OperatingSystem.IsWindows());
     }
 }

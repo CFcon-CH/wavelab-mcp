@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 
 namespace WaveLab.Mcp.App.Clients;
@@ -11,6 +12,9 @@ internal sealed record ClientPlace(string Home, string Data, string Adapter)
     public Func<string, string?> Find { get; init; } = name => ClientCommand.Find(name, Environment.GetEnvironmentVariable("PATH"));
     public Func<CommandCall, Task<CommandResult?>> RunAsync { get; init; } = ClientCommand.RunAsync;
     public Func<string, string?> Variable { get; init; } = Environment.GetEnvironmentVariable;
+
+    /// <summary>Opens a file with the program that Windows has for it.</summary>
+    public Action<string> Open { get; init; } = file => Process.Start(new ProcessStartInfo(file) { UseShellExecute = true });
     public TimeProvider Clock { get; init; } = TimeProvider.System;
 
     public static ClientPlace ForThisComputer() => new(
@@ -27,7 +31,13 @@ internal sealed record ClientPlace(string Home, string Data, string Adapter)
         File.WriteAllText(ProofFile(client), entry);
     }
 
-    public void DeleteProof(string client) => File.Delete(ProofFile(client));
+    public bool HasProof(string client) => File.Exists(ProofFile(client));
+
+    public void DeleteProof(string client)
+    {
+        if (HasProof(client))
+            File.Delete(ProofFile(client));
+    }
 
     /// <summary>The copy stays next to the original, because both may contain secrets. Null if there is no original.</summary>
     public string? BackUp(string file)

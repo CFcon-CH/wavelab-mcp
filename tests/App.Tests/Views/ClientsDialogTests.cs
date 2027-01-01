@@ -27,6 +27,9 @@ public sealed class ClientsDialogTests : IDisposable
         HeadlessApp.Click(window, ClientTexts.Title);
 
         var dialog = Assert.Single(window.OwnedWindows);
+        Assert.DoesNotContain(dialog.GetLogicalDescendants().OfType<RadioButton>(), option => option.IsChecked == true);
+        Assert.DoesNotContain(HeadlessApp.TextsOf(dialog), text => text == ClientTexts.DesktopTitle);
+        ChooseWay(dialog, ClientTexts.ChooseCode);
         string texts = string.Join('\n', HeadlessApp.TextsOf(dialog));
         Assert.Contains($"claude mcp add --scope user wavelab -- \"{ClientFixture.Adapter}\"", texts, StringComparison.Ordinal);
         Assert.Contains($"codex mcp add wavelab -- \"{ClientFixture.Adapter}\"", texts, StringComparison.Ordinal);
@@ -109,6 +112,8 @@ public sealed class ClientsDialogTests : IDisposable
 
         Assert.Same(dialog, Assert.Single(window.OwnedWindows));
         Assert.Equal((true, true), (window.IsVisible, dialog.IsVisible));
+        Assert.False(HeadlessApp.ButtonOf(dialog, "Bei Claude Code eintragen").IsEffectivelyEnabled);
+        Assert.Contains(ClientTexts.Working, HeadlessApp.TextsOf(dialog));
         Assert.Null(fixture.Place.ReadProof("claude"));
         end.Set();
         Assert.StartsWith("Claude Code: WaveLab ist eingetragen.", ResultOf(dialog), StringComparison.Ordinal);
@@ -118,30 +123,46 @@ public sealed class ClientsDialogTests : IDisposable
         Assert.Single(fixture.Calls);
     });
 
-    private static RadioButton[] OptionsOf(Window dialog) => [.. dialog.GetLogicalDescendants().OfType<RadioButton>()];
+    [Fact]
+    public Task OnlyTheStepsOfTheChosenWayAreShown() => HeadlessApp.RunAsync(() =>
+    {
+        var dialog = Open();
+        string[] ways = [ClientTexts.DesktopPrepare, "Bei Claude Code eintragen"];
+        Assert.DoesNotContain(ways, way => HeadlessApp.ButtonOf(dialog, way).IsEffectivelyVisible);
+
+        ChooseWay(dialog, ClientTexts.ChooseDesktop);
+        Assert.Equal([true, false], ways.Select(way => HeadlessApp.ButtonOf(dialog, way).IsEffectivelyVisible));
+
+        ChooseWay(dialog, ClientTexts.ChooseCode);
+        Assert.Equal([false, true], ways.Select(way => HeadlessApp.ButtonOf(dialog, way).IsEffectivelyVisible));
+    });
+
+    internal static void ChooseWay(Window dialog, string way) =>
+        dialog.GetLogicalDescendants().OfType<RadioButton>().Single(option => Equals(option.Content, way)).IsChecked = true;
+
+    private static RadioButton[] OptionsOf(Window dialog) =>
+        [.. dialog.GetLogicalDescendants().OfType<DesktopQuestions>().Single().GetLogicalDescendants().OfType<RadioButton>()];
 
     /// <summary>Three options per list: absent, present, unsure.</summary>
-    private static void Choose(Window dialog, params int[] chosen)
+    internal static void Choose(Window dialog, params int[] chosen)
     {
         foreach (int index in chosen)
             OptionsOf(dialog)[index].IsChecked = true;
     }
 
-    /// <summary>Clicks, waits for the end of the step and returns its result.</summary>
-    private static string After(Window dialog, string button)
+    /// <summary>Clicks, waits for the end of the step and returns its result. A short step may have ended before the click returns.</summary>
+    internal static string After(Window dialog, string button)
     {
         HeadlessApp.Click(dialog, button);
-        Assert.False(HeadlessApp.ButtonOf(dialog, button).IsEffectivelyEnabled);
         string result = ResultOf(dialog);
         Assert.True(HeadlessApp.ButtonOf(dialog, button).IsEffectivelyEnabled);
         return result;
     }
 
     /// <summary>Waits for the end of the step that is running.</summary>
-    private static string ResultOf(Window dialog)
+    internal static string ResultOf(Window dialog)
     {
         var result = dialog.GetLogicalDescendants().OfType<TextBlock>().Single(text => text.Name == "result");
-        Assert.Equal(ClientTexts.Working, result.Text);
         var waited = Stopwatch.StartNew();
         while (result.Text == ClientTexts.Working)
         {
