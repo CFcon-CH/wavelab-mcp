@@ -1,5 +1,6 @@
 <Solution>
   <Project Path="src/Adapter/Adapter.csproj" />
+  <Project Path="src/App/WaveLabMcpBridge.csproj" />
   <Project Path="src/Bridge/Bridge.csproj" />
   <Project Path="src/Carrier/Carrier.csproj" />
   <Project Path="src/Contracts/Contracts.csproj" />
@@ -7,6 +8,7 @@
   <Project Path="src/Transport/Transport.csproj" />
   <Project Path="src/Windows/Windows.csproj" />
   <Project Path="tests/Adapter.Tests/Adapter.Tests.csproj" />
+  <Project Path="tests/App.Tests/App.Tests.csproj" />
   <Project Path="tests/Bridge.Tests/Bridge.Tests.csproj" />
   <Project Path="tests/Carrier.Tests/Carrier.Tests.csproj" />
   <Project Path="tests/Contracts.Tests/Contracts.Tests.csproj" />
