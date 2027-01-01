@@ -106,8 +106,8 @@ internal sealed class BridgeLink : IAsyncDisposable
     {
         await stop.CancelAsync().ConfigureAwait(false);
         await series.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        // The turn stays usable, because an exchange may still run and gives it back.
         current.Connection?.Dispose();
-        turn.Dispose();
         stop.Dispose();
     }
 

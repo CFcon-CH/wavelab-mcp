@@ -53,7 +53,43 @@ public sealed class ToolListChangesTests(ITestOutputHelper report)
         // An open subscription ends with standard input and is not answered any more.
         await client.EndAsync();
         client.Record(report);
-        Assert.Equal(3, client.Notifications.Count(message => message.GetProperty("method").GetString() == Changed));
+        Assert.Equal(3, client.Notifications.Count(IsChange));
+    }
+
+    [Theory]
+    [MemberData(nameof(Versions))]
+    public async Task AChangeBeforeTheFirstListIsReportedOnce(string version)
+    {
+        await using var bridge = new TestBridge { Answer = Answer(false) };
+        await using var client = TestClient.Start(bridge.CreateClient().ConnectOnceAsync, Tools());
+        int? subscription = await PrepareAsync(client, version);
+        await client.CallAsync("diagnostics");
+        Assert.DoesNotContain(client.Notifications, IsChange);
+
+        bridge.Answer = Answer(true);
+        await client.CallAsync("diagnostics");
+        AssertChange(await client.NextNotificationAsync(), subscription);
+        Assert.Equal(Full, await ListAsync(client));
+        await client.EndAsync();
+        Assert.Single(client.Notifications, IsChange);
+    }
+
+    [Theory]
+    [MemberData(nameof(Versions))]
+    public async Task AChangeBeforeTheClientMayReceiveItFollowsOnce(string version)
+    {
+        await using var bridge = new TestBridge { Answer = Answer(true) };
+        await using var client = TestClient.Start(bridge.CreateClient().ConnectOnceAsync, Tools());
+        // The adapter takes in the release before the client says anything.
+        await WaitForRequestAsync(bridge);
+        await Task.Delay(300);
+        int? subscription = await PrepareAsync(client, version);
+        AssertChange(await client.NextNotificationAsync(), subscription);
+        Assert.Equal(Full, await ListAsync(client));
+        await client.EndAsync();
+        Assert.Single(client.Notifications, IsChange);
+        // The reply to the first request comes first.
+        Assert.Contains("\"result\"", client.Output[0], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -176,6 +212,19 @@ public sealed class ToolListChangesTests(ITestOutputHelper report)
         Assert.Empty(link.Released);
     }
 
+    [Fact]
+    public async Task AnExchangeThatOutlivesTheAdapterStillEnds()
+    {
+        await using var bridge = new TestBridge { Answer = Answer(true) };
+        var link = new BridgeLink(bridge.CreateClient().ConnectOnceAsync, TimeProvider.System, new ErrorLog(TextWriter.Null));
+        Assert.Null((await link.DiagnoseAsync()).Failure);
+        var busy = new TaskCompletionSource<(StatusReport?, ConnectionFailure?)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var asking = link.AskAsync((_, _) => busy.Task);
+        await link.DisposeAsync();
+        busy.SetResult((null, ConnectionErrors.BeforeFirstOrder(ConnectionFinding.ClosedEarly)));
+        Assert.NotNull((await asking).Failure);
+    }
+
     private static BridgeLink Listen(BridgeLink link)
     {
         link.ReleasesChanged += () => { };
@@ -219,9 +268,11 @@ public sealed class ToolListChangesTests(ITestOutputHelper report)
         return id;
     }
 
+    private static bool IsChange(JsonElement message) => message.GetProperty("method").GetString() == Changed;
+
     private static void AssertChange(JsonElement message, int? subscription)
     {
-        Assert.Equal(Changed, message.GetProperty("method").GetString());
+        Assert.True(IsChange(message));
         if (subscription is { } id)
             Assert.Equal(id, message.GetProperty("params").GetProperty("_meta").GetProperty("io.modelcontextprotocol/subscriptionId").GetInt32());
     }

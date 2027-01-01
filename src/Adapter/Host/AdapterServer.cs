@@ -29,6 +29,9 @@ internal static class AdapterServer
             // Without this no change is announced. A list that cannot change must not promise one.
             options.ToolCollection = changes;
             link.ReleasesChanged += changes.Check;
+            McpMessageFilter opening = next => (context, token) => PassAsync(next, context, changes, token);
+            options.Filters.Message.IncomingFilters.Add(opening);
+            options.Filters.Message.OutgoingFilters.Add(opening);
         }
         options.Handlers.ListToolsHandler = (_, _) => ListAsync(link, changes);
         options.Handlers.CallToolHandler = (request, _) => CallAsync(request, link, tools);
@@ -41,6 +44,17 @@ internal static class AdapterServer
         // No logger: the SDK would write client data to the error channel.
         await using var server = McpServer.Create(transport, options);
         await server.RunAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>No report may precede the end of the handshake or, since 2026-07-28, the acknowledged subscription.</summary>
+    private static async Task PassAsync(McpMessageHandler next, MessageContext context, ToolListChanges changes, CancellationToken cancellationToken)
+    {
+        await next(context, cancellationToken).ConfigureAwait(false);
+        if (context.JsonRpcMessage is JsonRpcNotification
+            {
+                Method: NotificationMethods.InitializedNotification or NotificationMethods.SubscriptionsAcknowledgedNotification
+            })
+            changes.Open();
     }
 
     /// <summary>
