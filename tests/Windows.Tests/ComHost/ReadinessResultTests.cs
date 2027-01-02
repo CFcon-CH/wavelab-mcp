@@ -81,7 +81,7 @@ public sealed class ReadinessResultTests
         Assert.Equal(1, session.Releases);
     }
 
-    private sealed class PollingClock : TimeProvider
+    internal sealed class PollingClock : TimeProvider
     {
         private static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(250);
         private readonly Channel<bool> scheduled = Channel.CreateUnbounded<bool>();
