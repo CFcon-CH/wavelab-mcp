@@ -1,8 +1,10 @@
 using WaveLab.Mcp.Contracts.Errors;
 using WaveLab.Mcp.Contracts.States;
+using WaveLab.Mcp.Session.Journal;
 using WaveLab.Mcp.Session.Ownership;
 using WaveLab.Mcp.Session.Tests.Ownership;
 using WaveLab.Mcp.Session.Tests.Release;
+using Xunit.Sdk;
 
 namespace WaveLab.Mcp.Session.Tests.Journal;
 
@@ -12,6 +14,7 @@ public sealed class HardAbortTests : IAsyncLifetime
     private const string Finding = "p-00000000000000000004.json";
     private const string Outcome = "p-00000000000000000005.json";
     private const string Effect = "p-00000000000000000006.json";
+    private const string NoTornLine = "The last line is no start of the next entry.";
     private TempFolders temp = null!;
 
     public async Task InitializeAsync() => temp = await TempFolders.SetUpAsync();
@@ -30,8 +33,8 @@ public sealed class HardAbortTests : IAsyncLifetime
     }
 
     /// <summary>
-    /// Proves that an unreadable journal blocks and that an incomplete last line is its only damage. Returns the state before
-    /// that line. Only this test cuts it off, the product never does.
+    /// Proves that an unreadable journal blocks and that its only damage is the start of the line that had to follow. Returns
+    /// the state before that line. Only this test cuts it off, the product never does.
     /// </summary>
     private static async Task<ErrorCode?> ReadStateBeforeTornLineAsync(SessionFolders folders)
     {
@@ -41,6 +44,9 @@ public sealed class HardAbortTests : IAsyncLifetime
         byte[] journal = await File.ReadAllBytesAsync(folders.JournalFile);
         int complete = Array.LastIndexOf(journal, (byte)'\n') + 1;
         Assert.InRange(complete, 1, journal.Length - 1);
+        var state = new JournalState();
+        Assert.True(JournalFiles.Replay(state, journal.AsSpan(0, complete), folders), "The entries before are damaged.");
+        Assert.True(TornLine.IsPossible(state, journal.AsSpan(complete)), NoTornLine);
         await File.WriteAllBytesAsync(folders.JournalFile, journal[..complete]);
 
         using var before = new BridgeRun(folders);
@@ -89,6 +95,16 @@ public sealed class HardAbortTests : IAsyncLifetime
         await AbortAsync("order", ChildRoles.TornPrefix + "journal.jsonl");
 
         Assert.Null(await ReadStateBeforeTornLineAsync(temp.Folders));
+    }
+
+    /// <summary>The product blocks here too, but no abort can leave these bytes. The tests must not take them for one.</summary>
+    [Fact]
+    public async Task OtherBytesWithoutALineFeedAreNoAbort()
+    {
+        await File.AppendAllTextAsync(temp.Folders.JournalFile, "not a journal record");
+
+        var refusal = await Assert.ThrowsAsync<TrueException>(() => ReadStateBeforeTornLineAsync(temp.Folders));
+        Assert.Contains(NoTornLine, refusal.Message, StringComparison.Ordinal);
     }
 
     [Theory]
