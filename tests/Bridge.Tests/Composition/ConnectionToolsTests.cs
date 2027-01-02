@@ -12,6 +12,7 @@ public sealed class ConnectionToolsTests
 {
     [Theory]
     [InlineData("running", "wave_lab_already_running")]
+    [InlineData("helper", "wave_lab_already_running")]
     [InlineData("both", "wave_lab_already_running")]
     [InlineData("partial", "process_list_incomplete")]
     [InlineData("unreadable", "process_list_incomplete")]
@@ -23,6 +24,8 @@ public sealed class ConnectionToolsTests
         var processes = Processes();
         if (surroundings is "running" or "both")
             processes[OtherPid] = "wavelab13";
+        if (surroundings == "helper")
+            processes[OtherPid] = "WaveLab Startup";
         if (surroundings == "both")
             processes[OtherPid + 1] = SurroundingsCheck.BridgeProcess;
         if (surroundings == "partial")
@@ -79,8 +82,8 @@ public sealed class ConnectionToolsTests
 
     [Theory]
     [InlineData("already_two", 0)]
+    [InlineData("helper_near_match", 0)]
     [InlineData("second_during_readiness", 1)]
-    [InlineData("incomplete_after_activation", 0)]
     public async Task AmbiguousCensusAfterActivationLeavesTheSessionBlocked(string scenario, int checks)
     {
         using var fixture = new HostFixture();
@@ -91,10 +94,12 @@ public sealed class ConnectionToolsTests
             var processes = Processes();
             if (platform.Activations > 0)
             {
-                if (scenario == "incomplete_after_activation")
-                    return new Dictionary<int, string>();
                 processes[OtherPid] = "WaveLab13";
-                if (scenario == "already_two" || platform.Checks > 0)
+                if (scenario == "already_two")
+                    processes[OtherPid + 1] = "WaveLab13";
+                if (scenario == "helper_near_match")
+                    processes[OtherPid + 1] = "WaveLab Startup Extra";
+                if (platform.Checks > 0)
                     processes[OtherPid + 1] = "WaveLab12";
             }
             return processes;

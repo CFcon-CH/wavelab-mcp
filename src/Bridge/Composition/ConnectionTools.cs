@@ -143,8 +143,6 @@ public static class ConnectionTools
             if (await WaitForReadyAsync(target, binding, deadline).ConfigureAwait(false) is { } readinessError)
                 return (null, readinessError);
             deadline.ThrowIfCancellationRequested();
-            if (HasAmbiguousProcessCensus())
-                return (null, ErrorCode.VerificationFailed);
             if (binding is not null)
                 return binding.Verify() is { } proof && lifetime!.Attach(binding, proof)
                     ? (proof.Version, null) : (null, ErrorCode.VerificationFailed);
@@ -152,23 +150,34 @@ public static class ConnectionTools
         }
 
         // The name census detects ambiguity; only the host's proof can identify the COM target.
-        private bool HasAmbiguousProcessCensus() => surroundings.Observe().WaveLabCount is not (<= 1);
+        private int? ReadActivatedProcessCount() => surroundings.Observe(afterActivation: true).WaveLabCount;
 
         private async Task<ErrorCode?> WaitForReadyAsync(IPlatformAccess target, WaveLabBinding? binding, CancellationToken deadline)
         {
             while (true)
             {
-                bool ambiguous = HasAmbiguousProcessCensus();
-                if (ambiguous)
+                deadline.ThrowIfCancellationRequested();
+                int? before = ReadActivatedProcessCount();
+                if (before is > 1)
                     return ErrorCode.VerificationFailed;
                 if (binding is { } current && !lifetime!.MayCheckReady(current))
                     return ErrorCode.OutcomeUnknown;
                 deadline.ThrowIfCancellationRequested();
-                var reply = await target.CheckReadyAsync().WaitAsync(deadline).ConfigureAwait(false);
-                if (reply.Error is not null)
-                    return ErrorCode.OutcomeUnknown;
-                if (reply.Value)
-                    return null;
+                if (before.HasValue)
+                {
+                    var reply = await target.CheckReadyAsync().WaitAsync(deadline).ConfigureAwait(false);
+                    if (reply.Error is not null)
+                        return ErrorCode.OutcomeUnknown;
+                    if (reply.Value)
+                    {
+                        deadline.ThrowIfCancellationRequested();
+                        int? after = ReadActivatedProcessCount();
+                        if (after is > 1)
+                            return ErrorCode.VerificationFailed;
+                        if (after.HasValue)
+                            return null;
+                    }
+                }
                 await Task.Delay(ReadyInterval, clock, deadline).ConfigureAwait(false);
             }
         }

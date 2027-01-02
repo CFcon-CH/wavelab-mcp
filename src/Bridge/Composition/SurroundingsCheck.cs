@@ -29,7 +29,7 @@ public sealed class SurroundingsCheck(Func<IReadOnlyDictionary<int, string>> rea
         return found;
     }
 
-    internal (SurroundingsFinding Finding, int? WaveLabCount) Observe()
+    internal (SurroundingsFinding Finding, int? WaveLabCount) Observe(bool afterActivation = false)
     {
         IReadOnlyDictionary<int, string> found;
         try
@@ -46,7 +46,8 @@ public sealed class SurroundingsCheck(Func<IReadOnlyDictionary<int, string>> rea
         var others = found.Where(process => process.Key != Environment.ProcessId).Select(process => process.Value)
             .ToLookup(name => name.Equals(BridgeProcess, StringComparison.OrdinalIgnoreCase));
         bool bridge = others[true].Any();
-        int waveLabCount = others[false].Count(name => name.StartsWith(WaveLabPrefix, StringComparison.OrdinalIgnoreCase));
+        int waveLabCount = others[false].Count(name => name.StartsWith(WaveLabPrefix, StringComparison.OrdinalIgnoreCase)
+            && (!afterActivation || !name.Equals("WaveLab Startup", StringComparison.OrdinalIgnoreCase)));
         var finding = (waveLabCount > 0, bridge) switch
         {
             (true, true) => SurroundingsFinding.WaveLabAndBridge,

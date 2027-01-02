@@ -80,6 +80,39 @@ public sealed class WaveLabReadinessTests
         }
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task IncompleteCensusWaitsForRecoveryOrTheOriginalDeadline(bool afterReady, bool expires)
+    {
+        var clock = new PollClock();
+        var instance = new LifetimeHost();
+        int scans = 0;
+        await using var test = await LifetimeFixture.StartAsync([instance], clock: clock, readProcesses: () =>
+        {
+            var processes = new Dictionary<int, string> { [Environment.ProcessId] = SurroundingsCheck.BridgeProcess };
+            if (instance.Activations == 0)
+                return processes;
+            if (expires || ++scans == (afterReady ? 2 : 1))
+                processes.Clear();
+            return processes;
+        });
+
+        Task open = test.Bridge.OpenWaveLabAsync();
+        Assert.Same(clock.PollScheduled.Task, await Task.WhenAny(clock.PollScheduled.Task, open).WaitAsync(HostFixture.Limit));
+        Assert.Equal(0, instance.Verifies);
+        clock.Advance(expires ? DeadlineTable.Get(DeadlineKind.TotalStart).Limit : TimeSpan.FromMilliseconds(250));
+        await open.WaitAsync(HostFixture.Limit);
+
+        Assert.Equal(1, instance.Activations);
+        Assert.Equal(expires ? 0 : 1, instance.Verifies);
+        if (expires)
+            Assert.Equal(ErrorCode.OutcomeUnknown, Assert.Single(test.Bridge.Read().Open).Error);
+        else
+            Assert.Equal(WaveLabOpening.Connected, test.Bridge.Read().WaveLabOpening);
+    }
+
     private sealed class PollClock : TimeProvider
     {
         private readonly ManualClock clock = new();
