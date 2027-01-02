@@ -45,7 +45,6 @@ public sealed partial class DispatchProcessTests
     [InlineData("wrong-signature", ErrorCode.VerificationFailed)]
     [InlineData("wrong-kind", ErrorCode.VerificationFailed)]
     [InlineData("wrong-iid", ErrorCode.VerificationFailed)]
-    [InlineData("false", ErrorCode.OutcomeUnknown)]
     [InlineData("integer", ErrorCode.OutcomeUnknown)]
     [InlineData("invoke-error", ErrorCode.OutcomeUnknown)]
     [InlineData("activate-denied", ErrorCode.AccessDenied)]
@@ -69,7 +68,6 @@ public sealed partial class DispatchProcessTests
             }
             ProbeMode mode = scenario switch
             {
-                "false" => ProbeMode.NotReady,
                 "integer" => ProbeMode.IntegerReady,
                 "invoke-error" => ProbeMode.InvokeDenied,
                 "activate-denied" => ProbeMode.Denied,

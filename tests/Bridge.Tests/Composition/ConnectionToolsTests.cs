@@ -238,8 +238,7 @@ public sealed class ConnectionToolsTests
         await fixture.SetUpAsync();
         var platform = new Platform(new(PlatformErrors.Success, true, default), () =>
         {
-            if (lateReady)
-                fixture.Clock.Advance(DeadlineTable.Get(DeadlineKind.TotalStart).Limit);
+            fixture.Clock.Advance(DeadlineTable.Get(DeadlineKind.TotalStart).Limit);
             return new PlatformReply(PlatformErrors.Success, lateReady, default);
         });
         var parts = ConnectionTools.Register(fixture.Parts() with { Capabilities = new CapabilityRegistry() }, null,

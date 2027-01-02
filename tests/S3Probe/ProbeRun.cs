@@ -167,7 +167,8 @@ internal sealed class ProbeRun(ProbeSystem system, Version approvedVersion, Prob
         var target = process.Identity;
         var evidence = new ProcessEvidence(process.ExpectedPath,
             _ => new(target.Pid, target.StartedUtc!.Value, process.ExpectedPath), _ => hint);
-        return evidence.Capture(session.Proxy, system.ProveCallbackPid) is not null;
+        using var proof = evidence.Capture(session.Proxy, system.ProveCallbackPid);
+        return proof is not null;
     }
 
     private ProbeReport Observe(ProbeReport report, ProcessLease process)

@@ -153,6 +153,7 @@ public interface IProbeDispatch
 public sealed class ProbeDispatch : IProbeDispatch
 {
     private readonly ProbeMode mode;
+    private int readinessCalls;
 
     internal ProbeDispatch(ProbeMode mode) => this.mode = mode;
 
@@ -168,7 +169,7 @@ public sealed class ProbeDispatch : IProbeDispatch
         Console.Out.Flush();
         if (mode == ProbeMode.InvokeDenied)
             throw new COMException("Disposable fixture denied the invocation.", PlatformErrors.AccessDenied);
-        return mode != ProbeMode.NotReady;
+        return mode != ProbeMode.NotReady && (mode != ProbeMode.DelayedReady || Interlocked.Increment(ref readinessCalls) > 1);
     }
 
     public void Quit()
@@ -201,6 +202,7 @@ public enum ProbeMode
     Unknown,
     Blocked,
     NotReady,
+    DelayedReady,
     IntegerReady,
     InvokeDenied,
     Gated,

@@ -36,6 +36,7 @@ public static class ConnectionTools
         SurroundingsCheck surroundings, WaveLabLifetime? lifetime) : ICapability, IDispatchPermission
     {
         private static readonly TimeSpan Limit = DeadlineTable.Get(DeadlineKind.TotalStart).Limit;
+        private static readonly TimeSpan ReadyInterval = TimeSpan.FromMilliseconds(250);
         private static readonly JsonElement Ready = JsonSerializer.SerializeToElement(new { state = "ready" });
         private Observation observation = new(new(SessionState.Disconnected, clock.GetUtcNow(), null), profileBlock);
 
@@ -138,14 +139,21 @@ public static class ConnectionTools
                 return (null, failure == ErrorCode.AccessDenied ? failure : ErrorCode.OutcomeUnknown);
             if (!activation.Value)
                 return (null, ErrorCode.OutcomeUnknown);
+            while (true)
+            {
+                if (HasAmbiguousProcessCensus())
+                    return (null, ErrorCode.VerificationFailed);
+                if (binding is not null && !lifetime!.MayCheckReady(binding))
+                    return (null, ErrorCode.OutcomeUnknown);
+                deadline.ThrowIfCancellationRequested();
+                PlatformReply ready = await target.CheckReadyAsync().WaitAsync(deadline).ConfigureAwait(false);
+                if (ready.Error is not null)
+                    return (null, ErrorCode.OutcomeUnknown);
+                if (ready.Value)
+                    break;
+                await Task.Delay(ReadyInterval, clock, deadline).ConfigureAwait(false);
+            }
             deadline.ThrowIfCancellationRequested();
-            if (HasAmbiguousProcessCensus())
-                return (null, ErrorCode.VerificationFailed);
-            if (binding is not null && !lifetime!.MayCheckReady(binding))
-                return (null, ErrorCode.OutcomeUnknown);
-            PlatformReply ready = await target.CheckReadyAsync().WaitAsync(deadline).ConfigureAwait(false);
-            if (ready.Error is not null || !ready.Value)
-                return (null, ErrorCode.OutcomeUnknown);
             if (HasAmbiguousProcessCensus())
                 return (null, ErrorCode.VerificationFailed);
             if (binding is not null)

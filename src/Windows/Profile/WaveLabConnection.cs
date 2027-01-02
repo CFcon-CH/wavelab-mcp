@@ -10,7 +10,7 @@ using WaveLab.Mcp.Windows.ComHost;
 namespace WaveLab.Mcp.Windows.Profile;
 
 [SupportedOSPlatform("windows")]
-internal sealed class WaveLabConnection : IDisposable
+internal sealed class WaveLabConnection
 {
     internal static ApprovedBuild Approved { get; } = new(
         new("A1123938-CAE7-4D98-BC55-C7B4B6ED833A"), new(13, 0, 40, 1355),
@@ -23,34 +23,29 @@ internal sealed class WaveLabConnection : IDisposable
     internal static WaveLabConnection ForThisComputer(TimeProvider clock) =>
         new(ReadRegistration(), Approved, clock, DispatchComSession.Open);
 
-    private readonly Lazy<StaComHost> host;
-    private DispatchComSession? session;
-
     internal WaveLabConnection(RegisteredContract? contract, ApprovedBuild approved, TimeProvider clock,
         Func<RegisteredContract, DispatchComSession> open)
     {
         Profile = contract is null ? ConnectionProfile.Unqualified
-            : ConnectionProfile.Check(contract, approved, ReadReached);
-        host = new(() => new StaComHost(() => OpenSession(contract!, open), clock,
-            DeadlineTable.Get(DeadlineKind.TotalStart).Limit));
-        Platform = Profile.Block is null ? () => host.Value : null;
+            : ConnectionProfile.Check(contract, approved, () => null);
+        if (contract is not null && Profile.Block is null)
+            Factory = () => Bind(contract, approved, clock, open);
     }
 
     internal ConnectionProfile Profile { get; }
-    internal Func<IPlatformAccess>? Platform { get; }
+    internal Func<(IWaveLabHost Host, Func<VerifiedWaveLab?> Verify)>? Factory { get; }
 
-    private ProcessImage? ReadReached() => Volatile.Read(ref session)?.Reached;
-
-    private DispatchComSession OpenSession(RegisteredContract contract, Func<RegisteredContract, DispatchComSession> open)
+    private static (IWaveLabHost Host, Func<VerifiedWaveLab?> Verify) Bind(RegisteredContract contract,
+        ApprovedBuild approved, TimeProvider clock, Func<RegisteredContract, DispatchComSession> open)
     {
-        var opened = open(contract);
-        Volatile.Write(ref session, opened);
-        return opened;
-    }
-
-    public void Dispose()
-    {
-        if (host.IsValueCreated)
-            host.Value.Dispose();
+        DispatchComSession? session = null;
+        var profile = ConnectionProfile.Check(contract, approved, () => Volatile.Read(ref session)?.Reached);
+        var host = new StaComHost(() =>
+        {
+            var opened = open(contract);
+            Volatile.Write(ref session, opened);
+            return opened;
+        }, clock, DeadlineTable.Get(DeadlineKind.TotalStart).Limit);
+        return (host, profile.VerifyInstance);
     }
 }
