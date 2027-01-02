@@ -30,23 +30,39 @@ internal sealed class DispatchComSession : IComSession
         Open(contract, ProcessEvidence.Sample, DispatchNative.ProxyPid, DispatchNative.ProveCallbackPid);
 
     internal static DispatchComSession Open(RegisteredContract contract, Func<string, ProcessStamp?> sample,
-        Func<nint, int?> proxyPid, Func<nint, int, bool> proveCallback)
+        Func<nint, int?> proxyPid, Func<nint, int, bool> proveCallback, int directPidLimit = ushort.MaxValue)
     {
-        var evidence = new ProcessEvidence(contract.ExecutablePath, sample, proxyPid);
+        var evidence = new ProcessEvidence(contract.ExecutablePath, sample, proxyPid, directPidLimit);
         return new(DispatchNative.Activate(contract.ClassId), evidence, proveCallback);
     }
 
     public bool CheckReady()
     {
-        Volatile.Write(ref reached, null);
+        ClearEvidence();
         var before = evidence.Capture(proxy, proveCallback);
-        bool ready = DispatchNative.IsReady(proxy);
-        if (ready)
-            Volatile.Write(ref reached, evidence.Confirm(proxy, before, proveCallback));
+        try
+        {
+            bool ready = DispatchNative.IsReady(proxy);
+            if (ready && before is not null && evidence.Confirm(proxy, before, proveCallback) is { } confirmed)
+            {
+                Volatile.Write(ref reached, confirmed);
+                before = null; // The cached image now owns the handle.
+            }
 
-        // This is the raw COM result. ConnectionTools never reports ready without VerifyProcess.
-        return ready;
+            // This is the raw COM result. ConnectionTools never reports ready without verification.
+            return ready;
+        }
+        finally
+        {
+            before?.Dispose();
+        }
     }
 
-    public void Dispose() => Marshal.Release(proxy);
+    private void ClearEvidence() => Interlocked.Exchange(ref reached, null)?.Process!.Dispose();
+
+    public void Dispose()
+    {
+        try { ClearEvidence(); }
+        finally { Marshal.Release(proxy); }
+    }
 }

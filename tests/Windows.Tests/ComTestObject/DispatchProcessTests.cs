@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -14,7 +13,7 @@ using WaveLab.Mcp.Windows.Profile;
 
 namespace WaveLab.Mcp.Windows.Tests.ComTestObject;
 
-public sealed class DispatchProcessTests
+public sealed partial class DispatchProcessTests
 {
     private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(20);
 
@@ -32,6 +31,7 @@ public sealed class DispatchProcessTests
     [InlineData("low-with-point", null)]
     [InlineData("high", null)]
     [InlineData("high-sta", null)]
+    [InlineData("high-missing-hint", ErrorCode.VerificationFailed)]
     [InlineData("high-no-container", ErrorCode.VerificationFailed)]
     [InlineData("high-missing-point", ErrorCode.VerificationFailed)]
     [InlineData("high-foreign", ErrorCode.VerificationFailed)]
@@ -58,7 +58,6 @@ public sealed class DispatchProcessTests
         Process? expected = null;
         Process? responder = null;
         StaComHost? host = null;
-        WaveLabConnection? connection = null;
         try
         {
             bool foreign = scenario == "foreign";
@@ -97,7 +96,6 @@ public sealed class DispatchProcessTests
             DispatchComSession? session = null;
             int snapshots = 0;
             int probes = 0;
-            int syntheticPid = responder.Id + ushort.MaxValue + 1;
             ProcessStamp? Sample(string path)
             {
                 int attempt = ++snapshots;
@@ -110,55 +108,47 @@ public sealed class DispatchProcessTests
                     return stamp! with { Id = 0 };
                 if (scenario == "large-pid")
                     return stamp! with { Id = stamp!.Id + 65536 };
-                if (scenario == "low-with-point")
-                    return stamp! with { Id = ushort.MaxValue };
-                if (high)
-                {
-                    var current = Assert.IsType<ProcessStamp>(stamp);
-                    var started = scenario == "high-replaced" && attempt == 2 ? current.Started.AddTicks(1) : current.Started;
-                    return current with { Id = syntheticPid, Started = started };
-                }
-                if (scenario == "reused-pid" && attempt == 2)
+                if ((scenario is "reused-pid" or "high-replaced") && attempt == 2)
                     return stamp! with { Started = stamp!.Started.AddTicks(1) };
                 if (scenario == "replacement" && attempt == 2)
                     return stamp! with { Id = 1 };
                 return stamp;
             }
 
+            var profile = ConnectionProfile.Check(contract, approved, () => session?.Reached);
             int? ProxyPid(nint proxy) => scenario switch
             {
                 "marshal-denied" => throw new COMException("Fixture denied marshaling.", PlatformErrors.AccessDenied),
                 "short-objref" or "wrong-signature" or "wrong-kind" or "wrong-iid" => MalformedProxyPid(scenario, responder.Id),
                 "replacement" when snapshots == 2 => 1,
-                "large-pid" => ushort.MaxValue - 1,
-                "low-with-point" => ushort.MaxValue,
+                "large-pid" or "high-missing-hint" => ushort.MaxValue - 1,
+                "low-with-point" => responder.Id,
                 _ when high => ushort.MaxValue,
                 _ => DispatchNative.ProxyPid(proxy),
             };
             bool Probe(nint proxy, int pid)
             {
-                Assert.Equal(syntheticPid, pid);
+                Assert.Equal(responder.Id, pid);
                 probes++;
                 return DispatchNative.ProveCallbackPid(proxy, scenario == "high-foreign" ? Environment.ProcessId : responder.Id);
             }
-            connection = new WaveLabConnection(contract, approved, TimeProvider.System, binding => session = scenario switch
+            host = new StaComHost(() => session = scenario switch
             {
-                "matching" => DispatchComSession.Open(binding),
-                _ => DispatchComSession.Open(binding, Sample, ProxyPid, Probe),
-            });
-            var profile = connection.Profile;
+                "matching" => DispatchComSession.Open(contract),
+                // Exercise high-PID proof with the real, pinnable fixture PID regardless of allocator state.
+                _ => DispatchComSession.Open(contract, Sample, ProxyPid, Probe, high ? 0 : ushort.MaxValue),
+            }, TimeProvider.System, Watchdog);
             Assert.Null(profile.Block);
             Assert.Null(profile.VerifyProcess());
             var parts = HostParts.ForThisComputer();
             using var ownership = parts.Ownership;
-            parts = ConnectionTools.RegisterDeferred(parts, profile.Block, connection.Platform, profile.VerifyProcess);
+            parts = ConnectionTools.Register(parts, profile.Block, host, profile.VerifyProcess);
             var capability = Assert.IsType<ICapability>(parts.Capabilities.Find("connect"), exactMatch: false);
             var order = new Order(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 1, "connect", EffectClass.None,
                 JsonSerializer.SerializeToElement(new { allow_start = false }));
             Assert.Equal(ErrorCode.StartForbidden, parts.Permission.Check(order));
             Assert.Null(session);
 
-            host = Assert.IsType<StaComHost>(connection.Platform!());
             var result = await capability.ExecuteAsync(order with { Arguments = JsonSerializer.SerializeToElement(new { allow_start = true }) })
                 .WaitAsync(Watchdog);
             Assert.Equal("factory-entered", await ReadAsync(responder));
@@ -174,9 +164,9 @@ public sealed class DispatchProcessTests
                 Assert.Equal("missing-point", await ReadAsync(responder));
             if (mode is not (ProbeMode.Denied or ProbeMode.IntegerReady))
                 Assert.Equal($"ready-called={responder.Id}", await ReadAsync(responder));
-            if (scenario is "high" or "high-sta" or "high-replaced")
+            if (scenario is "high" or "high-sta")
                 Assert.Equal(query, await ReadAsync(responder));
-            Assert.Equal(scenario is "high" or "high-sta" or "high-replaced" ? 2 : high ? 1 : 0, probes);
+            Assert.Equal(scenario is "high" or "high-sta" ? 2 : high && scenario != "high-missing-hint" ? 1 : 0, probes);
             var finding = Assert.IsType<ReadinessFinding>(parts.ReadReadiness!());
             Assert.Equal(error is null ? SessionState.Ready : SessionState.ReconciliationRequired, finding.State);
             Assert.Equal(error is null ? version : null, profile.VerifyProcess());
@@ -192,7 +182,7 @@ public sealed class DispatchProcessTests
         }
         finally
         {
-            connection?.Dispose();
+            host?.Dispose();
             End(responder);
             End(expected);
             responder?.Dispose();
@@ -201,89 +191,6 @@ public sealed class DispatchProcessTests
                 await host.Completion.WaitAsync(Watchdog);
             File.Delete(uniqueHost);
         }
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void ABlockedProfileNeverObtainsAnActivationBinding(bool foreign)
-    {
-        var approved = WaveLabConnection.Approved;
-        var contract = new RegisteredContract(approved.ClassId, "fixture.exe", new Version(0, 0),
-            approved.TypeLibraryId, approved.TypeLibraryVersion, "fixture.tlb", approved.TypeLibraryHash);
-        using var connection = new WaveLabConnection(foreign ? contract : null, approved,
-            TimeProvider.System, _ => throw new InvalidOperationException("Activation must not be attempted."));
-        var parts = ConnectionTools.RegisterDeferred(HostParts.ForThisComputer(), connection.Profile.Block,
-            connection.Platform, connection.Profile.VerifyProcess);
-        using var ownership = parts.Ownership;
-        var order = new Order(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 1, "connect", EffectClass.None,
-            JsonSerializer.SerializeToElement(new { allow_start = true }));
-        Assert.Equal(ErrorCode.ProfileMismatch, parts.Permission.Check(order));
-        Assert.Null(connection.Platform);
-        Assert.Null(connection.Profile.VerifyProcess());
-    }
-
-    private static int? MalformedProxyPid(string scenario, int pid)
-    {
-        byte[] header = new byte[scenario == "short-objref" ? 67 : 68];
-        BinaryPrimitives.WriteUInt32LittleEndian(header, scenario == "wrong-signature" ? 0u : 0x574f454du);
-        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(4), scenario == "wrong-kind" ? 2u : 1u);
-        (scenario == "wrong-iid" ? Guid.Empty : new Guid(ComProbe.DispatchId)).ToByteArray().CopyTo(header, 8);
-        BinaryPrimitives.WriteUInt16LittleEndian(header.AsSpan(52), checked((ushort)pid));
-        return DispatchNative.ParseProxyPid(header);
-    }
-
-    [Fact]
-    public void AVariantBoolMustUseTheCanonicalSignedValue()
-    {
-        Assert.Throws<InvalidOperationException>(() => DispatchNative.DecodeBoolean(11, 1));
-    }
-
-    [Theory]
-    [InlineData(0, 3u, 65536u, true)]
-    [InlineData(1725, 3u, 65536u, false)]
-    [InlineData(0, 1u, 65536u, false)]
-    [InlineData(0, 3u, 0u, false)]
-    [InlineData(0, 3u, 65537u, false)]
-    public void CallerMustBeTheFullExpectedPidOverLocalRpc(int status, uint protocol, uint actual, bool matches)
-    {
-        Assert.Equal(matches, CallbackPidSink.Matches(65536, status, protocol, actual));
-    }
-
-    [Fact]
-    public void RetainedSinkStillRefusesQueriesAfterOwnerRelease()
-    {
-        var sink = new CallbackPidSink(Environment.ProcessId);
-        nint retained;
-        try
-        {
-            Assert.Equal(0, Marshal.QueryInterface(sink.Pointer, CallbackPidSink.UnknownId, out retained));
-        }
-        finally { sink.Dispose(); }
-        try
-        {
-            Assert.Equal(CallbackPidSink.NoInterface, Marshal.QueryInterface(retained, CallbackPidSink.PropertySinkId, out nint unexpected));
-            Assert.Equal(0, unexpected);
-            Assert.False(sink.End());
-        }
-        finally { Marshal.Release(retained); }
-    }
-
-    [Fact]
-    public void WithoutFileVersionTheStableProcessIsNotProofOfTheBuild()
-    {
-        string path = Path.GetTempFileName();
-        var stamp = new ProcessStamp(1234, DateTime.UtcNow, path);
-        var evidence = new ProcessEvidence(path, _ => stamp, _ => stamp.Id);
-        try
-        {
-            Assert.Null(evidence.Confirm(0, stamp, (_, _) => throw new InvalidOperationException()));
-        }
-        finally
-        {
-            File.Delete(path);
-        }
-        Assert.Null(evidence.Confirm(0, stamp, (_, _) => throw new InvalidOperationException()));
     }
 
     private static async Task ConfirmRegistrationAsync(Process child)

@@ -6,8 +6,8 @@ using WaveLab.Mcp.Contracts.Ports;
 namespace WaveLab.Mcp.Bridge.Diagnostics;
 
 /// <summary>
-/// Answers both diagnostic requests from what the bridge already knows. It has no access to the platform, uses no queue
-/// and reads no order data.
+/// Answers both diagnostic requests without submitting orders or calling COM. The status source also checks retained
+/// process evidence before reporting readiness.
 /// </summary>
 /// <param name="permits">
 /// Capabilities whose orders the permission check at handoff lets pass. Null: none. The slice that brings a permission sets both.
@@ -22,9 +22,11 @@ public sealed class BridgeDiagnostics(IStatusSource status, IJournal journal, IC
     {
         // The status decides: while an order runs, the journal reports its open entry, which is no block.
         BlockFinding? session = status.Read().Block == BlockScope.Session ? new BlockFinding(journal.FindBlock()) : null;
+        // Read readiness before capability blocks: a terminal observation already published its refusal.
+        var readiness = readReadiness?.Invoke();
         return new DiagnosticsReport(request.CorrelationId, session, [.. Enum.GetValues<CapabilityName>().Select(name => Find(name, session is null))])
         {
-            Readiness = readReadiness?.Invoke(),
+            Readiness = readiness,
         };
     }
 

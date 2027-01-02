@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using WaveLab.Mcp.Bridge.Loudness.Wav;
 using WaveLab.Mcp.Bridge.Tests.Loudness.Signals;
 
@@ -52,6 +53,18 @@ public sealed class WaveReaderTests
     {
         using var wave = new MemoryStream();
         Assert.Equal("file_invalid", Assert.Throws<WaveFailure>(() => WaveReader.Open(wave)).Code);
+    }
+
+    [Fact]
+    public void RefusesRiffLengthPastTheStreamBeforeScanningChunks()
+    {
+        using var valid = WaveFixture.Create(1, 16, 1, 48000, false, [0.5]);
+        byte[] bytes = valid.ToArray();
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(4), (uint)(bytes.Length - 8 + 1));
+        using var truncated = new MemoryStream(bytes);
+
+        Assert.Equal("file_invalid", Assert.Throws<WaveFailure>(() => WaveReader.Open(truncated)).Code);
+        Assert.Equal(12, truncated.Position);
     }
 
     [Theory]

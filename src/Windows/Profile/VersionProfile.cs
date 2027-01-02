@@ -1,3 +1,5 @@
+using WaveLab.Mcp.Windows.ComHost;
+
 namespace WaveLab.Mcp.Windows.Profile;
 
 internal enum ProfileStatus { Match, UnknownBuild, Unreadable }
@@ -26,7 +28,10 @@ internal sealed record ApprovedBuild(
     Guid ClassId, Version FileVersion, Guid TypeLibraryId, string TypeLibraryVersion, string TypeLibraryHash);
 
 // Must describe the process reached by COM, not a process selected by name or a version inferred from registration.
-internal sealed record ProcessImage(string ExecutablePath, Version FileVersion);
+internal sealed record ProcessImage(string ExecutablePath, Version FileVersion)
+{
+    internal WindowsWaveLabProcess? Process { get; init; }
+}
 
 internal sealed record ContractRead(RegisteredContract? Contract, ProfileReason Reason);
 

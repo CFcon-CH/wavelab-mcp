@@ -25,7 +25,7 @@ internal sealed record StateText(Tone Tone, string Heading, string Detail);
 /// <summary>One snapshot in the words of the window. Contains no user interface types.</summary>
 internal sealed record WindowContent(StateText State, string Connections, string WaveLabLabel, string WaveLab, string Bridge, string Address,
     string QueueSummary, string? QueueNote, IReadOnlyList<ContentRow> Queue, IReadOnlyList<ContentRow> Detached, ContentError? LastFailure,
-    ContentRow? OpenOrder, ContentError? OpenOrderError, bool StaysOpen, bool OffersReading)
+    ContentRow? OpenOrder, ContentError? OpenOrderError, bool StaysOpen, bool OffersReading, WaveLabOpening Opening)
 {
     private const string WaitsForRelease = "Bis zur Klärung geht nichts Neues an WaveLab.";
     private const string ReadOnly = "WaveLab ist verbunden. Änderungen sind gesperrt.";
@@ -72,7 +72,8 @@ internal sealed record WindowContent(StateText State, string Connections, string
             open is null ? null : new ContentRow("Unklar", AppTexts.Describe(open.Effect), clock.Format(open.IntentAt)),
             open is null ? null : ErrorOf(open.Error ?? ErrorCode.OutcomeUnknown, ""),
             snapshot.Listening,
-            snapshot.OffersReading);
+            snapshot.OffersReading,
+            snapshot.WaveLabOpening);
     }
 
     private static StateText StateOf(BridgeSnapshot snapshot)

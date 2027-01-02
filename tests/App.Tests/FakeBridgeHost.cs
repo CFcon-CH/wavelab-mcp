@@ -21,6 +21,12 @@ internal sealed class FakeBridgeHost : IBridgeHost
 
     public int Stops { get; private set; }
 
+    public int OpenRequests { get; private set; }
+    public Task OpenRequest { get; set; } = Task.CompletedTask;
+    public List<bool> QuitRequests { get; } = [];
+    public WaveLabQuit QuitDecision { get; set; } = WaveLabQuit.Allowed;
+    public WaveLabQuit ForcedQuitDecision { get; set; } = WaveLabQuit.Allowed;
+
     public bool? Confirmed { get; private set; }
 
     public static BridgeSnapshot Create(SessionState state = SessionState.Disconnected, BlockScope block = BlockScope.None,
@@ -37,6 +43,18 @@ internal sealed class FakeBridgeHost : IBridgeHost
         };
 
     public BridgeSnapshot Read() => Snapshot;
+
+    public Task OpenWaveLabAsync()
+    {
+        OpenRequests++;
+        return OpenRequest;
+    }
+
+    public WaveLabQuit RequestQuit(bool force)
+    {
+        QuitRequests.Add(force);
+        return force ? ForcedQuitDecision : QuitDecision;
+    }
 
     public Task<BlockCheck> CheckBlockAsync()
     {

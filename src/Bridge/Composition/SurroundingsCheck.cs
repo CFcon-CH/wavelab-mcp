@@ -14,7 +14,7 @@ public sealed class SurroundingsCheck(Func<IReadOnlyDictionary<int, string>> rea
 
     public Task<bool> AreClearAsync()
     {
-        Finding = Look();
+        Finding = Observe().Finding;
         return Task.FromResult(Finding == SurroundingsFinding.Clear);
     }
 
@@ -29,7 +29,7 @@ public sealed class SurroundingsCheck(Func<IReadOnlyDictionary<int, string>> rea
         return found;
     }
 
-    private SurroundingsFinding Look()
+    internal (SurroundingsFinding Finding, int? WaveLabCount) Observe()
     {
         IReadOnlyDictionary<int, string> found;
         try
@@ -38,21 +38,22 @@ public sealed class SurroundingsCheck(Func<IReadOnlyDictionary<int, string>> rea
         }
         catch (Exception)
         {
-            return SurroundingsFinding.Unclear;
+            return (SurroundingsFinding.Unclear, null);
         }
         // A complete list contains the process that reads it.
         if (!found.ContainsKey(Environment.ProcessId))
-            return SurroundingsFinding.Unclear;
+            return (SurroundingsFinding.Unclear, null);
         var others = found.Where(process => process.Key != Environment.ProcessId).Select(process => process.Value)
             .ToLookup(name => name.Equals(BridgeProcess, StringComparison.OrdinalIgnoreCase));
         bool bridge = others[true].Any();
-        bool waveLab = others[false].Any(name => name.StartsWith(WaveLabPrefix, StringComparison.OrdinalIgnoreCase));
-        return (waveLab, bridge) switch
+        int waveLabCount = others[false].Count(name => name.StartsWith(WaveLabPrefix, StringComparison.OrdinalIgnoreCase));
+        var finding = (waveLabCount > 0, bridge) switch
         {
             (true, true) => SurroundingsFinding.WaveLabAndBridge,
             (true, false) => SurroundingsFinding.WaveLab,
             (false, true) => SurroundingsFinding.OtherBridge,
             _ => SurroundingsFinding.Clear,
         };
+        return (finding, waveLabCount);
     }
 }

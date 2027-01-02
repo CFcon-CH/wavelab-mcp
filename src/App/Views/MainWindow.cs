@@ -21,7 +21,7 @@ internal sealed class MainWindow : FittedWindow, IReadConfirmation
 {
     private readonly IBridgeHost host;
     private readonly AppIcon icon;
-    private readonly Action quit;
+    private readonly Action<MainWindow> quit;
     private readonly ClientSetup? clients;
     private readonly Ellipse dot = new() { Width = 14, Height = 14 };
     private readonly TextBlock heading = Look.Label(size: 21, weight: FontWeight.SemiBold);
@@ -48,16 +48,21 @@ internal sealed class MainWindow : FittedWindow, IReadConfirmation
     private readonly Border detachedSection;
     private readonly Border failureSection;
     private readonly Border openSection;
+    private readonly WaveLabOpenSection waveLabOpen;
     private bool staysOpen;
+
+    public MainWindow(IBridgeHost host, AppIcon icon, Action quit, ClientSetup? clients = null, FolderChoice? folders = null)
+        : this(host, icon, _ => quit(), clients, folders) { }
 
     /// <param name="clients">Null: the window does not offer to set up clients.</param>
     /// <param name="folders">Null: the window does not offer to measure.</param>
-    public MainWindow(IBridgeHost host, AppIcon icon, Action quit, ClientSetup? clients = null, FolderChoice? folders = null)
+    public MainWindow(IBridgeHost host, AppIcon icon, Action<MainWindow> quit, ClientSetup? clients = null, FolderChoice? folders = null)
     {
         this.host = host;
         this.icon = icon;
         this.quit = quit;
         this.clients = clients;
+        waveLabOpen = new WaveLabOpenSection(host, RefreshAsync);
         PickFolder = AskForFolderAsync;
         Title = AppTexts.AppName;
         Width = 700;
@@ -80,7 +85,7 @@ internal sealed class MainWindow : FittedWindow, IReadConfirmation
         var footer = CreateFooter();
         DockPanel.SetDock(footer, Dock.Bottom);
         DockPanel.SetDock(noticeBox, Dock.Bottom);
-        var sections = Look.Stack(0, CreateState(), CreateFacts(), openSection,
+        var sections = Look.Stack(0, CreateState(), CreateFacts(), Look.Section(waveLabOpen), openSection,
             Look.Section(Look.Stack(6, Look.RightOf(queueSummary, Look.Title(AppTexts.Queue)), queueNote, queueRows)), detachedSection, failureSection);
         if (folders is not null)
             sections.Children.Insert(sections.Children.IndexOf(openSection) + 1, Look.Section(new FolderSection(folders, () => PickFolder())));
@@ -99,6 +104,10 @@ internal sealed class MainWindow : FittedWindow, IReadConfirmation
 
     /// <summary>Asks the user for a folder. Tests answer without the dialog of the system.</summary>
     internal Func<Task<string?>> PickFolder { get; set; }
+
+    public event Action<WindowContent>? Rendered;
+
+    public async Task RefreshAsync() => Show(WindowContent.From(await Task.Run(host.Read), TimeZoneInfo.Local));
 
     public void Show(WindowContent content)
     {
@@ -127,6 +136,8 @@ internal sealed class MainWindow : FittedWindow, IReadConfirmation
         openSection.IsVisible = content.OpenOrder is not null;
         setUpReading.IsVisible = content.OffersReading;
         staysOpen = content.StaysOpen;
+        waveLabOpen.Show(content.Opening);
+        Rendered?.Invoke(content);
     }
 
     public void Reopen()
@@ -170,7 +181,7 @@ internal sealed class MainWindow : FittedWindow, IReadConfirmation
         if (staysOpen)
             Hide();
         else
-            Dispatcher.UIThread.Post(quit);
+            Dispatcher.UIThread.Post(() => quit(this));
     }
 
     private Border CreateState()
@@ -206,7 +217,7 @@ internal sealed class MainWindow : FittedWindow, IReadConfirmation
         return new Border { Background = Look.Footer, Padding = new Thickness(24, 14), Child = Look.RightOf(button, Look.RightOf(setUp, hint)) };
     }
 
-    private void OnQuit(object? sender, RoutedEventArgs e) => quit();
+    private void OnQuit(object? sender, RoutedEventArgs e) => quit(this);
 
     private async void OnSetUpClients(object? sender, RoutedEventArgs e) => await new ClientsDialog(clients!) { Icon = Icon }.ShowDialog(this);
 

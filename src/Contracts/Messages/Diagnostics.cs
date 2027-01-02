@@ -34,7 +34,12 @@ public sealed record DiagnosticsRequest(Guid CorrelationId) : BridgeMessage;
 
 /// <summary>The last observed WaveLab readiness, not the current state or build of the bridge.</summary>
 /// <param name="WaveLabVersion">Null: the WaveLab version has not been verified.</param>
-public sealed record ReadinessFinding(SessionState State, DateTimeOffset ObservedAt, Version? WaveLabVersion);
+public sealed record ReadinessFinding(SessionState State, DateTimeOffset ObservedAt, Version? WaveLabVersion)
+{
+    /// <summary>Reason for a refusal before activation, not a block. Cleared by the next admitted attempt.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ErrorCode? RefusalReason { get; init; }
+}
 
 /// <param name="SessionBlock">Null: the session is not blocked.</param>
 public sealed record DiagnosticsReport(Guid CorrelationId, BlockFinding? SessionBlock, IReadOnlyList<CapabilityFinding> Capabilities)

@@ -7,7 +7,7 @@ namespace WaveLab.Mcp.Windows.ComHost;
 
 /// <summary>One Windows STA and one activation attempt. An unknown outcome retires this host.</summary>
 [SupportedOSPlatform("windows")]
-public sealed class StaComHost : IPlatformAccess, IDisposable
+public sealed class StaComHost : IWaveLabHost
 {
     private static readonly PlatformReply NotSent = new(PlatformErrors.CallRejected, false,
         new(CallStage.Invocation, CallPosition.First, CallNotExecuted: true, NoEarlierEffect: true));
@@ -16,6 +16,7 @@ public sealed class StaComHost : IPlatformAccess, IDisposable
     private readonly object sync = new();
     private readonly AutoResetEvent wake = new(false);
     private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly Thread worker;
     private readonly Func<IComSession> open;
     private readonly TimeProvider clock;
     private readonly TimeSpan deadline;
@@ -32,12 +33,12 @@ public sealed class StaComHost : IPlatformAccess, IDisposable
         this.open = open;
         this.clock = clock;
         this.deadline = deadline;
-        var worker = new Thread(Run) { IsBackground = true, Name = "COM STA" };
+        worker = new Thread(Run) { IsBackground = true, Name = "COM STA" };
         worker.SetApartmentState(ApartmentState.STA);
         worker.Start();
     }
 
-    /// <summary>Completes after STA cleanup. A blocked call is not interrupted by disposal.</summary>
+    /// <summary>Completes after STA termination. A blocked call is not interrupted by disposal.</summary>
     public Task Completion => completion.Task;
 
     public Task<PlatformReply> ActivateAsync() => Submit(CallStage.Activation);
@@ -109,6 +110,7 @@ public sealed class StaComHost : IPlatformAccess, IDisposable
 
     private void Run()
     {
+        Exception? failure = null;
         try
         {
             try
@@ -127,12 +129,20 @@ public sealed class StaComHost : IPlatformAccess, IDisposable
                     wake.Dispose();
                 }
             }
-            completion.SetResult();
         }
         catch (Exception error)
         {
-            completion.SetException(error);
+            failure = error;
         }
+        // Queue the join only when the STA is returning; no pool worker sits idle during its lifetime.
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            worker.Join();
+            if (failure is null)
+                completion.SetResult();
+            else
+                completion.SetException(failure);
+        });
     }
 
     private bool RunOne()

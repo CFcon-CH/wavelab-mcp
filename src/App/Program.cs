@@ -6,7 +6,6 @@ using WaveLab.Mcp.App.Clients;
 using WaveLab.Mcp.App.Loudness;
 using WaveLab.Mcp.Bridge.Composition;
 using WaveLab.Mcp.Contracts.BuildInfo;
-using WaveLab.Mcp.Contracts.Ports;
 using WaveLab.Mcp.Windows.LoudnessAccess;
 using WaveLab.Mcp.Windows.Profile;
 
@@ -26,9 +25,13 @@ internal static class Program
             return RemoveClients(new ClientSetup(ClientPlace.ForThisComputer()), report);
         using var mark = RunningMark.Hold();
         var parts = HostParts.ForThisComputer();
+        FolderChoice? folders = null;
         if (OperatingSystem.IsWindows())
-            return RunWindows(parts, args);
-        return Run(new BridgeHost(parts), AppBuilderDesktopExtensions.UsePlatformDetect, args);
+        {
+            folders = new FolderChoice(FolderChoice.FileForThisUser, LoudnessFileAccess.Choose);
+            parts = ForWindows(parts, folders);
+        }
+        return Run(new BridgeHost(parts), AppBuilderDesktopExtensions.UsePlatformDetect, args, folders);
     }
 
     /// <summary>
@@ -36,25 +39,18 @@ internal static class Program
     /// unnoticed. This was decided for Windows only. The permission alone reaches nothing, see <see cref="WithConnection"/>.
     /// </summary>
     [SupportedOSPlatform("windows")]
-    internal static HostParts ForWindows(HostParts parts, FolderChoice folders, ConnectionProfile profile, Func<IPlatformAccess>? platform) =>
-        WithConnection(WithMeasuring(parts, folders), profile, platform) with { ReadingUnlocked = true };
+    internal static HostParts ForWindows(HostParts parts, FolderChoice folders) =>
+        WithConnection(WithMeasuring(parts, folders)) with { ReadingUnlocked = true };
 
     /// <summary>File access and switch follow the same choice.</summary>
     [SupportedOSPlatform("windows")]
     internal static HostParts WithMeasuring(HostParts parts, FolderChoice folders) =>
         parts with { AudioFiles = new LoudnessFileAccess(folders), Measuring = folders };
 
-    internal static HostParts WithConnection(HostParts parts, ConnectionProfile profile, Func<IPlatformAccess>? platform) =>
-        ConnectionTools.RegisterDeferred(parts, profile.Block, platform, profile.VerifyProcess);
-
-    [SupportedOSPlatform("windows")]
-    private static int RunWindows(HostParts parts, string[] args)
+    internal static HostParts WithConnection(HostParts parts)
     {
-        using var connection = WaveLabConnection.ForThisComputer(parts.Clock);
-        var folders = new FolderChoice(FolderChoice.FileForThisUser, LoudnessFileAccess.Choose);
-        // Only the S3 test stand supplies the live WaveLab profile and binding.
-        parts = ForWindows(parts, folders, connection.Profile, connection.Platform);
-        return Run(new BridgeHost(parts), AppBuilderDesktopExtensions.UsePlatformDetect, args, folders);
+        var profile = ConnectionProfile.Unqualified;
+        return ConnectionTools.RegisterLifecycle(parts, profile.Block, factory: null);
     }
 
     /// <summary>The bridge runs exactly as long as the user interface, whatever ends it.</summary>
