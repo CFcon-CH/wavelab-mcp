@@ -15,6 +15,11 @@ internal static class ComProbe
 
     public static int Initialize(uint apartment) => Export<InitializeCall>("CoInitializeEx")(0, apartment);
     public static void Uninitialize() => Export<UninitializeCall>("CoUninitialize")();
+    public static int ApartmentType()
+    {
+        Marshal.ThrowExceptionForHR(Export<GetApartment>("CoGetApartmentType")(out int apartment, out _));
+        return apartment;
+    }
 
     public static int Register(in Guid clsid, ProbeMode mode, out uint cookie)
     {
@@ -50,6 +55,8 @@ internal static class ComProbe
     private delegate int InitializeCall(nint reserved, uint apartment);
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate void UninitializeCall();
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate int GetApartment(out int apartment, out int qualifier);
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate int RegisterCall(in Guid clsid, nint factory, uint context, uint flags, out uint cookie);
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
@@ -97,7 +104,8 @@ public sealed class ProbeFactory : IProbeFactory
         object dispatch = mode switch
         {
             ProbeMode.IntegerReady => new IntegerDispatch(),
-            ProbeMode.CallbackMeasurement => new CallbackDispatch(),
+            ProbeMode.CallbackMeasurement or ProbeMode.CallbackSta or ProbeMode.CallbackMissingPoint or ProbeMode.CallbackSilent
+                or ProbeMode.CallbackUnexpectedSuccess => new CallbackDispatch(mode),
             _ => new ProbeDispatch(mode),
         };
         nint unknown = Marshal.GetIUnknownForObject(dispatch);
@@ -177,6 +185,10 @@ public enum ProbeMode
     IntegerReady,
     InvokeDenied,
     CallbackMeasurement,
+    CallbackSta,
+    CallbackMissingPoint,
+    CallbackSilent,
+    CallbackUnexpectedSuccess,
 }
 
 internal sealed class ProbeSession(nint instance, Action<string> report) : IComSession
