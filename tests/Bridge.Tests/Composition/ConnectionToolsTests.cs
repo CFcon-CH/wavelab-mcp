@@ -325,7 +325,8 @@ public sealed class ConnectionToolsTests
         var platform = new Platform(new(PlatformErrors.Success, true, default), () => readinessThrows
             ? throw new InvalidOperationException("Synthetic readiness failure")
             : new PlatformReply(PlatformErrors.Success, true, default));
-        var parts = ConnectionTools.Register(fixture.Parts() with { Capabilities = new CapabilityRegistry() }, null, platform, () => null);
+        var clock = new WaveLabReadinessTests.PollClock();
+        var parts = ConnectionTools.Register(fixture.Parts() with { Capabilities = new CapabilityRegistry(), Clock = clock }, null, platform, () => null);
         var host = new BridgeHost(parts);
         var connection = Guid.NewGuid();
         fixture.Reports.Began(connection);
@@ -334,8 +335,10 @@ public sealed class ConnectionToolsTests
             Assert.Equal("connecting", State(await fixture.SendAsync(connection, Request(true))));
             if (!readinessThrows)
             {
-                await HostFixture.UntilAsync(() => parts.ReadReadiness!()!.StartProof is not null);
-                fixture.Clock.Advance(DeadlineTable.Get(DeadlineKind.TotalStart).Limit);
+                await clock.PollScheduled.Task.WaitAsync(HostFixture.Limit);
+                clock.Advance(TimeSpan.FromMilliseconds(250));
+                await clock.SecondPollScheduled.Task.WaitAsync(HostFixture.Limit);
+                clock.ExpireStart();
             }
             await HostFixture.UntilAsync(() => host.Read().Queue.Running is null);
             Assert.Equal(SessionState.ReconciliationRequired, host.Read().Status.State);
@@ -348,7 +351,7 @@ public sealed class ConnectionToolsTests
                 Assert.Equal(1, platform.Checks);
             else
             {
-                Assert.True(platform.Checks > 1);
+                Assert.Equal(2, platform.Checks);
                 Assert.Equal(StartProofStep.Version, report.Readiness!.StartProof!.Failure.Step);
             }
         }

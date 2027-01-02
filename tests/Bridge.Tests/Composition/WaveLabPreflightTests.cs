@@ -25,16 +25,16 @@ public sealed class WaveLabPreflightTests
     public async Task NativeReadinessWithoutProcessProofCannotSettle()
     {
         var instance = new LifetimeHost { ReadProof = () => null };
-        await using var test = await LifetimeFixture.StartAsync([instance]);
+        var clock = new WaveLabReadinessTests.PollClock();
+        await using var test = await LifetimeFixture.StartAsync([instance], clock: clock);
         Task start = test.Bridge.OpenWaveLabAsync();
-        using var watchdog = new CancellationTokenSource(HostFixture.Limit);
-        while ((await test.SendAsync(new DiagnosticsRequest(Guid.NewGuid())).WaitAsync(watchdog.Token)) is not DiagnosticsReport
-            { Readiness.StartProof: not null })
-            await Task.Delay(10, watchdog.Token);
-        test.Host.Clock.Advance(DeadlineTable.Get(DeadlineKind.TotalStart).Limit);
+        await clock.PollScheduled.Task.WaitAsync(HostFixture.Limit);
+        clock.Advance(TimeSpan.FromMilliseconds(250));
+        await clock.SecondPollScheduled.Task.WaitAsync(HostFixture.Limit);
+        clock.ExpireStart();
         await start.WaitAsync(HostFixture.Limit);
         Assert.Equal(1, instance.Activations);
-        Assert.True(instance.Verifies > 1);
+        Assert.Equal(2, instance.Verifies);
         Assert.Equal(ErrorCode.OutcomeUnknown, Assert.Single(test.Bridge.Read().Open).Error);
     }
 

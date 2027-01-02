@@ -106,7 +106,12 @@ public sealed class WaveLabReadinessTests
         Task open = test.Bridge.OpenWaveLabAsync();
         Assert.Same(clock.PollScheduled.Task, await Task.WhenAny(clock.PollScheduled.Task, open).WaitAsync(HostFixture.Limit));
         Assert.Equal(0, instance.Verifies);
-        clock.Advance(expires ? DeadlineTable.Get(DeadlineKind.TotalStart).Limit : TimeSpan.FromMilliseconds(250));
+        clock.Advance(TimeSpan.FromMilliseconds(250));
+        if (expires)
+        {
+            Assert.Same(clock.SecondPollScheduled.Task, await Task.WhenAny(clock.SecondPollScheduled.Task, open).WaitAsync(HostFixture.Limit));
+            clock.ExpireStart();
+        }
         await open.WaitAsync(HostFixture.Limit);
 
         Assert.Equal(1, instance.Activations);
@@ -116,7 +121,7 @@ public sealed class WaveLabReadinessTests
             Assert.Equal(ErrorCode.OutcomeUnknown, Assert.Single(test.Bridge.Read().Open).Error);
             var report = Assert.IsType<DiagnosticsReport>(await test.SendAsync(new DiagnosticsRequest(Guid.NewGuid())));
             Assert.Equal(new StartProofFinding(new(StartProofStep.Census, StartProofStatus.Unavailable,
-                throws ? PlatformErrors.AccessDenied : null), 480, 119_750), report.Readiness?.StartProof);
+                throws ? PlatformErrors.AccessDenied : null), 2, 250), report.Readiness?.StartProof);
         }
         else
             Assert.Equal(WaveLabOpening.Connected, test.Bridge.Read().WaveLabOpening);
@@ -207,19 +212,33 @@ public sealed class WaveLabReadinessTests
         Assert.Equal(ErrorCode.OutcomeUnknown, Assert.Single(test.Bridge.Read().Open).Error);
     }
 
-    private sealed class PollClock : TimeProvider
+    internal sealed class PollClock : TimeProvider
     {
         private readonly ManualClock clock = new();
+        private readonly ManualClock poll = new();
+        private readonly long origin;
+        private int scheduled;
+        public PollClock() => origin = clock.GetTimestamp();
         public TaskCompletionSource PollScheduled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource SecondPollScheduled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public override long TimestampFrequency => clock.TimestampFrequency;
         public override DateTimeOffset GetUtcNow() => clock.GetUtcNow();
         public override long GetTimestamp() => clock.GetTimestamp();
-        public void Advance(TimeSpan duration) => clock.Advance(duration);
+        public void Advance(TimeSpan duration)
+        {
+            clock.Advance(duration);
+            poll.Advance(duration);
+        }
+        public void ExpireStart() => clock.Advance(DeadlineTable.Get(DeadlineKind.TotalStart).Limit - clock.GetElapsedTime(origin));
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
-            var timer = clock.CreateTimer(callback, state, dueTime, period);
-            if (dueTime == TimeSpan.FromMilliseconds(250))
+            if (dueTime != TimeSpan.FromMilliseconds(250))
+                return clock.CreateTimer(callback, state, dueTime, period);
+            var timer = poll.CreateTimer(callback, state, dueTime, period);
+            if (Interlocked.Increment(ref scheduled) == 1)
                 PollScheduled.TrySetResult();
+            else
+                SecondPollScheduled.TrySetResult();
             return timer;
         }
     }
