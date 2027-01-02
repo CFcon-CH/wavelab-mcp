@@ -24,6 +24,8 @@ public sealed class ErrorCatalogTests
         { "snapshot_stale", ErrorCode.SnapshotStale, ErrorPhase.Preflight, OrderEffect.None, BlockScope.None, NextStep.CorrectedRequest },
         { "result_not_available", ErrorCode.ResultNotAvailable, ErrorPhase.Retrieval, OrderEffect.NotStated, BlockScope.None, NextStep.NoRepeat },
         { "start_forbidden", ErrorCode.StartForbidden, ErrorPhase.Preflight, OrderEffect.None, BlockScope.None, NextStep.AfterUserAction },
+        { "wave_lab_already_running", ErrorCode.WaveLabAlreadyRunning, ErrorPhase.Preflight, OrderEffect.None, BlockScope.None, NextStep.AfterUserAction },
+        { "process_list_incomplete", ErrorCode.ProcessListIncomplete, ErrorPhase.Preflight, OrderEffect.None, BlockScope.None, NextStep.AfterUserAction },
         { "predecessor_unresolved", ErrorCode.PredecessorUnresolved, ErrorPhase.Preflight, OrderEffect.None, BlockScope.Session, NextStep.AfterRelease },
         { "journal_missing", ErrorCode.JournalMissing, ErrorPhase.Preflight, OrderEffect.None, BlockScope.Session, NextStep.AfterRelease },
         { "journal_unreadable", ErrorCode.JournalUnreadable, ErrorPhase.Preflight, OrderEffect.None, BlockScope.Session, NextStep.AfterRelease },
@@ -64,7 +66,7 @@ public sealed class ErrorCatalogTests
     {
         ErrorCode[] codes = Enum.GetValues<ErrorCode>();
 
-        Assert.Equal(36, codes.Length);
+        Assert.Equal(38, codes.Length);
         Assert.Empty(Gaps(ErrorCatalog.All));
         Assert.Equal(codes.Order(), Expected.Select(row => (ErrorCode)row[1]).Order());
     }
