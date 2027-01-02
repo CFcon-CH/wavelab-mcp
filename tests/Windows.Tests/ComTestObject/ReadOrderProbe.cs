@@ -13,6 +13,7 @@ public sealed class ReadApplicationProbe : IProbeDispatch
 
     public void Ping() => throw new NotSupportedException();
     public bool IsReady() => checkReady();
+    public void Quit() => throw new NotSupportedException();
 }
 
 [ComVisible(true)]

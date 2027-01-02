@@ -43,6 +43,7 @@ public sealed partial class ConnectionTests
         var children = new List<Process>();
         var hosts = new List<IWaveLabHost>();
         var proofs = new List<VerifiedWaveLab?>();
+        Func<CancellationToken, ValueTask<BridgeMessage>>? diagnose = null;
         BridgeHost? bridge = null;
         try
         {
@@ -74,8 +75,9 @@ public sealed partial class ConnectionTests
             }
             HostParts parts = new(platform, new SessionOwnership(platform, folders), folders, HostPlatforms.CurrentProcess())
             {
-                Listen = async (_, _, _, _, stop) =>
+                Listen = async (_, dispatch, _, _, stop) =>
                 {
+                    diagnose = token => dispatch(Guid.NewGuid(), new DiagnosticsRequest(Guid.NewGuid()), token);
                     await Task.Delay(Timeout.InfiniteTimeSpan, stop).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
                     return null;
                 },
@@ -102,7 +104,7 @@ public sealed partial class ConnectionTests
             Assert.Empty(children);
             if (failProof)
             {
-                await AssertFailedProofAsync(bridge, parts);
+                await AssertFailedProofAsync(bridge, diagnose!);
                 var child = Assert.Single(children);
                 Assert.Equal("factory-entered", await LineAsync(child, CancellationToken.None).WaitAsync(Watchdog));
                 Assert.Equal($"ready-called={child.Id}", await LineAsync(child, CancellationToken.None).WaitAsync(Watchdog));
@@ -171,12 +173,14 @@ public sealed partial class ConnectionTests
         return processes;
     }
 
-    private static async Task AssertFailedProofAsync(BridgeHost bridge, HostParts parts)
+    private static async Task AssertFailedProofAsync(BridgeHost bridge, Func<CancellationToken, ValueTask<BridgeMessage>> diagnose)
     {
         var opening = bridge.OpenWaveLabAsync();
         using var limit = new CancellationTokenSource(Watchdog);
+        async Task<StartProofFinding?> ReadFinding() =>
+            Assert.IsType<DiagnosticsReport>(await diagnose(limit.Token)).Readiness?.StartProof;
         StartProofFinding? finding;
-        while ((finding = parts.ReadReadiness!()?.StartProof) is null)
+        while ((finding = await ReadFinding()) is null)
             await Task.Delay(10, limit.Token);
         Assert.Equal(new(StartProofStep.Ipid, StartProofStatus.Conflict), finding.Failure);
         Assert.Equal(1, finding.Attempt);
