@@ -8,10 +8,11 @@ internal sealed partial class WaveLabLifetime
     private static readonly TimeSpan ReleaseLimit = DeadlineTable.Get(DeadlineKind.Verification).Limit;
 
     /// <summary>Only a retained exit proof permits retiring an activated binding for a new attempt.</summary>
-    public void RetireExited()
+    public void RetireExited(bool unsettled)
     {
         if (stopping || retiring || cleanupFailed || binding is not { Exited: true } old)
             return;
+        restartRequired = unsettled;
         retiring = true;
         _ = ReleaseForReplacementAsync(old);
     }

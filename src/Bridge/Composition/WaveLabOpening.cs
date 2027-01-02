@@ -9,6 +9,8 @@ public enum WaveLabOpening
     Closed,
     RestartRequired,
     ReleaseUnconfirmed,
+    Blocked,
+    Unknown,
 }
 
 public enum WaveLabQuit { Allowed, KeepRunning, OfferEmergencyExit }

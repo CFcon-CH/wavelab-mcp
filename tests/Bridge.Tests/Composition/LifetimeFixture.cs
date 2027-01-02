@@ -21,9 +21,10 @@ internal sealed class LifetimeFixture : IAsyncDisposable
 
     public static async Task<LifetimeFixture> StartAsync(LifetimeHost[] hosts, ErrorCode? profileBlock = null,
         bool openOrder = false, Func<IReadOnlyDictionary<int, string>>? readProcesses = null,
-        Func<HostParts, HostParts>? configure = null)
+        Func<HostParts, HostParts>? configure = null, Func<Task<ErrorCode?>>? listener = null)
     {
         var test = new LifetimeFixture(hosts);
+        test.fixture.Listener = listener;
         if (openOrder)
             await test.fixture.LeaveOpenOrderAsync();
         else
@@ -112,6 +113,7 @@ internal sealed class LifetimeHost(bool pauseActivation = false, bool pauseTermi
 
     public void ReleaseActivation() => activation.TrySetResult(Success);
     public void EndThread() => ended.TrySetResult();
+    public void FailTermination() => ended.TrySetException(new IOException());
 }
 
 internal sealed class LifetimeProcess : IWaveLabProcess

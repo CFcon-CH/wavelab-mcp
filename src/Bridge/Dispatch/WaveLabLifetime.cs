@@ -18,6 +18,7 @@ internal sealed partial class WaveLabLifetime
     private bool lost;
     private bool cleanupFailed;
     private bool closedOnce;
+    private bool restartRequired;
     private bool stopping;
     private bool releaseUnconfirmed;
     private long? quitOffer;
@@ -75,15 +76,15 @@ internal sealed partial class WaveLabLifetime
         if (releaseUnconfirmed || cleanupFailed)
             return WaveLabOpening.ReleaseUnconfirmed;
         if (closed)
-            return WaveLabOpening.Unavailable;
+            return WaveLabOpening.Blocked;
         if (starting)
             return WaveLabOpening.Starting;
-        if (lost && binding is not { Exited: true })
-            return WaveLabOpening.RestartRequired;
         if (IsUsable)
             return WaveLabOpening.Connected;
-        if (blocked || binding is not null)
-            return WaveLabOpening.RestartRequired;
+        if (binding is not null)
+            return binding.Exited ? WaveLabOpening.RestartRequired : WaveLabOpening.Unknown;
+        if (restartRequired || blocked)
+            return closedOnce ? WaveLabOpening.RestartRequired : WaveLabOpening.Blocked;
         return closedOnce ? WaveLabOpening.Closed : WaveLabOpening.CanOpen;
     }
 

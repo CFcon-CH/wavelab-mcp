@@ -43,6 +43,8 @@ public sealed class MainWindowTests
     [InlineData(WaveLabOpening.Closed, true, "WaveLab ist geschlossen")]
     [InlineData(WaveLabOpening.RestartRequired, false, "WaveLab beendet – Bridge neu starten")]
     [InlineData(WaveLabOpening.ReleaseUnconfirmed, false, "Freigabe unbestätigt")]
+    [InlineData(WaveLabOpening.Blocked, false, "WaveLab kann zurzeit nicht geöffnet werden.")]
+    [InlineData(WaveLabOpening.Unknown, false, "WaveLab-Zustand unklar – kein weiterer Start.")]
     public Task ShowsTheOpeningState(WaveLabOpening opening, bool enabled, string? message) => HeadlessApp.RunAsync(() =>
     {
         var window = Open(FakeBridgeHost.Create() with { WaveLabOpening = opening });

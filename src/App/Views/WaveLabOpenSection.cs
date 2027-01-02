@@ -36,6 +36,8 @@ internal sealed class WaveLabOpenSection : StackPanel
             WaveLabOpening.Closed => "WaveLab ist geschlossen",
             WaveLabOpening.RestartRequired => "WaveLab beendet – Bridge neu starten",
             WaveLabOpening.ReleaseUnconfirmed => "Freigabe unbestätigt",
+            WaveLabOpening.Blocked => "WaveLab kann zurzeit nicht geöffnet werden.",
+            WaveLabOpening.Unknown => "WaveLab-Zustand unklar – kein weiterer Start.",
             _ => "",
         };
         status.Text = text;

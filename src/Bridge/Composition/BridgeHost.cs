@@ -25,13 +25,14 @@ public sealed class BridgeHost : IBridgeHost
     private readonly CancellationTokenSource stop = new();
     private readonly Task<ErrorCode?> serving;
     private readonly Lock shutdown = new();
-    private Task? releasingWaveLab;
+    private readonly bool ownsWaveLabLifetime;
     private Task? stopping;
 
     public BridgeHost(HostParts parts)
     {
         this.parts = parts;
         var refusal = parts.Ownership.Acquire();
+        ownsWaveLabLifetime = refusal is null && parts.WaveLab is not null;
         journal = new SessionJournal(parts.Ownership, parts.Folders, parts.Platform, parts.Clock, parts.Process);
         var state = journal.FindBlock() == ErrorCode.PredecessorUnresolved ? SessionState.ReconciliationRequired : SessionState.Disconnected;
         queue = new OrderQueue(journal, parts.Capabilities, parts.Permission, parts.Clock, state, journal.Generation, parts.WaveLab);
@@ -97,24 +98,21 @@ public sealed class BridgeHost : IBridgeHost
 
     private async Task StopCoreAsync()
     {
-        Task releaseWaveLab = CloseAndReleaseAsync();
+        await queue.CloseAsync().ConfigureAwait(false);
+        Task releaseWaveLab = queue.ReleaseWaveLabAsync();
         if (Listening)
             await stop.CancelAsync().ConfigureAwait(false);
         await ((Task)serving).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         await releaseWaveLab.ConfigureAwait(false);
+        if (ownsWaveLabLifetime)
+            ReleaseOwnership();
         stop.Dispose();
     }
 
-    private Task CloseAndReleaseAsync()
+    private void ReleaseOwnership()
     {
-        lock (shutdown)
-            return releasingWaveLab ??= ReleaseWaveLabAsync();
-    }
-
-    private async Task ReleaseWaveLabAsync()
-    {
-        await queue.CloseAsync().ConfigureAwait(false);
-        await queue.ReleaseWaveLabAsync().ConfigureAwait(false);
+        journal.Dispose();
+        parts.Ownership.Dispose();
     }
 
     private bool OffersReading() => parts.ReadingUnlocked && parts.OnWindows && journal.FindBlock() == ErrorCode.InstallationUnproven;
@@ -129,9 +127,10 @@ public sealed class BridgeHost : IBridgeHost
         }
         finally
         {
-            await CloseAndReleaseAsync().ConfigureAwait(false);
-            journal.Dispose();
-            parts.Ownership.Dispose();
+            await queue.CloseAsync().ConfigureAwait(false);
+            // A failed listener is not consent to release a live WaveLab reference.
+            if (!ownsWaveLabLifetime)
+                ReleaseOwnership();
         }
     }
 

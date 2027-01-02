@@ -104,6 +104,23 @@ public sealed class WaveLabQuitTests
     }
 
     [Fact]
+    public async Task ListenerFailureDoesNotReleaseVisibleWaveLab()
+    {
+        var failed = new TaskCompletionSource<ErrorCode?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var instance = new LifetimeHost();
+        await using var test = await LifetimeFixture.StartAsync([instance], listener: () => failed.Task);
+        await test.Bridge.OpenWaveLabAsync();
+        failed.SetException(new IOException());
+        await HostFixture.UntilAsync(() => !test.Bridge.Read().Listening);
+        Assert.Equal(WaveLabQuit.KeepRunning, test.Bridge.RequestQuit(false));
+        Assert.Equal(0, instance.Disposals);
+        instance.Process.State = WaveLabProcessState.Exited;
+        Assert.Equal(WaveLabQuit.Allowed, test.Bridge.RequestQuit(false));
+        await test.Bridge.StopAsync().WaitAsync(HostFixture.Limit);
+        Assert.Equal(1, instance.Disposals);
+    }
+
+    [Fact]
     public async Task StopAlsoDisposesTheProofForAnOrdinarilyReleasedHost()
     {
         var instance = new LifetimeHost();

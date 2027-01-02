@@ -82,7 +82,7 @@ public sealed partial class OrderQueue : IOrderQueue, IStatusSource
             return;
         waveLab.Refresh();
         if (!closed && active is null)
-            waveLab.RetireExited();
+            waveLab.RetireExited(snapshot.State == SessionState.ReconciliationRequired);
         if (snapshot.State is not (SessionState.Ready or SessionState.Busy) || waveLab.IsUsable)
             return;
         Drain();
@@ -220,7 +220,7 @@ public sealed partial class OrderQueue : IOrderQueue, IStatusSource
     {
         lock (gate)
         {
-            var decision = closed ? WaveLabQuit.Allowed : waveLab?.Quit(force) ?? WaveLabQuit.Allowed;
+            var decision = waveLab?.Quit(force) ?? WaveLabQuit.Allowed;
             if (decision == WaveLabQuit.Allowed)
                 Close();
             return decision;

@@ -16,18 +16,18 @@ public sealed class VerifiedProcessTests
     public async Task ProvenProcessReportsItsOwnWindowAndExit(bool showWindow, WaveLabProcessState running)
     {
         Guid clsid = Guid.NewGuid();
-        string assembly = typeof(ChildRoles).Assembly.Location;
-        string image = Path.Combine(Path.GetDirectoryName(assembly)!, $"probe-{clsid:N}.exe");
-        File.Copy(Path.ChangeExtension(assembly, ".exe"), image);
+        using var child = ChildRoles.StartServer(clsid, ProbeMode.Normal, showWindow: showWindow);
         try
         {
-            using var child = ChildRoles.StartServer(clsid, ProbeMode.Normal, image, showWindow);
+            await ConfirmRegistrationAsync(child);
+            string image = child.MainModule!.FileName;
+            var stamp = new ProcessStamp(child.Id, child.StartTime.ToUniversalTime(), image);
             var contract = Contract(clsid, image);
             DispatchComSession? session = null;
-            using var host = new StaComHost(() => session = DispatchComSession.Open(contract), TimeProvider.System, Watchdog);
+            using var host = new StaComHost(() => session = DispatchComSession.Open(contract, _ => stamp,
+                DispatchNative.ProxyPid, DispatchNative.ProveCallbackPid), TimeProvider.System, Watchdog);
             try
             {
-                await ConfirmRegistrationAsync(child);
                 var profile = Profile(contract, () => session?.Reached);
                 Assert.Null(profile.VerifyInstance());
                 Assert.True((await host.ActivateAsync().WaitAsync(Watchdog)).Value);
@@ -35,12 +35,11 @@ public sealed class VerifiedProcessTests
                 Assert.Equal("factory-entered", await ReadAsync(child));
                 Assert.Equal($"ready-called={child.Id}", await ReadAsync(child));
                 var proof = Assert.IsType<VerifiedWaveLab>(profile.VerifyInstance());
-                using var lease = Assert.IsAssignableFrom<IDisposable>(proof.Process);
+                using var lease = proof.Process;
                 Assert.Equal(contract.FileVersion, proof.Version);
                 Assert.Equal(running, proof.Process.Read());
 
                 using var pinned = new WindowsWaveLabProcess(ProcessNative.OpenForObservation(child.Id), child.Id);
-                var stamp = new ProcessStamp(child.Id, child.StartTime.ToUniversalTime(), image);
                 Assert.True(pinned.Matches(stamp));
                 Assert.False(pinned.Matches(stamp with { Path = image + ".different" }));
 
@@ -49,7 +48,7 @@ public sealed class VerifiedProcessTests
                 Assert.Null(profile.VerifyInstance());
                 Assert.Equal(running, proof.Process.Read());
                 // Another instance of the identical executable must not replace the proof.
-                using var other = ChildRoles.StartServer(Guid.NewGuid(), ProbeMode.Normal, image, showWindow);
+                using var other = ChildRoles.StartServer(Guid.NewGuid(), ProbeMode.Normal, showWindow: showWindow);
                 try
                 {
                     await ConfirmRegistrationAsync(other);
@@ -66,11 +65,10 @@ public sealed class VerifiedProcessTests
             finally
             {
                 host.Dispose();
-                await EndAsync(child);
                 await host.Completion.WaitAsync(Watchdog);
             }
         }
-        finally { File.Delete(image); }
+        finally { await EndAsync(child); }
     }
 
     [Theory]

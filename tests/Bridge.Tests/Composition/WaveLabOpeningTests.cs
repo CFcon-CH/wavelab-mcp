@@ -56,7 +56,7 @@ public sealed class WaveLabOpeningTests
     public async Task OpenJournalOrderPreventsActivation()
     {
         await using var test = await LifetimeFixture.StartAsync([new()], openOrder: true);
-        Assert.Equal(WaveLabOpening.RestartRequired, test.Bridge.Read().WaveLabOpening);
+        Assert.Equal(WaveLabOpening.Blocked, test.Bridge.Read().WaveLabOpening);
         await test.Bridge.OpenWaveLabAsync();
         Assert.Equal(ErrorCode.PredecessorUnresolved, HostFixture.CodeOf(await test.SendAsync(LifetimeFixture.Connect())));
         Assert.Equal(0, test.Factories);
@@ -104,7 +104,7 @@ public sealed class WaveLabOpeningTests
         Assert.Equal("ready", LifetimeFixture.State(await test.SendAsync(cached)));
         instance.Process.State = WaveLabProcessState.Unknown;
         Assert.Equal(ErrorCode.ResultNotAvailable, HostFixture.CodeOf(await test.SendAsync(cached)));
-        Assert.Equal(WaveLabOpening.RestartRequired, test.Bridge.Read().WaveLabOpening);
+        Assert.Equal(WaveLabOpening.Unknown, test.Bridge.Read().WaveLabOpening);
         instance.Process.State = WaveLabProcessState.Visible;
         Assert.Equal(ErrorCode.NotReady, HostFixture.CodeOf(await test.SendAsync(LifetimeFixture.Connect())));
         await test.Bridge.OpenWaveLabAsync();
@@ -122,7 +122,7 @@ public sealed class WaveLabOpeningTests
         await test.Bridge.OpenWaveLabAsync();
         var snapshot = test.Bridge.Read();
         Assert.Equal(SessionState.ReconciliationRequired, snapshot.Status.State);
-        Assert.Equal(WaveLabOpening.RestartRequired, snapshot.WaveLabOpening);
+        Assert.Equal(state == WaveLabProcessState.Exited ? WaveLabOpening.RestartRequired : WaveLabOpening.Unknown, snapshot.WaveLabOpening);
         Assert.Single(snapshot.Open);
         await test.Bridge.OpenWaveLabAsync();
         Assert.Equal(1, test.Factories);
@@ -152,7 +152,7 @@ public sealed class WaveLabOpeningTests
         await using var test = await LifetimeFixture.StartAsync([instance]);
         await test.Bridge.OpenWaveLabAsync();
         instance.EndThread();
-        Assert.Equal(WaveLabOpening.RestartRequired, test.Bridge.Read().WaveLabOpening);
+        Assert.Equal(WaveLabOpening.Unknown, test.Bridge.Read().WaveLabOpening);
         Assert.Equal(ErrorCode.NotReady, HostFixture.CodeOf(await test.SendAsync(LifetimeFixture.Connect())));
         Assert.Equal(1, test.Factories);
     }
