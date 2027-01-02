@@ -70,6 +70,30 @@ public sealed class WaveLabAbsenceTests
         Assert.Equal(WaveLabOpening.RestartRequired, test.Bridge.Read().WaveLabOpening);
     }
 
+    [Fact]
+    public async Task EmptyListsDoNotCountWhileTheStartWaitsForReadiness()
+    {
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var instance = new LifetimeHost
+        {
+            ReadReady = () =>
+            {
+                asked.TrySetResult();
+                return new(PlatformErrors.Success, false, default);
+            },
+        };
+        await using var test = await LifetimeFixture.StartAsync([instance], readProcesses: processes.Read);
+        Task open = test.Bridge.OpenWaveLabAsync();
+        await asked.Task.WaitAsync(HostFixture.Limit);
+        for (int i = 0; i < 3; i++)
+        {
+            Assert.Equal(WaveLabQuit.KeepRunning, test.Bridge.RequestQuit(false));
+            test.Host.Clock.Advance(WaveLabAbsence.Gap);
+        }
+        test.Host.Clock.Advance(DeadlineTable.Get(DeadlineKind.TotalStart).Limit);
+        await open.WaitAsync(HostFixture.Limit);
+    }
+
     /// <summary>The deadline ends the order, not the call. WaveLab can still appear until the call itself has returned.</summary>
     [Fact]
     public async Task EmptyListsDoNotCountWhileTheActivationOutlivesItsDeadline()
