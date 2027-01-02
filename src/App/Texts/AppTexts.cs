@@ -20,6 +20,7 @@ internal static class AppTexts
     public const string OpenWaveLab = "WaveLab öffnen";
     public const string NoSteinbergProduct = "Kein Produkt von Steinberg.";
     public const string CheckBlock = "Sperre prüfen";
+    public const string CheckingBlock = "Die Sperre wird geprüft. Das kann gut zehn Sekunden dauern. Bitte WaveLab solange nicht starten.";
     public const string SetUpReading = "Lesen einrichten";
 
     public const string Connections = "Verbindungen";
@@ -64,6 +65,15 @@ internal static class AppTexts
         [BlockCheck.NothingOpen] = "Es ist kein Vorgang offen.",
         [BlockCheck.EndNotProven] =
             "Abgleich noch nicht verfügbar: Das Ende des früheren Auftrags ist nicht belegt. Die Sperre bleibt bestehen.",
+        [BlockCheck.BridgeEndNotProven] = "Es ist nicht belegt, dass die Bridge beendet ist, die den Auftrag gestartet hat. " +
+            "Bitte WaveLab schliessen, die Bridge beenden und neu starten, dann erneut prüfen. " +
+            "Fehlt der Nachweis danach noch, bitte später erneut prüfen. Die Sperre bleibt bestehen.",
+        [BlockCheck.WaveLabRunning] = "WaveLab oder ein Hilfsprogramm von WaveLab läuft noch. Bitte WaveLab schliessen und dann erneut prüfen. " +
+            "Die Sperre bleibt bestehen.",
+        [BlockCheck.WaveLabEndNotProven] = "Es ist nicht belegt, dass das frühere WaveLab beendet ist. " +
+            "Bitte später erneut prüfen, notfalls nach einem Neustart des Computers. Die Sperre bleibt bestehen.",
+        [BlockCheck.ProcessesUnreadable] = "Die laufenden Programme liessen sich nicht vollständig prüfen. Bitte später erneut prüfen. " +
+            "Die Sperre bleibt bestehen.",
         [BlockCheck.ComparisonNotAvailable] = "Abgleich noch nicht verfügbar. Die Sperre bleibt bestehen.",
         [BlockCheck.EffectNotProven] = "Der Abgleich hat die Wirkung nicht geklärt. Die Sperre bleibt bestehen.",
         [BlockCheck.NotStored] = "Das Ergebnis ist nicht sicher gespeichert. Bitte die Bridge neu starten, dann gilt das Journal.",

@@ -44,12 +44,12 @@ internal sealed class LifetimeFixture : IAsyncDisposable
         return test;
     }
 
-    private (IWaveLabHost Host, Func<VerifiedWaveLab?> Verify) CreateHost()
+    private (IWaveLabHost Host, Func<VerifiedWaveLab?> Verify, Func<StartProofFailure?> ReadFailure) CreateHost()
     {
         int index = Interlocked.Increment(ref factories) - 1;
         beforeCreate?.Invoke();
         var host = instances[index];
-        return (host, host.Verify);
+        return (host, host.Verify, () => host.ProofFailure);
     }
 
     public Task<BridgeMessage> SendAsync(BridgeMessage message) => fixture.SendAsync(Connection, message);
@@ -58,6 +58,23 @@ internal sealed class LifetimeFixture : IAsyncDisposable
         new(Guid.NewGuid(), Guid.NewGuid(), "connect", JsonSerializer.SerializeToElement(new { allow_start = allow }));
 
     public static string? State(BridgeMessage message) => Assert.IsType<OrderCompleted>(message).Data.GetProperty("state").GetString();
+
+    /// <summary>Ends the bridge and starts the next one as its own process on the same files.</summary>
+    public async Task RestartAsync(Func<IReadOnlyDictionary<int, string>> readProcesses)
+    {
+        fixture.Reports.Ended(Connection);
+        await Bridge.StopAsync().WaitAsync(HostFixture.Limit);
+        var parts = fixture.Parts() with
+        {
+            Process = new ProcessIdentity(4713, fixture.Clock.GetUtcNow()),
+            Capabilities = new CapabilityRegistry(),
+            ReadProcesses = readProcesses,
+            Activations = null,
+            Reconciliation = new NoReconciliation(),
+        };
+        Bridge = new BridgeHost(ConnectionTools.RegisterLifecycle(parts, null, CreateHost));
+        fixture.Reports.Began(Connection);
+    }
 
     public async ValueTask DisposeAsync()
     {
@@ -92,15 +109,17 @@ internal sealed class LifetimeHost(bool pauseActivation = false, bool pauseTermi
     public int Verifies => Volatile.Read(ref verifies);
     public int Disposals => Volatile.Read(ref disposals);
     public Version Version { get; init; } = new(13, 0);
+    public PlatformReply ActivationReply { get; init; } = Success;
     public Action? BeforeActivationReturn { get; set; }
     public Func<VerifiedWaveLab?>? ReadProof { get; set; }
     public Func<PlatformReply>? ReadReady { get; init; }
+    public StartProofFailure? ProofFailure { get; set; }
 
     public async Task<PlatformReply> ActivateAsync()
     {
         Interlocked.Increment(ref activations);
         Entered.TrySetResult();
-        var reply = pauseActivation ? await activation.Task : Success;
+        var reply = pauseActivation ? await activation.Task : ActivationReply;
         BeforeActivationReturn?.Invoke();
         return reply;
     }

@@ -9,7 +9,7 @@ namespace WaveLab.Mcp.Bridge.Dispatch;
 internal sealed partial class WaveLabLifetime
 {
     private readonly TimeProvider clock;
-    private readonly Func<(IWaveLabHost Host, Func<VerifiedWaveLab?> Verify)> factory;
+    private readonly Func<(IWaveLabHost Host, Func<VerifiedWaveLab?> Verify, Func<StartProofFailure?> ReadFailure)> factory;
     private WaveLabBinding? binding;
     private Task<WaveLabBinding>? creation;
     private bool starting;
@@ -26,11 +26,16 @@ internal sealed partial class WaveLabLifetime
     private DateTimeOffset lostAt;
     private WaveLabProcessState observedProcess;
 
+    private WaveLabAbsence? absence;
+
+    /// <summary>Set by the bridge before the first start. See <see cref="WaveLabAbsence"/>.</summary>
+    public Func<int?> CountWaveLab { get; set; } = null!;
     public Lock Gate { get; } = new();
     public long Epoch { get; private set; }
     public bool IsUsable => ready;
 
-    public WaveLabLifetime(TimeProvider clock, Func<(IWaveLabHost Host, Func<VerifiedWaveLab?> Verify)> factory)
+    public WaveLabLifetime(TimeProvider clock,
+        Func<(IWaveLabHost Host, Func<VerifiedWaveLab?> Verify, Func<StartProofFailure?> ReadFailure)> factory)
     {
         this.clock = clock;
         this.factory = factory;
@@ -43,6 +48,7 @@ internal sealed partial class WaveLabLifetime
         starting = true;
         quitOffer = null;
         settled = null;
+        absence = new WaveLabAbsence(CountWaveLab, clock);
     }
 
     public void Settle(SessionState state)
@@ -119,6 +125,9 @@ internal sealed partial class WaveLabLifetime
 
     public WaveLabProcessState Refresh()
     {
+        // Without a proof only the process lists can show the end, and never while the start or its activation is still running.
+        if (!starting && binding is { HasProof: false, ActivationReturned: true, Exited: false } unproven && absence!.Look())
+            unproven.MarkExited();
         var state = binding?.Read() ?? WaveLabProcessState.Unknown;
         observedProcess = state;
         if (!lost && binding is { HasProof: true } current &&

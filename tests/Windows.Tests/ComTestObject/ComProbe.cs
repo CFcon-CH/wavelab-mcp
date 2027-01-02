@@ -120,15 +120,20 @@ public sealed class ProbeFactory : IProbeFactory
                 => new CallbackDispatch(mode),
             _ => new ProbeDispatch(mode),
         };
+        return QueryDispatch(dispatch, iid, out instance);
+    }
+
+    internal static nint DispatchPointer(object dispatch, in Guid iid)
+    {
+        Marshal.ThrowExceptionForHR(QueryDispatch(dispatch, iid, out nint instance), new IntPtr(-1));
+        return instance;
+    }
+
+    private static int QueryDispatch(object dispatch, in Guid iid, out nint instance)
+    {
         nint unknown = Marshal.GetIUnknownForObject(dispatch);
-        try
-        {
-            return Marshal.QueryInterface(unknown, iid, out instance);
-        }
-        finally
-        {
-            Marshal.Release(unknown);
-        }
+        try { return Marshal.QueryInterface(unknown, iid, out instance); }
+        finally { Marshal.Release(unknown); }
     }
 
     public int LockServer(int @lock) => 0;

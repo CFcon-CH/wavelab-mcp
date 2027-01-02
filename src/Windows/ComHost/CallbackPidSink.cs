@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using WaveLab.Mcp.Contracts.Messages;
 
 namespace WaveLab.Mcp.Windows.ComHost;
 
@@ -27,7 +28,7 @@ internal sealed class CallbackPidSink : IDisposable
     private int references = 1;
     private bool active;
     private bool observed;
-    private bool rejected;
+    private StartProofFailure? failure;
     internal nint Pointer => Marshal.UnsafeAddrOfPinnedArrayElement(instance, 0);
 
     internal CallbackPidSink(int expectedPid)
@@ -44,12 +45,15 @@ internal sealed class CallbackPidSink : IDisposable
     }
 
     internal bool End(out bool callbackObserved)
+        => EndProof(out callbackObserved) is null;
+
+    internal StartProofFailure? EndProof(out bool callbackObserved)
     {
         lock (gate)
         {
             active = false;
             callbackObserved = observed;
-            return observed && !rejected;
+            return observed ? failure : new(StartProofStep.Callback, StartProofStatus.Unavailable);
         }
     }
 
@@ -62,12 +66,25 @@ internal sealed class CallbackPidSink : IDisposable
             var attributes = new RpcAttributes { Version = 2, Flags = 0x10 }; // RPC_QUERY_CLIENT_PID
             int status = ReadCaller(0, ref attributes);
             observed = true;
-            rejected |= !Matches(expectedPid, status, attributes.ProtocolSequence, attributes.ClientPid);
+            var next = CheckCaller(expectedPid, status, attributes.ProtocolSequence, attributes.ClientPid);
+            if (next?.Status == StartProofStatus.Conflict)
+                failure = next;
+            else
+                failure ??= next;
         }
     }
 
     internal static bool Matches(nuint expected, int status, uint protocol, nuint actual) =>
-        status == 0 && protocol == 3 && actual == expected; // ncalrpc
+        CheckCaller(expected, status, protocol, actual) is null;
+
+    internal static StartProofFailure? CheckCaller(nuint expected, int status, uint protocol, nuint actual)
+    {
+        if (status != 0)
+            return new(StartProofStep.Callback, StartProofStatus.Unavailable, unchecked((int)0x80070000) | (status & 0xffff));
+        if (protocol != 3 || actual == 0) // ncalrpc, with a positive PID
+            return new(StartProofStep.Callback, StartProofStatus.Unavailable);
+        return actual == expected ? null : new(StartProofStep.Callback, StartProofStatus.Conflict);
+    }
 
     private static nint CreateVtable()
     {

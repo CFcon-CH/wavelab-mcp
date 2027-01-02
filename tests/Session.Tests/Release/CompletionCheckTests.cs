@@ -23,7 +23,7 @@ public sealed class CompletionCheckTests : IAsyncLifetime
     }
 
     private static Task<bool> ProveAsync(BridgeRun bridge, IActivationEvidence? activations) =>
-        new CompletionCheck(bridge.Journal, bridge.Platform, activations).ProveExecutionEndedAsync(bridge.Journal.ReadOpen()[0]);
+        new CompletionCheck(bridge.Journal, bridge.Platform, activations, bridge.CountWaveLabAsync).ProveExecutionEndedAsync(bridge.Journal.ReadOpen()[0]);
 
     [Fact]
     public async Task AllConditionsTogetherAreAProof()
@@ -72,7 +72,8 @@ public sealed class CompletionCheckTests : IAsyncLifetime
         bridge.EndOldProcesses();
         JournalEntry other = bridge.Journal.ReadOpen()[0] with { RequestId = Guid.NewGuid() };
 
-        Assert.False(await new CompletionCheck(bridge.Journal, bridge.Platform, bridge.Activations).ProveExecutionEndedAsync(other));
+        Assert.False(await new CompletionCheck(bridge.Journal, bridge.Platform, bridge.Activations, bridge.CountWaveLabAsync)
+            .ProveExecutionEndedAsync(other));
     }
 
     [Fact]

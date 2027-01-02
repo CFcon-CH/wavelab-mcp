@@ -29,24 +29,26 @@ public sealed class SurroundingsCheck(Func<IReadOnlyDictionary<int, string>> rea
         return found;
     }
 
-    internal (SurroundingsFinding Finding, int? WaveLabCount) Observe()
+    internal (SurroundingsFinding Finding, int? WaveLabCount, bool ForeignVersion, int? HResult) Observe(bool afterActivation = false)
     {
         IReadOnlyDictionary<int, string> found;
         try
         {
             found = readProcesses();
         }
-        catch (Exception)
+        catch (Exception failure)
         {
-            return (SurroundingsFinding.Unclear, null);
+            return (SurroundingsFinding.Unclear, null, false, failure.HResult);
         }
         // A complete list contains the process that reads it.
         if (!found.ContainsKey(Environment.ProcessId))
-            return (SurroundingsFinding.Unclear, null);
+            return (SurroundingsFinding.Unclear, null, false, null);
         var others = found.Where(process => process.Key != Environment.ProcessId).Select(process => process.Value)
             .ToLookup(name => name.Equals(BridgeProcess, StringComparison.OrdinalIgnoreCase));
         bool bridge = others[true].Any();
-        int waveLabCount = others[false].Count(name => name.StartsWith(WaveLabPrefix, StringComparison.OrdinalIgnoreCase));
+        var candidates = others[false].Where(name => name.StartsWith(WaveLabPrefix, StringComparison.OrdinalIgnoreCase)
+            && (!afterActivation || !name.Equals("WaveLab Startup", StringComparison.OrdinalIgnoreCase))).ToArray();
+        int waveLabCount = candidates.Length;
         var finding = (waveLabCount > 0, bridge) switch
         {
             (true, true) => SurroundingsFinding.WaveLabAndBridge,
@@ -54,6 +56,7 @@ public sealed class SurroundingsCheck(Func<IReadOnlyDictionary<int, string>> rea
             (false, true) => SurroundingsFinding.OtherBridge,
             _ => SurroundingsFinding.Clear,
         };
-        return (finding, waveLabCount);
+        bool foreignVersion = afterActivation && candidates.Any(name => !name.Equals("WaveLab13", StringComparison.OrdinalIgnoreCase));
+        return (finding, waveLabCount, foreignVersion, null);
     }
 }

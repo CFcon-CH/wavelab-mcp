@@ -122,6 +122,24 @@ public sealed class MainWindowTests
     });
 
     [Fact]
+    public Task ARunningCheckIsAnnouncedAndCannotBeStartedTwice() => HeadlessApp.RunAsync(() =>
+    {
+        var pending = new TaskCompletionSource();
+        (host.CheckRequest, host.Check) = (pending.Task, BlockCheck.WaveLabRunning);
+        var window = Open(FakeBridgeHost.CreateUnresolved());
+
+        HeadlessApp.Click(window, AppTexts.CheckBlock);
+
+        Assert.Contains(AppTexts.CheckingBlock, HeadlessApp.TextsOf(window));
+        Assert.False(HeadlessApp.ButtonOf(window, AppTexts.CheckBlock).IsEnabled);
+        pending.SetResult();
+        Dispatcher.UIThread.RunJobs();
+        Assert.Contains(AppTexts.Describe(BlockCheck.WaveLabRunning), HeadlessApp.TextsOf(window));
+        Assert.True(HeadlessApp.ButtonOf(window, AppTexts.CheckBlock).IsEnabled);
+        Assert.Equal(1, host.Checks);
+    });
+
+    [Fact]
     public Task ReadingIsOfferedOnlyIfTheHostOffersIt() => HeadlessApp.RunAsync(() =>
     {
         var window = Open(FakeBridgeHost.Create());

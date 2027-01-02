@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using WaveLab.Mcp.Contracts.Messages;
 using WaveLab.Mcp.Windows.ComHost;
 using WaveLab.Mcp.Windows.Profile;
 
@@ -167,8 +169,22 @@ internal sealed class ProbeRun(ProbeSystem system, Version approvedVersion, Prob
         var target = process.Identity;
         var evidence = new ProcessEvidence(process.ExpectedPath,
             _ => new(target.Pid, target.StartedUtc!.Value, process.ExpectedPath), _ => hint, system.DirectPidLimit);
-        using var proof = evidence.Capture(session.Proxy, system.ProveCallbackPid);
-        return proof is not null;
+        WindowsWaveLabProcess? held = null;
+        try
+        {
+            evidence.CaptureAttempt(session.Proxy, ref held, ProcessEvidence.LegacyCallback(system.ProveCallbackPid));
+            return true;
+        }
+        catch (StartProofException error)
+        {
+            if (error.Failure.HResult is { } hr && ProcessEvidence.IsBusy(hr))
+                Marshal.ThrowExceptionForHR(hr, new IntPtr(-1));
+            return false;
+        }
+        finally
+        {
+            held?.Dispose();
+        }
     }
 
     private ProbeReport Observe(ProbeReport report, ProcessLease process)

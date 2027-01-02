@@ -32,6 +32,9 @@ internal sealed class HostFixture : IHostPlatform, IDispatchPermission, IActivat
     public int Listeners { get; private set; }
     public ErrorCode? CapabilityError { get; set; }
     public bool ProcessesAbsent { get; set; }
+
+    /// <summary>Exceptions from <see cref="ProcessesAbsent"/>.</summary>
+    public HashSet<int> UsedNumbers { get; } = [];
     public bool ActivationsEnded { get; set; }
     public bool RenameFails { get; set; }
     public Action? BeforeFlush { get; set; }
@@ -70,13 +73,13 @@ internal sealed class HostFixture : IHostPlatform, IDispatchPermission, IActivat
     }
 
     /// <summary>Leaves what a bridge leaves that ended during an order with a known WaveLab process.</summary>
-    public async Task LeaveOpenOrderAsync()
+    public async Task LeaveOpenOrderAsync(EffectClass effect = EffectClass.HelperDocument)
     {
         await SetUpAsync();
         using var ownership = Own();
         using var journal = new SessionJournal(ownership, Folders, this, Clock, new ProcessIdentity(4710, Clock.GetUtcNow()));
         var request = Guid.NewGuid();
-        Assert.Null(journal.RecordIntent(new JournalEntry(request, Guid.NewGuid(), 1, EffectClass.HelperDocument, Clock.GetUtcNow(), default, null)));
+        Assert.Null(journal.RecordIntent(new JournalEntry(request, Guid.NewGuid(), 1, effect, Clock.GetUtcNow(), default, null)));
         Assert.Null(journal.RecordProcess(request, new ProcessIdentity(4712, Clock.GetUtcNow())));
     }
 
@@ -141,7 +144,7 @@ internal sealed class HostFixture : IHostPlatform, IDispatchPermission, IActivat
 
     public bool IsAbsent(string path) => !File.Exists(path);
 
-    public bool ProvesProcessAbsent(int processId) => ProcessesAbsent;
+    public bool ProvesProcessAbsent(int processId) => ProcessesAbsent && !UsedNumbers.Contains(processId);
 
     public void Dispose()
     {

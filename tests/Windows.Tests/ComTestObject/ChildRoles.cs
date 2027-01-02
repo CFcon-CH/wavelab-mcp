@@ -13,6 +13,7 @@ internal static class ChildRoles
     {
         [Server, var id, var mode] => StartServerApartment(Guid.Parse(id), Enum.Parse<ProbeMode>(mode)),
         [Server, var id, var mode, "--visible"] => RunServer(Guid.Parse(id), Enum.Parse<ProbeMode>(mode), showWindow: true),
+        ["--r3-idle-probe"] => WaitForInput(),
         _ => 64,
     };
 
@@ -30,10 +31,24 @@ internal static class ChildRoles
 
     public static Process StartServer(Guid clsid, ProbeMode mode, string? appHost = null, bool showWindow = false)
     {
-        string dotnet = Path.GetFullPath("../../../dotnet.exe", RuntimeEnvironment.GetRuntimeDirectory());
         string[] role = [Server, clsid.ToString("D"), mode.ToString()];
         if (showWindow)
             role = [.. role, "--visible"];
+        return StartChild(role, appHost);
+    }
+
+    internal static Process StartIdle() => StartChild(["--r3-idle-probe"], null);
+
+    private static int WaitForInput()
+    {
+        Say("idle-ready");
+        Console.In.ReadLine();
+        return 0;
+    }
+
+    private static Process StartChild(string[] role, string? appHost)
+    {
+        string dotnet = Path.GetFullPath("../../../dotnet.exe", RuntimeEnvironment.GetRuntimeDirectory());
         return Process.Start(new ProcessStartInfo(appHost ?? dotnet, appHost is null ? [typeof(ChildRoles).Assembly.Location, .. role] : role)
         {
             RedirectStandardOutput = true,

@@ -70,7 +70,7 @@ internal sealed record WindowContent(StateText State, string Connections, string
             [.. snapshot.Queue.Detached.Select(done => RowOf(done, clock))],
             snapshot.LastFailure is { } failure ? ErrorOf(failure.Code, clock.Format(failure.At)) : null,
             open is null ? null : new ContentRow("Unklar", AppTexts.Describe(open.Effect), clock.Format(open.IntentAt)),
-            open is null ? null : ErrorOf(open.Error ?? ErrorCode.OutcomeUnknown, ""),
+            open is null ? null : OpenErrorOf(open.Error ?? ErrorCode.OutcomeUnknown, snapshot.OpenFinding),
             snapshot.Listening,
             snapshot.OffersReading,
             snapshot.WaveLabOpening);
@@ -125,6 +125,13 @@ internal sealed record WindowContent(StateText State, string Connections, string
     {
         var entry = ErrorCatalog.Get(code);
         return new ContentError(time, entry.Answer, entry.WireName);
+    }
+
+    /// <summary>The outcome stays unknown. The finding says what the check of the order has seen.</summary>
+    private static ContentError OpenErrorOf(ErrorCode outcome, ErrorCode? finding)
+    {
+        var error = ErrorOf(outcome, "");
+        return finding is { } code && code != outcome ? error with { Code = $"{error.Code}, Befund: {ErrorCatalog.Get(code).WireName}" } : error;
     }
 
     /// <summary>A changed system time must not show a negative duration.</summary>

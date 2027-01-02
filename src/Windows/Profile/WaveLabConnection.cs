@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using WaveLab.Mcp.Contracts.Deadlines;
+using WaveLab.Mcp.Contracts.Messages;
 using WaveLab.Mcp.Contracts.Ports;
 using WaveLab.Mcp.Windows.ComHost;
 
@@ -33,9 +34,9 @@ internal sealed class WaveLabConnection
     }
 
     internal ConnectionProfile Profile { get; }
-    internal Func<(IWaveLabHost Host, Func<VerifiedWaveLab?> Verify)>? Factory { get; }
+    internal Func<(IWaveLabHost Host, Func<VerifiedWaveLab?> Verify, Func<StartProofFailure?> ReadFailure)>? Factory { get; }
 
-    private static (IWaveLabHost Host, Func<VerifiedWaveLab?> Verify) Bind(RegisteredContract contract,
+    private static (IWaveLabHost Host, Func<VerifiedWaveLab?> Verify, Func<StartProofFailure?> ReadFailure) Bind(RegisteredContract contract,
         ApprovedBuild approved, TimeProvider clock, Func<RegisteredContract, DispatchComSession> open)
     {
         DispatchComSession? session = null;
@@ -46,6 +47,6 @@ internal sealed class WaveLabConnection
             Volatile.Write(ref session, opened);
             return opened;
         }, clock, DeadlineTable.Get(DeadlineKind.TotalStart).Limit);
-        return (host, profile.VerifyInstance);
+        return (host, profile.VerifyInstance, () => null);
     }
 }

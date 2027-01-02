@@ -8,7 +8,7 @@ internal sealed partial class WaveLabLifetime
 {
     private static readonly TimeSpan ReleaseLimit = DeadlineTable.Get(DeadlineKind.Verification).Limit;
 
-    /// <summary>Only a retained exit proof permits retiring an activated binding for a new attempt.</summary>
+    /// <summary>Only a retained exit proof or an established absence permits retiring an activated binding.</summary>
     public void RetireExited(bool unsettled)
     {
         if (retiring || cleanupFailed || binding is not { Exited: true } old)
@@ -56,9 +56,9 @@ internal sealed partial class WaveLabLifetime
             {
                 try
                 {
-                    var (host, verify) = factory();
+                    var created = factory();
                     lock (Gate)
-                        return binding = new WaveLabBinding(host, verify);
+                        return binding = new WaveLabBinding(created.Host, created.Verify, created.ReadFailure);
                 }
                 finally
                 {

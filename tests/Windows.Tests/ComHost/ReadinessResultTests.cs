@@ -96,7 +96,7 @@ public sealed class ReadinessResultTests
             poll.Advance(Interval);
         }
 
-        public void ExpireStart() => deadline.Advance(DeadlineTable.Get(DeadlineKind.TotalStart).Limit - Interval);
+        public void ExpireStart() => deadline.Advance(DeadlineTable.Get(DeadlineKind.TotalStart).Limit - deadline.GetElapsedTime(0));
         public Task<bool> NextPollAsync() => scheduled.Reader.ReadAsync().AsTask().WaitAsync(Watchdog);
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)

@@ -31,8 +31,10 @@ public sealed partial class ConnectionTests
             1, "connect", EffectClass.None, JsonSerializer.SerializeToElement(new { allow_start = true }))));
     }
 
-    [Fact]
-    public async Task ReopenAfterProvenExitCreatesANewStaWithProofOfItsOwnComChild()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StartWithStartupHelperReportsProofFailureOrAllowsReopenAfterExit(bool failProof)
     {
         Guid clsid = Guid.NewGuid();
         string assembly = typeof(ChildRoles).Assembly.Location;
@@ -51,13 +53,17 @@ public sealed partial class ConnectionTests
             var connection = new WaveLabConnection(contract, approved, TimeProvider.System, registered =>
             {
                 // Only the activation request starts this disposable server, never the host factory.
-                var child = ChildRoles.StartServer(clsid, children.Count == 0 ? ProbeMode.DelayedReady : ProbeMode.Normal, image);
+                var child = ChildRoles.StartServer(clsid, children.Count == 0 && !failProof ? ProbeMode.DelayedReady : ProbeMode.Normal, image);
                 children.Add(child);
                 Assert.StartsWith("server-init=0x0000000", LineAsync(child, CancellationToken.None).WaitAsync(Watchdog).GetAwaiter().GetResult());
                 Assert.Equal("register=0x00000000", LineAsync(child, CancellationToken.None).WaitAsync(Watchdog).GetAwaiter().GetResult());
-                return DispatchComSession.Open(registered);
+                if (!failProof)
+                    return DispatchComSession.Open(registered);
+                int samples = 0;
+                return DispatchComSession.Open(registered, ProcessEvidence.Sample,
+                    _ => ++samples == 1 ? child.Id : child.Id + 1, DispatchNative.CheckCallbackPid, directPidLimit: int.MaxValue);
             });
-            var factory = Assert.IsType<Func<(IWaveLabHost Host, Func<VerifiedWaveLab?> Verify)>>(connection.Factory);
+            var factory = Assert.IsType<Func<(IWaveLabHost Host, Func<VerifiedWaveLab?> Verify, Func<StartProofFailure?> ReadFailure)>>(connection.Factory);
             var platform = HostPlatforms.Detect();
             var folders = new SessionFolders(root, SessionFolders.PilotVersion);
             using (var setup = new SessionOwnership(platform, folders))
@@ -73,24 +79,36 @@ public sealed partial class ConnectionTests
                     await Task.Delay(Timeout.InfiniteTimeSpan, stop).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
                     return null;
                 },
-                ReadProcesses = () => new Dictionary<int, string> { [Environment.ProcessId] = SurroundingsCheck.BridgeProcess },
+                ReadProcesses = () => CensusWithStartupHelper(children.LastOrDefault()),
             };
             parts = ConnectionTools.RegisterLifecycle(parts, connection.Profile.Block, () =>
             {
                 var binding = factory();
                 hosts.Add(binding.Host);
-                Assert.Null(binding.Verify());
+                Assert.Null(binding.ReadFailure());
+                if (!failProof)
+                    Assert.Equal(new(StartProofStep.Version, StartProofStatus.Unavailable),
+                        Assert.Throws<StartProofException>(() => binding.Verify()).Failure);
                 Assert.All(children, child => Assert.True(child.HasExited));
                 return (binding.Host, () =>
                 {
                     var proof = binding.Verify();
                     proofs.Add(proof);
                     return proof;
-                });
+                }, binding.ReadFailure);
             });
             bridge = new BridgeHost(parts);
             Assert.Empty(hosts);
             Assert.Empty(children);
+            if (failProof)
+            {
+                await AssertFailedProofAsync(bridge, parts);
+                var child = Assert.Single(children);
+                Assert.Equal("factory-entered", await LineAsync(child, CancellationToken.None).WaitAsync(Watchdog));
+                Assert.Equal($"ready-called={child.Id}", await LineAsync(child, CancellationToken.None).WaitAsync(Watchdog));
+                Assert.Empty(proofs);
+                return;
+            }
             for (int start = 0; start < 2; start++)
             {
                 await bridge.OpenWaveLabAsync().WaitAsync(Watchdog);
@@ -139,5 +157,30 @@ public sealed partial class ConnectionTests
                 Directory.Delete(root, recursive: true);
             }
         }
+    }
+
+    private static Dictionary<int, string> CensusWithStartupHelper(Process? child)
+    {
+        var processes = new Dictionary<int, string> { [Environment.ProcessId] = SurroundingsCheck.BridgeProcess };
+        if (child is not null && !child.HasExited)
+        {
+            processes.Add(child.Id, "WaveLab13");
+            // Inject only the helper's census entry. Activation and both COM proof passes use the real fixture.
+            processes.Add(int.MaxValue, "WaveLab Startup");
+        }
+        return processes;
+    }
+
+    private static async Task AssertFailedProofAsync(BridgeHost bridge, HostParts parts)
+    {
+        var opening = bridge.OpenWaveLabAsync();
+        using var limit = new CancellationTokenSource(Watchdog);
+        StartProofFinding? finding;
+        while ((finding = parts.ReadReadiness!()?.StartProof) is null)
+            await Task.Delay(10, limit.Token);
+        Assert.Equal(new(StartProofStep.Ipid, StartProofStatus.Conflict), finding.Failure);
+        Assert.Equal(1, finding.Attempt);
+        await opening.WaitAsync(limit.Token);
+        Assert.Equal(ErrorCode.VerificationFailed, bridge.Read().OpenFinding);
     }
 }

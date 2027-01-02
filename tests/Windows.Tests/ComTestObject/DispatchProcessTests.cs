@@ -3,12 +3,10 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using WaveLab.Mcp.Bridge.Composition;
-using WaveLab.Mcp.Contracts.Deadlines;
 using WaveLab.Mcp.Contracts.Errors;
 using WaveLab.Mcp.Contracts.Messages;
 using WaveLab.Mcp.Contracts.Ports;
 using WaveLab.Mcp.Contracts.States;
-using WaveLab.Mcp.Session.Ownership;
 using WaveLab.Mcp.Windows.ComHost;
 using WaveLab.Mcp.Windows.Profile;
 using WaveLab.Mcp.Windows.Tests.ComHost;
@@ -21,32 +19,37 @@ public sealed partial class DispatchProcessTests
 
     [Theory]
     [InlineData("matching", null)]
-    [InlineData("absent", ErrorCode.VerificationFailed)]
+    [InlineData("absent", ErrorCode.OutcomeUnknown)]
     [InlineData("ambiguous", ErrorCode.VerificationFailed)]
     [InlineData("wrong-path", ErrorCode.VerificationFailed)]
     [InlineData("foreign", ErrorCode.VerificationFailed)]
     [InlineData("exited", ErrorCode.VerificationFailed)]
     [InlineData("replacement", ErrorCode.VerificationFailed)]
     [InlineData("reused-pid", ErrorCode.VerificationFailed)]
-    [InlineData("zero-pid", ErrorCode.VerificationFailed)]
-    [InlineData("large-pid", ErrorCode.VerificationFailed)]
+    [InlineData("zero-pid", ErrorCode.OutcomeUnknown)]
+    [InlineData("zero-hint", ErrorCode.OutcomeUnknown)]
+    [InlineData("large-pid", ErrorCode.OutcomeUnknown)]
+    [InlineData("wrong-then-correct", ErrorCode.VerificationFailed)]
+    [InlineData("wrong-version", ErrorCode.VerificationFailed)]
     [InlineData("low-with-point", null)]
     [InlineData("high", null)]
     [InlineData("high-sta", null)]
     [InlineData("high-missing-hint", ErrorCode.VerificationFailed)]
-    [InlineData("high-no-container", ErrorCode.VerificationFailed)]
-    [InlineData("high-missing-point", ErrorCode.VerificationFailed)]
+    [InlineData("high-no-container", ErrorCode.OutcomeUnknown)]
+    [InlineData("high-missing-point", ErrorCode.OutcomeUnknown)]
     [InlineData("high-foreign", ErrorCode.VerificationFailed)]
-    [InlineData("high-silent", ErrorCode.VerificationFailed)]
-    [InlineData("high-success", ErrorCode.VerificationFailed)]
+    [InlineData("high-silent", ErrorCode.OutcomeUnknown)]
+    [InlineData("high-success", ErrorCode.OutcomeUnknown)]
     [InlineData("high-replaced", ErrorCode.VerificationFailed)]
-    [InlineData("before-denied", ErrorCode.VerificationFailed)]
-    [InlineData("after-denied", ErrorCode.VerificationFailed)]
-    [InlineData("marshal-denied", ErrorCode.VerificationFailed)]
-    [InlineData("short-objref", ErrorCode.VerificationFailed)]
-    [InlineData("wrong-signature", ErrorCode.VerificationFailed)]
-    [InlineData("wrong-kind", ErrorCode.VerificationFailed)]
-    [InlineData("wrong-iid", ErrorCode.VerificationFailed)]
+    [InlineData("before-denied", ErrorCode.OutcomeUnknown)]
+    [InlineData("sample-com", ErrorCode.OutcomeUnknown)]
+    [InlineData("after-denied", ErrorCode.OutcomeUnknown)]
+    [InlineData("marshal-denied", ErrorCode.OutcomeUnknown)]
+    [InlineData("short-objref", ErrorCode.OutcomeUnknown)]
+    [InlineData("wrong-signature", ErrorCode.OutcomeUnknown)]
+    [InlineData("wrong-kind", ErrorCode.OutcomeUnknown)]
+    [InlineData("wrong-iid", ErrorCode.OutcomeUnknown)]
+    [InlineData("false", ErrorCode.OutcomeUnknown)]
     [InlineData("integer", ErrorCode.OutcomeUnknown)]
     [InlineData("invoke-error", ErrorCode.OutcomeUnknown)]
     [InlineData("activate-denied", ErrorCode.AccessDenied)]
@@ -70,6 +73,7 @@ public sealed partial class DispatchProcessTests
             }
             ProbeMode mode = scenario switch
             {
+                "false" => ProbeMode.NotReady,
                 "integer" => ProbeMode.IntegerReady,
                 "invoke-error" => ProbeMode.InvokeDenied,
                 "activate-denied" => ProbeMode.Denied,
@@ -91,26 +95,31 @@ public sealed partial class DispatchProcessTests
                 _ => uniqueHost,
             };
             Version version = Assert.IsType<Version>(ProcessEvidence.ReadVersion(uniqueHost));
+            if (scenario == "wrong-version")
+                version = new Version(42, 2, 3, 4);
             var contract = new RegisteredContract(clsid, registered, version, Guid.NewGuid(), "1.0", "fixture.tlb", "fixture");
             var approved = new ApprovedBuild(clsid, version, contract.TypeLibraryId, contract.TypeLibraryVersion, contract.TypeLibraryHash);
             DispatchComSession? session = null;
             int snapshots = 0;
             int probes = 0;
-            var connectionClock = new ManualTimeProvider();
+            var connectionClock = new ReadinessResultTests.PollingClock();
             ProcessStamp? Sample(string path)
             {
                 int attempt = ++snapshots;
-                if (scenario == "false")
-                    connectionClock.Advance(DeadlineTable.Get(DeadlineKind.TotalStart).Limit);
                 if (scenario == "before-denied" && attempt == 1 || scenario == "after-denied" && attempt == 2)
                     throw new Win32Exception(5);
+                if (scenario == "sample-com")
+                    throw new COMException("Fixture sample unavailable.", PlatformErrors.AccessDenied);
                 if (scenario == "exited" && attempt == 2)
+                {
                     End(responder);
+                    throw new Win32Exception(5);
+                }
                 var stamp = ProcessEvidence.Sample(path);
                 if (scenario == "zero-pid")
                     return stamp! with { Id = 0 };
                 if (scenario == "large-pid")
-                    return stamp! with { Id = stamp!.Id + 65536 };
+                    return stamp! with { Id = int.MaxValue };
                 if ((scenario is "reused-pid" or "high-replaced") && attempt == 2)
                     return stamp! with { Started = stamp!.Started.AddTicks(1) };
                 if (scenario == "replacement" && attempt == 2)
@@ -124,16 +133,18 @@ public sealed partial class DispatchProcessTests
                 "marshal-denied" => throw new COMException("Fixture denied marshaling.", PlatformErrors.AccessDenied),
                 "short-objref" or "wrong-signature" or "wrong-kind" or "wrong-iid" => MalformedProxyPid(scenario, responder.Id),
                 "replacement" when snapshots == 2 => 1,
-                "large-pid" or "high-missing-hint" => ushort.MaxValue - 1,
+                "high-missing-hint" => ushort.MaxValue - 1,
+                "zero-hint" => 0,
+                "wrong-then-correct" => snapshots == 1 ? Environment.ProcessId : responder.Id,
                 "low-with-point" => responder.Id,
                 _ when high => ushort.MaxValue,
                 _ => DispatchNative.ProxyPid(proxy),
             };
-            bool Probe(nint proxy, int pid)
+            StartProofFailure? Probe(nint proxy, int pid)
             {
                 Assert.Equal(responder.Id, pid);
                 probes++;
-                return DispatchNative.ProveCallbackPid(proxy, scenario == "high-foreign" ? Environment.ProcessId : responder.Id);
+                return DispatchNative.CheckCallbackPid(proxy, scenario == "high-foreign" ? Environment.ProcessId : responder.Id);
             }
             host = new StaComHost(() => session = scenario switch
             {
@@ -145,15 +156,20 @@ public sealed partial class DispatchProcessTests
             Assert.Null(profile.VerifyProcess());
             var parts = HostParts.ForThisComputer() with { Clock = connectionClock };
             using var ownership = parts.Ownership;
-            parts = ConnectionTools.Register(parts, profile.Block, host, profile.VerifyProcess);
+            parts = ConnectionTools.Register(parts, profile.Block, host, profile.VerifyProcess, () => session?.ProofFailure);
             var capability = Assert.IsType<ICapability>(parts.Capabilities.Find("connect"), exactMatch: false);
             var order = new Order(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 1, "connect", EffectClass.None,
                 JsonSerializer.SerializeToElement(new { allow_start = false }));
             Assert.Equal(ErrorCode.StartForbidden, parts.Permission.Check(order));
             Assert.Null(session);
 
-            var result = await capability.ExecuteAsync(order with { Arguments = JsonSerializer.SerializeToElement(new { allow_start = true }) })
-                .WaitAsync(Watchdog);
+            var start = capability.ExecuteAsync(order with { Arguments = JsonSerializer.SerializeToElement(new { allow_start = true }) });
+            if (error == ErrorCode.OutcomeUnknown && scenario is not ("invoke-error" or "integer"))
+            {
+                await ExpectProofPollAsync(connectionClock, start);
+                connectionClock.ExpireStart();
+            }
+            var result = await start.WaitAsync(Watchdog);
             Assert.Equal("factory-entered", await ReadAsync(responder));
             bool queried = scenario is "high" or "high-sta" or "high-foreign" or "high-success" or "high-replaced";
             string query = $"server-pid={responder.Id} qi=0x80004002";
@@ -165,12 +181,24 @@ public sealed partial class DispatchProcessTests
                 Assert.Equal("advise-without-query", await ReadAsync(responder));
             if (scenario == "high-missing-point")
                 Assert.Equal("missing-point", await ReadAsync(responder));
-            if (mode is not (ProbeMode.Denied or ProbeMode.IntegerReady))
+            if (mode is not (ProbeMode.Denied or ProbeMode.IntegerReady) && scenario is not
+                ("ambiguous" or "wrong-path" or "foreign" or "high-missing-hint" or "high-foreign" or "wrong-then-correct"))
                 Assert.Equal($"ready-called={responder.Id}", await ReadAsync(responder));
             if (scenario is "high" or "high-sta")
                 Assert.Equal(query, await ReadAsync(responder));
             Assert.Equal(scenario is "high" or "high-sta" ? 2 : high && scenario != "high-missing-hint" ? 1 : 0, probes);
             var finding = Assert.IsType<ReadinessFinding>(parts.ReadReadiness!());
+            if (scenario == "wrong-then-correct")
+            {
+                Assert.Equal(1, snapshots);
+                Assert.Equal(new StartProofFailure(StartProofStep.Ipid, StartProofStatus.Conflict), finding.StartProof?.Failure);
+            }
+            if (scenario == "exited")
+                Assert.Equal(new StartProofFailure(StartProofStep.ProcessHandle, StartProofStatus.Exited, PlatformErrors.AccessDenied), finding.StartProof?.Failure);
+            if (scenario == "high-silent")
+                Assert.Equal(new StartProofFailure(StartProofStep.Callback, StartProofStatus.Unavailable, unchecked((int)0x80040202)), finding.StartProof?.Failure);
+            if (scenario is "before-denied" or "sample-com")
+                Assert.Equal(new StartProofFailure(StartProofStep.Sample, StartProofStatus.Unavailable, PlatformErrors.AccessDenied), finding.StartProof?.Failure);
             Assert.Equal(error is null ? SessionState.Ready : SessionState.ReconciliationRequired, finding.State);
             Assert.Equal(error is null ? version : null, profile.VerifyProcess());
             Assert.Equal(error is null ? version : null, finding.WaveLabVersion);
