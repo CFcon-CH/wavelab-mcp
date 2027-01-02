@@ -58,7 +58,7 @@ public sealed class ReadinessResultTests
             verifies++;
             return new Version(1, 2);
         });
-        var connect = Assert.IsAssignableFrom<ICapability>(parts.Capabilities.Find("connect"));
+        var connect = Assert.IsType<ICapability>(parts.Capabilities.Find("connect"), exactMatch: false);
         var order = new Order(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 1, "connect", EffectClass.None,
             JsonSerializer.SerializeToElement(new { allow_start = true }));
         var attempt = connect.ExecuteAsync(order);
@@ -97,7 +97,7 @@ public sealed class ReadinessResultTests
         }
 
         public void ExpireStart() => deadline.Advance(DeadlineTable.Get(DeadlineKind.TotalStart).Limit - Interval);
-        public Task NextPollAsync() => scheduled.Reader.ReadAsync().AsTask().WaitAsync(Watchdog);
+        public Task<bool> NextPollAsync() => scheduled.Reader.ReadAsync().AsTask().WaitAsync(Watchdog);
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
