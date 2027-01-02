@@ -39,6 +39,21 @@ public sealed record ReadinessFinding(SessionState State, DateTimeOffset Observe
     /// <summary>Reason for a refusal before activation, not a block. Cleared by the next admitted attempt.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ErrorCode? RefusalReason { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StartProofFinding? StartProof { get; init; }
+}
+
+public enum StartProofStep { Census, Sample, ProcessHandle, Ipid, Callback, SecondSample, Version, Attach }
+public enum StartProofStatus { Unavailable, Conflict, Exited }
+
+public sealed record StartProofFailure(StartProofStep Step, StartProofStatus Status, int? HResult = null);
+public sealed record StartProofFinding(StartProofFailure Failure, int Attempt, long ElapsedMs);
+
+/// <summary>Carries a bounded observation through the existing verifier port, never through COM or the journal.</summary>
+public sealed class StartProofException(StartProofFailure failure) : Exception("WaveLab process proof failed.")
+{
+    public StartProofFailure Failure { get; } = failure;
 }
 
 /// <param name="SessionBlock">Null: the session is not blocked.</param>

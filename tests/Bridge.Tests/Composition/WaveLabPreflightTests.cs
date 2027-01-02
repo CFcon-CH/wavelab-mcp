@@ -1,6 +1,7 @@
 using WaveLab.Mcp.Bridge.Composition;
 using WaveLab.Mcp.Contracts.Deadlines;
 using WaveLab.Mcp.Contracts.Errors;
+using WaveLab.Mcp.Contracts.Messages;
 using WaveLab.Mcp.Contracts.Ports;
 using WaveLab.Mcp.Session.Ownership;
 
@@ -24,9 +25,16 @@ public sealed class WaveLabPreflightTests
     public async Task NativeReadinessWithoutProcessProofCannotSettle()
     {
         var instance = new LifetimeHost { ReadProof = () => null };
-        await using var test = await LifetimeFixture.StartAsync([instance]);
-        await test.Bridge.OpenWaveLabAsync();
-        Assert.Equal(1, instance.Verifies);
+        var clock = new WaveLabReadinessTests.PollClock();
+        await using var test = await LifetimeFixture.StartAsync([instance], clock: clock);
+        Task start = test.Bridge.OpenWaveLabAsync();
+        await clock.PollScheduled.Task.WaitAsync(HostFixture.Limit);
+        clock.Advance(TimeSpan.FromMilliseconds(250));
+        await clock.SecondPollScheduled.Task.WaitAsync(HostFixture.Limit);
+        clock.ExpireStart();
+        await start.WaitAsync(HostFixture.Limit);
+        Assert.Equal(1, instance.Activations);
+        Assert.Equal(2, instance.Verifies);
         Assert.Equal(ErrorCode.OutcomeUnknown, Assert.Single(test.Bridge.Read().Open).Error);
     }
 

@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
+using WaveLab.Mcp.Contracts.Messages;
 using WaveLab.Mcp.Contracts.Ports;
 using WaveLab.Mcp.Windows.ComHost;
 using WaveLab.Mcp.Windows.Profile;
@@ -30,11 +32,13 @@ public sealed class VerifiedProcessTests
             {
                 var profile = Profile(contract, () => session?.Reached);
                 Assert.Null(profile.VerifyInstance());
+                Assert.Equal(new StartProofFailure(StartProofStep.Version, StartProofStatus.Unavailable),
+                    Assert.Throws<StartProofException>(() => profile.VerifyStartInstance()).Failure);
                 Assert.True((await host.ActivateAsync().WaitAsync(Watchdog)).Value);
                 Assert.True((await host.CheckReadyAsync().WaitAsync(Watchdog)).Value);
                 Assert.Equal("factory-entered", await ReadAsync(child));
                 Assert.Equal($"ready-called={child.Id}", await ReadAsync(child));
-                var proof = Assert.IsType<VerifiedWaveLab>(profile.VerifyInstance());
+                var proof = Assert.IsType<VerifiedWaveLab>(profile.VerifyStartInstance());
                 using var lease = proof.Process;
                 Assert.Equal(contract.FileVersion, proof.Version);
                 Assert.Equal(running, proof.Process.Read());
@@ -44,7 +48,8 @@ public sealed class VerifiedProcessTests
                 Assert.False(pinned.Matches(stamp with { Id = Environment.ProcessId }));
                 Assert.False(pinned.Matches(stamp with { Path = image + ".different" }));
                 var noVersion = new ProcessEvidence(image, _ => stamp, _ => child.Id, int.MaxValue, _ => null);
-                Assert.Null(noVersion.Confirm(0, pinned, (_, _) => false));
+                Assert.Equal(new StartProofFailure(StartProofStep.Version, StartProofStatus.Unavailable),
+                    Assert.Throws<StartProofException>(() => noVersion.ConfirmAttempt(0, pinned, (_, _) => null)).Failure);
 
                 host.Dispose();
                 await host.Completion.WaitAsync(Watchdog);
@@ -63,7 +68,8 @@ public sealed class VerifiedProcessTests
                         signalledDuringVersion = SpinWait.SpinUntil(() => proof.Process.Read() == WaveLabProcessState.Exited, Watchdog);
                         return contract.FileVersion;
                     });
-                    Assert.Null(exitsDuringVersion.Confirm(0, pinned, (_, _) => false));
+                    Assert.Equal(new StartProofFailure(StartProofStep.ProcessHandle, StartProofStatus.Exited),
+                        Assert.Throws<StartProofException>(() => exitsDuringVersion.ConfirmAttempt(0, pinned, (_, _) => null)).Failure);
                     Assert.True(signalledDuringVersion);
                     Assert.Equal(WaveLabProcessState.Exited, proof.Process.Read());
                     Assert.False(other.HasExited);
@@ -105,9 +111,10 @@ public sealed class VerifiedProcessTests
             try
             {
                 Assert.True((await host.ActivateAsync().WaitAsync(Watchdog)).Value);
-                Assert.True((await host.CheckReadyAsync().WaitAsync(Watchdog)).Value);
+                Assert.Equal(!changeBefore, (await host.CheckReadyAsync().WaitAsync(Watchdog)).Value);
                 Assert.Equal("factory-entered", await ReadAsync(child));
-                Assert.Equal($"ready-called={child.Id}", await ReadAsync(child));
+                if (!changeBefore)
+                    Assert.Equal($"ready-called={child.Id}", await ReadAsync(child));
                 var profile = Profile(contract, () => session?.Reached);
                 Assert.Equal(changeBefore ? 1 : 2, samples);
                 Assert.Null(profile.VerifyInstance());
@@ -128,35 +135,76 @@ public sealed class VerifiedProcessTests
         using var process = new WindowsWaveLabProcess(new SafeProcessHandle(0, ownsHandle: false), Environment.ProcessId);
         Assert.Equal(WaveLabProcessState.Unknown, process.Read());
         Assert.Null(process.Duplicate());
-        Assert.False(process.Matches(new ProcessStamp(Environment.ProcessId, DateTime.UtcNow, "fixture.exe")));
+        var contract = TransferContract();
+        var profile = Profile(contract, () => new ProcessImage(contract.ExecutablePath, contract.FileVersion) { Process = process });
+        Assert.Equal(new StartProofFailure(StartProofStep.Attach, StartProofStatus.Unavailable, unchecked((int)0x80070006)),
+            Assert.Throws<StartProofException>(() => profile.VerifyStartInstance()).Failure);
+        var stamp = new ProcessStamp(Environment.ProcessId, DateTime.UtcNow, "fixture.exe");
+        Assert.False(process.Matches(stamp));
+        Assert.Equal(new StartProofFailure(StartProofStep.ProcessHandle, StartProofStatus.Unavailable, unchecked((int)0x80070006)),
+            process.CheckIdentity(stamp));
         Assert.Equal(WaveLabProcessState.WindowUnknown, ProcessNative.ReadWindowState(int.MaxValue));
     }
 
-    [Fact]
-    public void FailedCreationTimeReadCannotConfirmIdentity()
+    [Theory]
+    [InlineData("pid")]
+    [InlineData("creation")]
+    [InlineData("image")]
+    public void FailedHandleReadCannotConfirmProcessIdentity(string step)
     {
         using var handle = new SafeProcessHandle(0, ownsHandle: false);
         var stamp = new ProcessStamp(81, DateTime.UtcNow, "fixture.exe");
-        static int Missing(SafeProcessHandle _, out long created, out long exited, out long kernel, out long user)
+        uint ReadId(SafeProcessHandle _)
         {
-            created = exited = kernel = user = 0;
+            Marshal.SetLastPInvokeError(5);
+            return step == "pid" ? 0u : (uint)stamp.Id;
+        }
+        int ReadTimes(SafeProcessHandle _, out long created, out long exited, out long kernel, out long user)
+        {
+            Assert.NotEqual("pid", step);
+            created = stamp.Started.ToFileTimeUtc();
+            exited = kernel = user = 0;
+            Marshal.SetLastPInvokeError(5);
+            return step == "creation" ? 0 : 1;
+        }
+        int ReadPath(SafeProcessHandle _, uint flags, char[] path, ref uint length)
+        {
+            Assert.Equal("image", step);
+            Marshal.SetLastPInvokeError(5);
             return 0;
         }
-        static int UnexpectedPath(SafeProcessHandle _, uint flags, char[] path, ref uint length) =>
-            throw new InvalidOperationException("Path lookup must not follow a failed creation-time read.");
-        Assert.False(ProcessNative.Matches(handle, stamp, _ => 81, Missing, UnexpectedPath));
+        Assert.Equal(new StartProofFailure(StartProofStep.ProcessHandle, StartProofStatus.Unavailable, unchecked((int)0x80070005)),
+            ProcessNative.CheckIdentity(handle, stamp, ReadId, ReadTimes, ReadPath));
     }
 
     [Fact]
     public void VersionOnlyEvidenceRemainsCompatibleButDoesNotVerifyAnInstance()
     {
-        Version version = new(1, 2, 3);
-        var contract = new RegisteredContract(Guid.NewGuid(), "fixture.exe", version, Guid.NewGuid(), "1.0", "fixture.tlb", "fixture");
+        var contract = TransferContract();
+        var version = contract.FileVersion;
         var profile = Profile(contract, () => new ProcessImage(contract.ExecutablePath, version));
         Assert.Equal(version, profile.VerifyProcess());
         Assert.Null(profile.VerifyInstance());
+        Assert.Equal(new StartProofFailure(StartProofStep.Attach, StartProofStatus.Unavailable),
+            Assert.Throws<StartProofException>(() => profile.VerifyStartInstance()).Failure);
         Assert.Null(ConnectionProfile.Unqualified.VerifyInstance());
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CompletedProfileComparisonRejectsDifferentVersionOrPath(bool differentVersion)
+    {
+        var contract = TransferContract();
+        var image = differentVersion ? new ProcessImage(contract.ExecutablePath, new Version(1, 2, 4))
+            : new ProcessImage("other.exe", contract.FileVersion);
+        var profile = Profile(contract, () => image);
+        Assert.Equal(new StartProofFailure(StartProofStep.Version, StartProofStatus.Conflict),
+            Assert.Throws<StartProofException>(() => profile.VerifyStartInstance()).Failure);
+    }
+
+    private static RegisteredContract TransferContract() =>
+        new(Guid.NewGuid(), "fixture.exe", new Version(1, 2, 3), Guid.NewGuid(), "1.0", "fixture.tlb", "fixture");
 
     private static RegisteredContract Contract(Guid clsid, string image) =>
         new(clsid, image, Assert.IsType<Version>(ProcessEvidence.ReadVersion(image)), Guid.NewGuid(), "1.0", "fixture.tlb", "fixture");

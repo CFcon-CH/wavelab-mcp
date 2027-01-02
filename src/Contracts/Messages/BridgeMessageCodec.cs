@@ -26,6 +26,7 @@ public static class BridgeMessageCodec
         {
             new ExactNames<ErrorCode>(), new ExactNames<BlockScope>(), new ExactNames<SessionState>(), new ExactNames<CapabilityName>(),
             new ExactNames<ErrorReason>(), new ExactNames<SampleFormat>(), new ExactNames<MissingReason>(),
+            new ExactNames<StartProofStep>(), new ExactNames<StartProofStatus>(),
         },
     };
 
