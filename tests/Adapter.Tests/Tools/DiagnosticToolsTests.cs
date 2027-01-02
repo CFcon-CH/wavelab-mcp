@@ -77,16 +77,20 @@ public sealed class DiagnosticToolsTests
         AssertBlock(capabilities[2].GetProperty("block"), true, null, "Diese Funktion gibt es noch nicht.");
     }
 
-    [Fact]
-    public async Task DiagnosticsShowOnlyBoundedStartProofEvidence()
+    [Theory]
+    [InlineData("callback", SessionState.Connecting)]
+    [InlineData("activation", SessionState.ReconciliationRequired)]
+    [InlineData("readiness", SessionState.Ready)]
+    public async Task DiagnosticsShowOnlyBoundedStartProofEvidence(string step, SessionState state)
     {
+        Assert.True(Enum.TryParse<StartProofStep>(step, ignoreCase: true, out var proofStep));
         await using var bridge = new TestBridge
         {
             Answer = message => message is DiagnosticsRequest request ? TestBridge.Encode(new DiagnosticsReport(request.CorrelationId, null, [])
             {
-                Readiness = new(SessionState.Connecting, DateTimeOffset.UnixEpoch, null)
+                Readiness = new(state, DateTimeOffset.UnixEpoch, null)
                 {
-                    StartProof = new(new(StartProofStep.Callback, StartProofStatus.Unavailable, PlatformErrors.AccessDenied), 3, 500),
+                    StartProof = new(new(proofStep, StartProofStatus.Unavailable, PlatformErrors.AccessDenied), 3, 500),
                 },
             }) : TestBridge.AnswerWith(TestBridge.Status)(message),
         };
@@ -97,7 +101,7 @@ public sealed class DiagnosticToolsTests
         Assert.Equal(3, proof.GetProperty("attempt").GetInt32());
         Assert.Equal(500, proof.GetProperty("elapsed_ms").GetInt64());
         var failure = proof.GetProperty("failure");
-        Assert.Equal("callback", failure.GetProperty("step").GetString());
+        Assert.Equal(step, failure.GetProperty("step").GetString());
         Assert.Equal("unavailable", failure.GetProperty("status").GetString());
         Assert.Equal(PlatformErrors.AccessDenied, failure.GetProperty("h_result").GetInt32());
         Assert.Equal(3, failure.EnumerateObject().Count());
