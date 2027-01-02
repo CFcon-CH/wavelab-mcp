@@ -41,6 +41,8 @@ public sealed class StaComHostTests
 
     [Theory]
     [InlineData(PlatformErrors.AccessDenied, ErrorCode.AccessDenied)]
+    [InlineData(PlatformErrors.CallRejected, ErrorCode.OutcomeUnknown)]
+    [InlineData(PlatformErrors.RetryLater, ErrorCode.OutcomeUnknown)]
     [InlineData(PlatformErrors.Disconnected, ErrorCode.OutcomeUnknown)]
     [InlineData(unchecked((int)0x80004005), ErrorCode.OutcomeUnknown)]
     public async Task ReportsOriginalActivationFailureWithoutAnotherAttempt(int hr, ErrorCode expected)
