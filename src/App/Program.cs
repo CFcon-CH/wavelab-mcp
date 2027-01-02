@@ -50,7 +50,7 @@ internal static class Program
     internal static HostParts WithConnection(HostParts parts)
     {
         var profile = ConnectionProfile.Unqualified;
-        return ConnectionTools.Register(parts, profile.Block, null, profile.VerifyProcess);
+        return ConnectionTools.RegisterLifecycle(parts, profile.Block, factory: null);
     }
 
     /// <summary>The bridge runs exactly as long as the user interface, whatever ends it.</summary>

@@ -32,6 +32,8 @@ public sealed class WaveLabOpeningTests
         Assert.Equal(WaveLabOpening.Starting, test.Bridge.Read().WaveLabOpening);
         if (buttonFirst)
             Assert.Equal(ErrorCode.NotReady, HostFixture.CodeOf(await test.SendAsync(request)));
+        else
+            Assert.Equal("connecting", LifetimeFixture.State(await test.SendAsync(request)));
         var secondClick = test.Bridge.OpenWaveLabAsync();
         instance.ReleaseActivation();
         await Task.WhenAll(open, secondClick).WaitAsync(HostFixture.Limit);
@@ -50,6 +52,19 @@ public sealed class WaveLabOpeningTests
         await test.Bridge.OpenWaveLabAsync();
         Assert.Equal(ErrorCode.ProfileMismatch, HostFixture.CodeOf(await test.SendAsync(LifetimeFixture.Connect())));
         Assert.Equal(0, test.Factories);
+    }
+
+    [Fact]
+    public async Task ConnectChecksTheHandleAgainImmediatelyBeforeReturningReady()
+    {
+        var instance = new LifetimeHost();
+        await using var test = await LifetimeFixture.StartAsync([instance]);
+        await test.Bridge.OpenWaveLabAsync();
+        int samples = 0;
+        instance.Process.Sample = () => Interlocked.Increment(ref samples) == 1
+            ? WaveLabProcessState.Visible : WaveLabProcessState.Exited;
+        Assert.Equal(ErrorCode.NotReady, HostFixture.CodeOf(await test.SendAsync(LifetimeFixture.Connect())));
+        Assert.Equal(1, test.Factories);
     }
 
     [Fact]

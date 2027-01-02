@@ -41,6 +41,36 @@ public sealed class WaveLabOrderTests
     }
 
     [Fact]
+    public async Task ExitAfterAdmissionButBeforeCapabilityEntryDoesNotDispatch()
+    {
+        var instance = new LifetimeHost();
+        var capability = new ReadCapability(pause: false);
+        await using var test = await LifetimeFixture.StartAsync([instance], configure: capability.Register);
+        await test.Bridge.OpenWaveLabAsync();
+        test.Host.BeforeFlush = () => instance.Process.State = WaveLabProcessState.Exited;
+        Assert.Equal(ErrorCode.NotDispatched, HostFixture.CodeOf(await test.SendAsync(HostFixture.Order("read"))));
+        Assert.Equal(0, capability.Calls);
+    }
+
+    [Fact]
+    public async Task ExitDuringOutcomePublicationWithholdsTheOldResult()
+    {
+        var instance = new LifetimeHost();
+        var capability = new ReadCapability(pause: true);
+        await using var test = await LifetimeFixture.StartAsync([instance], configure: capability.Register);
+        await test.Bridge.OpenWaveLabAsync();
+        var pending = test.SendAsync(HostFixture.Order("read"));
+        try
+        {
+            await capability.Entered.Task.WaitAsync(HostFixture.Limit);
+            test.Host.BeforeFlush = () => instance.Process.State = WaveLabProcessState.Exited;
+        }
+        finally { capability.Release.TrySetResult(); }
+        Assert.Equal(ErrorCode.ResultNotAvailable, HostFixture.CodeOf(await pending));
+        Assert.Empty(test.Bridge.Read().Open);
+    }
+
+    [Fact]
     public async Task CompletedWorkIsNotReplayedOnAReplacementBinding()
     {
         var first = new LifetimeHost();

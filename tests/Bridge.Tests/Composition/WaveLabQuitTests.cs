@@ -104,6 +104,80 @@ public sealed class WaveLabQuitTests
     }
 
     [Fact]
+    public async Task StoppingBeforeFactoryAdmissionPreventsItFromBeingCalled()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var allowCensus = new ManualResetEventSlim();
+        await using var test = await LifetimeFixture.StartAsync([new()], readProcesses: () =>
+        {
+            entered.TrySetResult();
+            Assert.True(allowCensus.Wait(HostFixture.Limit));
+            return new Dictionary<int, string> { [Environment.ProcessId] = SurroundingsCheck.BridgeProcess };
+        });
+        Task start = test.Bridge.OpenWaveLabAsync();
+        try
+        {
+            await entered.Task.WaitAsync(HostFixture.Limit);
+            await test.Bridge.StopAsync().WaitAsync(HostFixture.Limit);
+        }
+        finally { allowCensus.Set(); }
+        await start.WaitAsync(HostFixture.Limit);
+        Assert.Equal(0, test.Factories);
+    }
+
+    [Fact]
+    public async Task ProofReturnedAfterShutdownIsDisposedAndNeverPublished()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var allowProof = new ManualResetEventSlim();
+        var instance = new LifetimeHost();
+        instance.ReadProof = () =>
+        {
+            entered.TrySetResult();
+            Assert.True(allowProof.Wait(HostFixture.Limit));
+            return new(instance.Version, instance.Process);
+        };
+        await using var test = await LifetimeFixture.StartAsync([instance]);
+        Task start = test.Bridge.OpenWaveLabAsync();
+        try
+        {
+            await entered.Task.WaitAsync(HostFixture.Limit);
+            await test.Bridge.StopAsync().WaitAsync(HostFixture.Limit);
+            Assert.Equal(0, instance.Process.Disposals);
+        }
+        finally { allowProof.Set(); }
+        await start.WaitAsync(HostFixture.Limit);
+        Assert.Equal(1, instance.Process.Disposals);
+    }
+
+    [Fact]
+    public async Task StopTimesOutButDisposesALateFactoryResultWithoutActivatingIt()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var continueFactory = new ManualResetEventSlim();
+        var instance = new LifetimeHost();
+        await using var test = await LifetimeFixture.StartAsync([instance], beforeCreate: () =>
+        {
+            entered.TrySetResult();
+            Assert.True(continueFactory.Wait(HostFixture.Limit));
+        });
+        Task start = test.Bridge.OpenWaveLabAsync();
+        try
+        {
+            await entered.Task.WaitAsync(HostFixture.Limit);
+            Assert.Equal(WaveLabQuit.KeepRunning, test.Bridge.RequestQuit(false));
+            Task stop = test.Bridge.StopAsync();
+            test.Host.Clock.Advance(DeadlineTable.Get(DeadlineKind.Verification).Limit);
+            await stop.WaitAsync(HostFixture.Limit);
+            Assert.Equal(WaveLabOpening.ReleaseUnconfirmed, test.Bridge.Read().WaveLabOpening);
+        }
+        finally { continueFactory.Set(); }
+        await instance.DisposeRequested.Task.WaitAsync(HostFixture.Limit);
+        await start.WaitAsync(HostFixture.Limit);
+        Assert.Equal(0, instance.Activations);
+    }
+
+    [Fact]
     public async Task ListenerFailureDoesNotReleaseVisibleWaveLab()
     {
         var failed = new TaskCompletionSource<ErrorCode?>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -120,10 +194,14 @@ public sealed class WaveLabQuitTests
         Assert.Equal(1, instance.Disposals);
     }
 
-    [Fact]
-    public async Task StopAlsoDisposesTheProofForAnOrdinarilyReleasedHost()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StopReleasesTheHostEvenIfDroppingTheObservationFails(bool dropFails)
     {
         var instance = new LifetimeHost();
+        if (dropFails)
+            instance.Process.BeforeDispose = () => throw new IOException();
         await using var test = await LifetimeFixture.StartAsync([instance]);
         await test.Bridge.OpenWaveLabAsync();
         await test.Bridge.StopAsync().WaitAsync(HostFixture.Limit);

@@ -10,6 +10,7 @@ internal sealed class LifetimeFixture : IAsyncDisposable
 {
     private readonly HostFixture fixture = new();
     private readonly LifetimeHost[] instances;
+    private Action? beforeCreate;
     private int factories;
 
     private LifetimeFixture(LifetimeHost[] instances) => this.instances = instances;
@@ -21,9 +22,10 @@ internal sealed class LifetimeFixture : IAsyncDisposable
 
     public static async Task<LifetimeFixture> StartAsync(LifetimeHost[] hosts, ErrorCode? profileBlock = null,
         bool openOrder = false, Func<IReadOnlyDictionary<int, string>>? readProcesses = null,
-        Func<HostParts, HostParts>? configure = null, Func<Task<ErrorCode?>>? listener = null)
+        Func<HostParts, HostParts>? configure = null, Func<Task<ErrorCode?>>? listener = null, Action? beforeCreate = null)
     {
         var test = new LifetimeFixture(hosts);
+        test.beforeCreate = beforeCreate;
         test.fixture.Listener = listener;
         if (openOrder)
             await test.fixture.LeaveOpenOrderAsync();
@@ -43,6 +45,7 @@ internal sealed class LifetimeFixture : IAsyncDisposable
     private (IWaveLabHost Host, Func<VerifiedWaveLab?> Verify) CreateHost()
     {
         int index = Interlocked.Increment(ref factories) - 1;
+        beforeCreate?.Invoke();
         var host = instances[index];
         return (host, host.Verify);
     }
@@ -87,20 +90,24 @@ internal sealed class LifetimeHost(bool pauseActivation = false, bool pauseTermi
     public int Verifies => Volatile.Read(ref verifies);
     public int Disposals => Volatile.Read(ref disposals);
     public Version Version { get; init; } = new(13, 0);
+    public Action? BeforeActivationReturn { get; set; }
+    public Func<VerifiedWaveLab?>? ReadProof { get; set; }
 
     public async Task<PlatformReply> ActivateAsync()
     {
         Interlocked.Increment(ref activations);
         Entered.TrySetResult();
-        return pauseActivation ? await activation.Task : Success;
+        var reply = pauseActivation ? await activation.Task : Success;
+        BeforeActivationReturn?.Invoke();
+        return reply;
     }
 
     public Task<PlatformReply> CheckReadyAsync() => Task.FromResult(Success);
     public Task<PlatformReply> ExecuteAsync(Order order) => throw new NotSupportedException();
-    public VerifiedWaveLab Verify()
+    public VerifiedWaveLab? Verify()
     {
         Interlocked.Increment(ref verifies);
-        return new(Version, Process);
+        return ReadProof is null ? new(Version, Process) : ReadProof();
     }
 
     public void Dispose()
@@ -127,6 +134,11 @@ internal sealed class LifetimeProcess : IWaveLabProcess
         set => Volatile.Write(ref state, (int)value);
     }
     public Func<WaveLabProcessState>? Sample { get; set; }
+    public Action? BeforeDispose { get; set; }
     public WaveLabProcessState Read() => Sample?.Invoke() ?? State;
-    public void Dispose() => Interlocked.Increment(ref disposals);
+    public void Dispose()
+    {
+        Interlocked.Increment(ref disposals);
+        BeforeDispose?.Invoke();
+    }
 }

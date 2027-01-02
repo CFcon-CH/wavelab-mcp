@@ -54,7 +54,10 @@ public sealed class VerifiedProcessTests
                     await ConfirmRegistrationAsync(other);
                     child.Kill();
                     await child.WaitForExitAsync().WaitAsync(Watchdog);
-                    Assert.Equal(WaveLabProcessState.Exited, proof.Process.Read());
+                    // Exit-code observation may precede the retained object's signalled state.
+                    using var deadline = new CancellationTokenSource(Watchdog);
+                    while (proof.Process.Read() != WaveLabProcessState.Exited)
+                        await Task.Delay(10, deadline.Token);
                     Assert.False(other.HasExited);
                 }
                 finally { await EndAsync(other); }

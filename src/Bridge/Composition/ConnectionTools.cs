@@ -126,7 +126,10 @@ public static class ConnectionTools
                 if (StartRefusal() is { } reason)
                     return (null, await lifetime.DiscardUnusedAsync(binding).ConfigureAwait(false) ? reason : ErrorCode.NotDispatched);
                 if (!lifetime.MayActivate(binding))
+                {
+                    await lifetime.DiscardUnusedAsync(binding).ConfigureAwait(false);
                     return (null, ErrorCode.NotDispatched);
+                }
             }
             IPlatformAccess target = (IPlatformAccess?)binding?.Host ?? platform!;
             PlatformReply activation = await target.ActivateAsync().WaitAsync(deadline).ConfigureAwait(false);

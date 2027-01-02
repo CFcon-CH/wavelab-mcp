@@ -11,7 +11,7 @@ internal sealed class WaveLabBinding(IWaveLabHost host, Func<VerifiedWaveLab?> v
 
     public IWaveLabHost Host { get; } = host;
     public Func<VerifiedWaveLab?> Verify { get; } = verify;
-    public Version? Version => proof?.Version;
+    public Version Version => proof!.Version;
     public bool HasProof => proof is not null;
     public bool ActivationCommitted { get; set; }
     public bool Exited => exited;

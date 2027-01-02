@@ -34,6 +34,7 @@ internal sealed class HostFixture : IHostPlatform, IDispatchPermission, IActivat
     public bool ProcessesAbsent { get; set; }
     public bool ActivationsEnded { get; set; }
     public bool RenameFails { get; set; }
+    public Action? BeforeFlush { get; set; }
 
     /// <summary>What the listener does instead of waiting for the stop.</summary>
     public Func<Task<ErrorCode?>>? Listener { get; set; }
@@ -120,7 +121,11 @@ internal sealed class HostFixture : IHostPlatform, IDispatchPermission, IActivat
 
     public FileStream Open(string path, FileMode mode) => new(path, mode, FileAccess.ReadWrite, FileShare.None);
 
-    public void Flush(FileStream file) => file.Flush(flushToDisk: true);
+    public void Flush(FileStream file)
+    {
+        BeforeFlush?.Invoke();
+        file.Flush(flushToDisk: true);
+    }
 
     public RenameOutcome Rename(string source, string target)
     {
