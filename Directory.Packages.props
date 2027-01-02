@@ -9,5 +9,6 @@
     <PackageVersion Include="Avalonia.Desktop" Version="[12.2.2]" />
     <PackageVersion Include="Avalonia.Themes.Fluent" Version="[12.2.2]" />
     <PackageVersion Include="Avalonia.Headless" Version="[12.2.2]" />
+    <PackageVersion Include="Jint" Version="[4.4.1]" />
   </ItemGroup>
 </Project>
