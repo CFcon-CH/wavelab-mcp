@@ -40,11 +40,12 @@ public sealed record ReadinessFinding(SessionState State, DateTimeOffset Observe
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ErrorCode? RefusalReason { get; init; }
 
+    /// <summary>Last finding of this start attempt; after success it is history, not a current error.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public StartProofFinding? StartProof { get; init; }
 }
 
-public enum StartProofStep { Census, Sample, ProcessHandle, Ipid, Callback, SecondSample, Version, Attach }
+public enum StartProofStep { Census, Sample, ProcessHandle, Ipid, Callback, SecondSample, Version, Attach, Activation, Readiness }
 public enum StartProofStatus { Unavailable, Conflict, Exited }
 
 public sealed record StartProofFailure(StartProofStep Step, StartProofStatus Status, int? HResult = null);

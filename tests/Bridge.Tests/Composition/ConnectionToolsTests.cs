@@ -262,6 +262,7 @@ public sealed class ConnectionToolsTests
             Assert.False(connect.Released);
             Assert.Equal(reason, Assert.IsType<BlockFinding>(connect.Block).Reason);
             Assert.Null(report.Readiness!.WaveLabVersion);
+            AssertStage(report.Readiness, "activation", result == PlatformErrors.Success ? null : result);
             Assert.Equal(ErrorCode.PredecessorUnresolved, HostFixture.CodeOf(await fixture.SendAsync(connection, Request(true))));
             Assert.Equal(1, platform.Activations);
             Assert.Equal(0, platform.Checks);
@@ -271,6 +272,61 @@ public sealed class ConnectionToolsTests
             fixture.Reports.Ended(connection);
             await host.StopAsync();
         }
+    }
+
+    [Theory]
+    [InlineData(true, "activation")]
+    [InlineData(false, "readiness")]
+    public async Task AnOutstandingCallIsNamedAtTheStartDeadline(bool activating, string step)
+    {
+        using var fixture = new HostFixture();
+        await fixture.SetUpAsync();
+        var pending = new TaskCompletionSource<PlatformReply>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var platform = new Platform(new(PlatformErrors.Success, true, default))
+        {
+            PendingActivation = activating ? Suspend : null,
+            PendingReadiness = activating ? null : Suspend,
+        };
+        Task<PlatformReply> Suspend()
+        {
+            entered.SetResult();
+            return pending.Task;
+        }
+        var clock = new WaveLabReadinessTests.PollClock();
+        var parts = ConnectionTools.Register(fixture.Parts() with { Capabilities = new CapabilityRegistry(), Clock = clock },
+            null, platform, () => null);
+        var host = new BridgeHost(parts);
+        var connection = Guid.NewGuid();
+        fixture.Reports.Began(connection);
+        try
+        {
+            Assert.Equal("connecting", State(await fixture.SendAsync(connection, Request(true))));
+            await entered.Task.WaitAsync(HostFixture.Limit);
+            clock.ExpireStart();
+            await HostFixture.UntilAsync(() => host.Read().Queue.Running is null);
+            Assert.False(pending.Task.IsCompleted);
+            Assert.Equal(ErrorCode.OutcomeUnknown, Assert.Single(host.Read().Open).Error);
+            var report = Assert.IsType<DiagnosticsReport>(await fixture.SendAsync(connection, new DiagnosticsRequest(Guid.NewGuid())));
+            var proof = AssertStage(report.Readiness, step, null);
+            Assert.Equal(1, proof.Attempt);
+            Assert.Equal((long)DeadlineTable.Get(DeadlineKind.TotalStart).Limit.TotalMilliseconds, proof.ElapsedMs);
+        }
+        finally
+        {
+            pending.TrySetResult(new(PlatformErrors.Success, true, default));
+            fixture.Reports.Ended(connection);
+            await host.StopAsync();
+        }
+    }
+
+    private static StartProofFinding AssertStage(ReadinessFinding? readiness, string step, int? hResult)
+    {
+        var proof = Assert.IsType<StartProofFinding>(readiness?.StartProof);
+        Assert.Equal(step, proof.Failure.Step.ToString(), ignoreCase: true);
+        Assert.Equal(StartProofStatus.Unavailable, proof.Failure.Status);
+        Assert.Equal(hResult, proof.Failure.HResult);
+        return proof;
     }
 
     [Theory]
@@ -307,6 +363,7 @@ public sealed class ConnectionToolsTests
             Assert.Equal(1, platform.Checks);
             Assert.Equal(lateProof ? 1 : 0, proofChecks);
             Assert.Null(parts.ReadReadiness!()!.WaveLabVersion);
+            AssertStage(parts.ReadReadiness!(), "readiness", null);
         }
         finally
         {
@@ -348,7 +405,10 @@ public sealed class ConnectionToolsTests
             Assert.Equal(reason, Assert.IsType<BlockFinding>(connect.Block).Reason);
             Assert.Equal(1, platform.Activations);
             if (readinessThrows)
+            {
                 Assert.Equal(1, platform.Checks);
+                AssertStage(report.Readiness, "readiness", null);
+            }
             else
             {
                 Assert.Equal(2, platform.Checks);
@@ -404,17 +464,19 @@ public sealed class ConnectionToolsTests
     {
         public int Activations { get; private set; }
         public int Checks { get; private set; }
+        public Func<Task<PlatformReply>>? PendingActivation { get; init; }
+        public Func<Task<PlatformReply>>? PendingReadiness { get; init; }
 
         public Task<PlatformReply> ActivateAsync()
         {
             Activations++;
-            return Task.FromResult(activation);
+            return PendingActivation?.Invoke() ?? Task.FromResult(activation);
         }
 
         public Task<PlatformReply> CheckReadyAsync()
         {
             Checks++;
-            return Task.FromResult(ready?.Invoke() ?? new PlatformReply(PlatformErrors.Success, true, default));
+            return PendingReadiness?.Invoke() ?? Task.FromResult(ready?.Invoke() ?? new PlatformReply(PlatformErrors.Success, true, default));
         }
 
         public Task<PlatformReply> ExecuteAsync(Order order) => throw new NotSupportedException();

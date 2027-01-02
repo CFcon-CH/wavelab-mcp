@@ -73,6 +73,15 @@ public sealed class WaveLabReadinessTests
             Assert.Equal(SessionState.ReconciliationRequired, test.Bridge.Read().Status.State);
             Assert.Equal(ErrorCode.OutcomeUnknown, Assert.Single(test.Bridge.Read().Open).Error);
             Assert.Equal(WaveLabOpening.Unknown, test.Bridge.Read().WaveLabOpening);
+            if (next is "error" or "deadline")
+            {
+                var report = Assert.IsType<DiagnosticsReport>(await test.SendAsync(new DiagnosticsRequest(Guid.NewGuid())));
+                var proof = Assert.IsType<StartProofFinding>(report.Readiness?.StartProof);
+                Assert.Equal("Readiness", proof.Failure.Step.ToString());
+                Assert.Equal(StartProofStatus.Unavailable, proof.Failure.Status);
+                Assert.Equal(next == "error" ? PlatformErrors.AccessDenied : (int?)null, proof.Failure.HResult);
+                Assert.Equal(expectedChecks, proof.Attempt);
+            }
             Assert.Equal(WaveLabQuit.OfferEmergencyExit, test.Bridge.RequestQuit(false));
             Assert.Equal(0, instance.Disposals);
             await test.Bridge.OpenWaveLabAsync().WaitAsync(HostFixture.Limit);
@@ -190,6 +199,67 @@ public sealed class WaveLabReadinessTests
         Assert.Equal(status == StartProofStatus.Unavailable ? WaveLabOpening.Connected : WaveLabOpening.Unknown,
             test.Bridge.Read().WaveLabOpening);
         Assert.Equal(1, instance.Activations);
+    }
+
+    [Fact]
+    public async Task ReadyWithUnavailableEvidenceWaitsEvenWhenVerifyCouldSucceedAndTheNextStartClearsHistory()
+    {
+        var clock = new PollClock();
+        var expected = new StartProofFailure(StartProofStep.Callback, StartProofStatus.Unavailable);
+        var first = new LifetimeHost { ProofFailure = expected };
+        var second = new LifetimeHost(pauseActivation: true);
+        await using var test = await LifetimeFixture.StartAsync([first, second], clock: clock);
+
+        var open = test.Bridge.OpenWaveLabAsync();
+        Assert.Same(clock.PollScheduled.Task, await Task.WhenAny(clock.PollScheduled.Task, open).WaitAsync(HostFixture.Limit));
+        Assert.Equal(0, first.Verifies);
+        first.ProofFailure = null;
+        clock.Advance(TimeSpan.FromMilliseconds(250));
+        await open.WaitAsync(HostFixture.Limit);
+        Assert.Equal(WaveLabOpening.Connected, test.Bridge.Read().WaveLabOpening);
+        Assert.Equal(1, first.Verifies);
+        var ready = Assert.IsType<DiagnosticsReport>(await test.SendAsync(new DiagnosticsRequest(Guid.NewGuid())));
+        Assert.Equal(new StartProofFinding(expected, 1, 0), ready.Readiness?.StartProof);
+
+        first.Process.State = WaveLabProcessState.Exited;
+        await HostFixture.UntilAsync(() => test.Bridge.Read().WaveLabOpening == WaveLabOpening.Closed);
+        var reopen = test.Bridge.OpenWaveLabAsync();
+        await second.Entered.Task.WaitAsync(HostFixture.Limit);
+        var connecting = Assert.IsType<DiagnosticsReport>(await test.SendAsync(new DiagnosticsRequest(Guid.NewGuid())));
+        Assert.Equal(SessionState.Connecting, connecting.Readiness?.State);
+        Assert.Null(connecting.Readiness?.StartProof);
+        second.ReleaseActivation();
+        await reopen.WaitAsync(HostFixture.Limit);
+    }
+
+    [Theory]
+    [InlineData(PlatformErrors.Success)]
+    [InlineData(PlatformErrors.AccessDenied)]
+    public async Task ABindingConflictWinsOverAnUnreadableCensusAndTheReplyCode(int result)
+    {
+        var expected = new StartProofFailure(StartProofStep.SecondSample, StartProofStatus.Conflict);
+        bool readyCalled = false;
+        var instance = new LifetimeHost
+        {
+            ProofFailure = expected,
+            ReadReady = () =>
+            {
+                Volatile.Write(ref readyCalled, true);
+                return new(result, true, default);
+            },
+        };
+        await using var test = await LifetimeFixture.StartAsync([instance], readProcesses: () => Volatile.Read(ref readyCalled)
+            ? new Dictionary<int, string>()
+            : new Dictionary<int, string> { [Environment.ProcessId] = SurroundingsCheck.BridgeProcess });
+        await test.Bridge.OpenWaveLabAsync().WaitAsync(HostFixture.Limit);
+
+        Assert.True(Volatile.Read(ref readyCalled));
+        Assert.Equal(0, instance.Verifies);
+        Assert.Equal(ErrorCode.OutcomeUnknown, Assert.Single(test.Bridge.Read().Open).Error);
+        var report = Assert.IsType<DiagnosticsReport>(await test.SendAsync(new DiagnosticsRequest(Guid.NewGuid())));
+        Assert.Equal(new StartProofFinding(expected, 1, 0), report.Readiness?.StartProof);
+        var connect = Assert.Single(report.Capabilities, item => item.Name == CapabilityName.Connect);
+        Assert.Equal(ErrorCode.VerificationFailed, connect.Block?.Reason);
     }
 
     [Fact]
