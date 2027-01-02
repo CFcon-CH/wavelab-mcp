@@ -187,6 +187,26 @@ public sealed class WaveLabReadinessTests
         Assert.Equal(1, instance.Activations);
     }
 
+    [Fact]
+    public async Task ACompleteProofArrivingAfterTheDeadlineIsDisposedWithoutAttachment()
+    {
+        var clock = new PollClock();
+        var instance = new LifetimeHost();
+        instance.ReadProof = () =>
+        {
+            clock.Advance(DeadlineTable.Get(DeadlineKind.TotalStart).Limit);
+            return new(instance.Version, instance.Process);
+        };
+        await using var test = await LifetimeFixture.StartAsync([instance], clock: clock);
+        await test.Bridge.OpenWaveLabAsync().WaitAsync(HostFixture.Limit);
+
+        Assert.Equal(1, instance.Activations);
+        Assert.Equal(1, instance.Verifies);
+        Assert.Equal(1, instance.Process.Disposals);
+        Assert.Equal(WaveLabOpening.Unknown, test.Bridge.Read().WaveLabOpening);
+        Assert.Equal(ErrorCode.OutcomeUnknown, Assert.Single(test.Bridge.Read().Open).Error);
+    }
+
     private sealed class PollClock : TimeProvider
     {
         private readonly ManualClock clock = new();

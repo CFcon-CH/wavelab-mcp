@@ -35,7 +35,7 @@ public sealed class ConnectionTests
         using var server = ChildRoles.StartServer(clsid, mode);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         string root = Directory.CreateTempSubdirectory("wavelab-s3c-").FullName;
-        var clock = new ManualTimeProvider();
+        var clock = new ReadinessResultTests.PollingClock();
         int opens = 0;
         using var com = new StaComHost(() =>
         {
@@ -80,17 +80,17 @@ public sealed class ConnectionTests
                     Assert.Equal("connecting", pending.GetProperty("state").GetString());
                     Assert.False(pending.GetProperty("version_verified").GetBoolean());
                     Assert.Equal(1, Volatile.Read(ref opens));
-                    clock.Advance(StartLimit);
+                    clock.ExpireStart();
                 }
                 else if (mode == ProbeMode.Normal && scenario != "lost-com")
                     Assert.Equal("server-ping", await LineAsync(server, token));
 
                 if (scenario == "no-process-proof")
                 {
-                    while (Data(await client.CallToolAsync("diagnostics", cancellationToken: token))
-                        .GetProperty("start_proof").GetProperty("value").ValueKind == JsonValueKind.Null)
-                        await Task.Delay(20, token);
-                    clock.Advance(StartLimit);
+                    Assert.True(await clock.NextPollAsync().WaitAsync(token));
+                    var diagnostics = Data(await client.CallToolAsync("diagnostics", cancellationToken: token));
+                    Assert.Equal(JsonValueKind.Object, diagnostics.GetProperty("start_proof").GetProperty("value").ValueKind);
+                    clock.ExpireStart();
                 }
 
                 var final = await WaitForAsync(client, state, token);
