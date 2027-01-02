@@ -40,6 +40,7 @@ public sealed class MainWindowTests
     [InlineData(WaveLabOpening.CanOpen, true, null)]
     [InlineData(WaveLabOpening.Starting, false, "WaveLab wird geöffnet …")]
     [InlineData(WaveLabOpening.Connected, false, "WaveLab ist verbunden.")]
+    [InlineData(WaveLabOpening.ConnectedHidden, false, "WaveLab läuft, aber kein Hauptfenster ist sichtbar. Kein weiterer Start möglich.")]
     [InlineData(WaveLabOpening.Closed, true, "WaveLab ist geschlossen")]
     [InlineData(WaveLabOpening.RestartRequired, false, "WaveLab beendet – Bridge neu starten")]
     [InlineData(WaveLabOpening.ReleaseUnconfirmed, false, "Freigabe unbestätigt")]

@@ -33,6 +33,7 @@ internal sealed class WaveLabOpenSection : StackPanel
             WaveLabOpening.Unavailable => "WaveLab ist in dieser Fassung noch nicht erreichbar.",
             WaveLabOpening.Starting => "WaveLab wird geöffnet …",
             WaveLabOpening.Connected => "WaveLab ist verbunden.",
+            WaveLabOpening.ConnectedHidden => "WaveLab läuft, aber kein Hauptfenster ist sichtbar. Kein weiterer Start möglich.",
             WaveLabOpening.Closed => "WaveLab ist geschlossen",
             WaveLabOpening.RestartRequired => "WaveLab beendet – Bridge neu starten",
             WaveLabOpening.ReleaseUnconfirmed => "Freigabe unbestätigt",

@@ -188,10 +188,13 @@ public sealed class WaveLabQuitTests
         await HostFixture.UntilAsync(() => !test.Bridge.Read().Listening);
         Assert.Equal(WaveLabQuit.KeepRunning, test.Bridge.RequestQuit(false));
         Assert.Equal(0, instance.Disposals);
+        using var contender = test.Host.Parts().Ownership;
+        Assert.Equal(ErrorCode.SessionInUse, contender.Acquire());
         instance.Process.State = WaveLabProcessState.Exited;
         Assert.Equal(WaveLabQuit.Allowed, test.Bridge.RequestQuit(false));
         await test.Bridge.StopAsync().WaitAsync(HostFixture.Limit);
         Assert.Equal(1, instance.Disposals);
+        Assert.Null(contender.Acquire());
     }
 
     [Theory]

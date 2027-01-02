@@ -1,6 +1,7 @@
 namespace WaveLab.Mcp.Contracts.Ports;
 
-public enum WaveLabProcessState { Unknown, Visible, Hidden, Exited }
+// Unknown lacks a process-lifetime proof; WindowUnknown says only that the window observation failed.
+public enum WaveLabProcessState { Unknown, Visible, Hidden, Exited, WindowUnknown }
 
 public interface IWaveLabProcess : IDisposable
 {

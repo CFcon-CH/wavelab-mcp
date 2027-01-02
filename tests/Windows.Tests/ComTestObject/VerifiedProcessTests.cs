@@ -129,7 +129,7 @@ public sealed class VerifiedProcessTests
         Assert.Equal(WaveLabProcessState.Unknown, process.Read());
         Assert.Null(process.Duplicate());
         Assert.False(process.Matches(new ProcessStamp(Environment.ProcessId, DateTime.UtcNow, "fixture.exe")));
-        Assert.Equal(WaveLabProcessState.Unknown, ProcessNative.ReadWindowState(int.MaxValue));
+        Assert.Equal(WaveLabProcessState.WindowUnknown, ProcessNative.ReadWindowState(int.MaxValue));
     }
 
     [Fact]

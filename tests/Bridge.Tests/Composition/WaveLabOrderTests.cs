@@ -10,6 +10,35 @@ namespace WaveLab.Mcp.Bridge.Tests.Composition;
 public sealed class WaveLabOrderTests
 {
     [Theory]
+    [InlineData(WaveLabProcessState.Hidden, WaveLabOpening.ConnectedHidden)]
+    [InlineData(WaveLabProcessState.WindowUnknown, WaveLabOpening.Unknown)]
+    public async Task WindowStateDoesNotInterruptTheConnection(WaveLabProcessState state, WaveLabOpening opening)
+    {
+        var instance = new LifetimeHost();
+        var capability = new ReadCapability(pause: true);
+        await using var test = await LifetimeFixture.StartAsync([instance], configure: capability.Register);
+        await test.Bridge.OpenWaveLabAsync();
+        var running = test.SendAsync(HostFixture.Order("read"));
+        try
+        {
+            await capability.Entered.Task.WaitAsync(HostFixture.Limit);
+            instance.Process.State = state;
+            Assert.Equal(opening, test.Bridge.Read().WaveLabOpening);
+            Assert.Equal(WaveLabQuit.OfferEmergencyExit, test.Bridge.RequestQuit(false));
+            Assert.Equal("ready", LifetimeFixture.State(await test.SendAsync(LifetimeFixture.Connect())));
+        }
+        finally { capability.Release.TrySetResult(); }
+        Assert.IsType<OrderCompleted>(await running);
+        Assert.Empty(test.Bridge.Read().Open);
+        await test.Bridge.OpenWaveLabAsync();
+        Assert.Equal(1, instance.Activations);
+        Assert.Equal(1, test.Factories);
+        instance.Process.State = WaveLabProcessState.Visible;
+        Assert.Equal(WaveLabOpening.Connected, test.Bridge.Read().WaveLabOpening);
+        Assert.Equal(WaveLabQuit.KeepRunning, test.Bridge.RequestQuit(false));
+    }
+
+    [Theory]
     [InlineData(WaveLabProcessState.Exited)]
     [InlineData(WaveLabProcessState.Unknown)]
     public async Task LossWhileAnOrderRunsDrainsWaitingWorkAndPreventsReopenOnAnUnclearOutcome(WaveLabProcessState state)

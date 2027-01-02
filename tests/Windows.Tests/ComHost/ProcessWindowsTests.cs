@@ -16,10 +16,10 @@ public sealed class ProcessWindowsTests
     }
 
     [Theory]
-    [InlineData(0, WaveLabProcessState.Unknown)] // Target session unavailable
-    [InlineData(1, WaveLabProcessState.Unknown)] // Observer session unavailable
-    [InlineData(2, WaveLabProcessState.Unknown)] // Different session
-    [InlineData(3, WaveLabProcessState.Unknown)] // Census unsuccessful
+    [InlineData(0, WaveLabProcessState.WindowUnknown)] // Target session unavailable
+    [InlineData(1, WaveLabProcessState.WindowUnknown)] // Observer session unavailable
+    [InlineData(2, WaveLabProcessState.WindowUnknown)] // Different session
+    [InlineData(3, WaveLabProcessState.WindowUnknown)] // Census unsuccessful
     [InlineData(4, WaveLabProcessState.Hidden)]  // Window disappeared
     [InlineData(5, WaveLabProcessState.Hidden)]  // Window belongs to another process
     [InlineData(6, WaveLabProcessState.Hidden)]  // Window is not visible

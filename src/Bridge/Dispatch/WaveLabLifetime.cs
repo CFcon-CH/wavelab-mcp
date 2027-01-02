@@ -24,6 +24,7 @@ internal sealed partial class WaveLabLifetime
     private long? quitOffer;
     private ReadinessFinding? settled;
     private DateTimeOffset lostAt;
+    private WaveLabProcessState observedProcess;
 
     public Lock Gate { get; } = new();
     public long Epoch { get; private set; }
@@ -81,7 +82,12 @@ internal sealed partial class WaveLabLifetime
         if (starting)
             return WaveLabOpening.Starting;
         if (IsUsable)
-            return WaveLabOpening.Connected;
+            return observedProcess switch
+            {
+                WaveLabProcessState.Hidden => WaveLabOpening.ConnectedHidden,
+                WaveLabProcessState.WindowUnknown => WaveLabOpening.Unknown,
+                _ => WaveLabOpening.Connected,
+            };
         if (binding is not null)
             return binding.Exited ? WaveLabOpening.RestartRequired : WaveLabOpening.Unknown;
         if (restartRequired || blocked)
@@ -114,6 +120,7 @@ internal sealed partial class WaveLabLifetime
     public WaveLabProcessState Refresh()
     {
         var state = binding?.Read() ?? WaveLabProcessState.Unknown;
+        observedProcess = state;
         if (!lost && binding is { HasProof: true } current &&
             (state is WaveLabProcessState.Unknown or WaveLabProcessState.Exited || current.Host.Completion.IsCompleted))
         {

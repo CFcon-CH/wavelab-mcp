@@ -10,7 +10,7 @@ internal sealed class ProcessWindows(ProcessWindows.SessionCall session, Process
     {
         // A census from the wrong login session cannot prove that the process is hidden.
         if (session(pid, out uint target) == 0 || session(observer, out uint current) == 0 || target != current)
-            return WaveLabProcessState.Unknown;
+            return WaveLabProcessState.WindowUnknown;
         var state = WaveLabProcessState.Hidden;
         int Observe(nint window, nint _)
         {
@@ -19,7 +19,7 @@ internal sealed class ProcessWindows(ProcessWindows.SessionCall session, Process
             return 1; // Don't conflate early cancellation with failure of EnumWindows.
         }
         if (enumerate(Observe, 0) == 0)
-            return WaveLabProcessState.Unknown;
+            return WaveLabProcessState.WindowUnknown;
         return state;
     }
 
