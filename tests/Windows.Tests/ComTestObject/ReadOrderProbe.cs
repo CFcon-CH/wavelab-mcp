@@ -3,6 +3,19 @@ using System.Runtime.InteropServices;
 namespace WaveLab.Mcp.Windows.Tests.ComTestObject;
 
 [ComVisible(true)]
+[ClassInterface(ClassInterfaceType.None)]
+[ComDefaultInterface(typeof(IProbeDispatch))]
+public sealed class ReadApplicationProbe : IProbeDispatch
+{
+    private readonly Func<bool> checkReady;
+
+    internal ReadApplicationProbe(Func<bool> checkReady) => this.checkReady = checkReady;
+
+    public void Ping() => throw new NotSupportedException();
+    public bool IsReady() => checkReady();
+}
+
+[ComVisible(true)]
 [InterfaceType(ComInterfaceType.InterfaceIsIDispatch)]
 public interface IReadScriptProbe
 {

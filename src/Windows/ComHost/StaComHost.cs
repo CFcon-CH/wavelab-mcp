@@ -7,7 +7,7 @@ namespace WaveLab.Mcp.Windows.ComHost;
 
 /// <summary>One Windows STA and one activation attempt. An unknown outcome retires this host.</summary>
 [SupportedOSPlatform("windows")]
-public sealed class StaComHost : IWaveLabHost
+public sealed partial class StaComHost : IWaveLabHost
 {
     private static readonly PlatformReply NotSent = new(PlatformErrors.CallRejected, false,
         new(CallStage.Invocation, CallPosition.First, CallNotExecuted: true, NoEarlierEffect: true));
@@ -30,8 +30,14 @@ public sealed class StaComHost : IWaveLabHost
     private IComSession? session;
 
     public StaComHost(Func<IComSession> open, TimeProvider clock, TimeSpan deadline)
+        : this(open, clock, deadline, null) { }
+
+    // No production factory: registration of both classes in the running WaveLab is unverified;
+    // activating either could start another process even after a successful preflight.
+    internal StaComHost(Func<IComSession> open, TimeProvider clock, TimeSpan deadline, Func<Guid, nint>? readFactory)
     {
         this.open = open;
+        this.readFactory = readFactory;
         this.clock = clock;
         this.deadline = deadline;
         worker = new Thread(Run) { IsBackground = true, Name = "COM STA" };
@@ -39,20 +45,12 @@ public sealed class StaComHost : IWaveLabHost
         worker.Start();
     }
 
-    internal StaComHost(Func<IComSession> open, TimeProvider clock, TimeSpan deadline, Func<Guid, nint> factory)
-        : this(open, clock, deadline) { }
-
-    internal void BindCarrierRead(Order order, CarrierReadInput input) { }
-
     /// <summary>Completes after STA termination. A blocked call is not interrupted by disposal.</summary>
     public Task Completion => completion.Task;
 
     public Task<PlatformReply> ActivateAsync() => Submit(CallStage.Activation);
 
     public Task<PlatformReply> CheckReadyAsync() => Submit(CallStage.Invocation);
-
-    // No order invocation is implemented in this slice.
-    public Task<PlatformReply> ExecuteAsync(Order order) => Task.FromResult(NotSent);
 
     public void Dispose()
     {
@@ -86,12 +84,17 @@ public sealed class StaComHost : IWaveLabHost
                 return Task.FromResult(new PlatformReply(PlatformErrors.Success, false, default));
             }
 
-            var work = new Work(stage, clock.GetTimestamp());
-            work.Timer = clock.CreateTimer(Expire, work, deadline, Timeout.InfiniteTimeSpan);
-            active = work;
-            wake.Set();
-            return work.Reply.Task;
+            return Enqueue(new Work(stage, clock.GetTimestamp()));
         }
+    }
+
+    // Caller holds sync. A timer arriving immediately waits until the work is visible.
+    private Task<PlatformReply> Enqueue(Work work)
+    {
+        work.Timer = clock.CreateTimer(Expire, work, deadline, Timeout.InfiniteTimeSpan);
+        active = work;
+        wake.Set();
+        return work.Reply.Task;
     }
 
     private void Expire(object? state)
@@ -109,7 +112,7 @@ public sealed class StaComHost : IWaveLabHost
     {
         stopping = true;
         if (active is { } work)
-            Finish(work, Unknown);
+            Finish(work, InterruptedReply(work));
     }
 
     private void Finish(Work work, PlatformReply reply)
@@ -185,7 +188,7 @@ public sealed class StaComHost : IWaveLabHost
             // Dispatch is committed here, but never hold this lock across COM.
         }
 
-        PlatformReply reply = Invoke(work.Stage);
+        PlatformReply reply = Invoke(work);
         lock (sync)
         {
             if (stopping)
@@ -204,8 +207,12 @@ public sealed class StaComHost : IWaveLabHost
 
     private bool Expired(Work work) => clock.GetElapsedTime(work.Started) >= deadline;
 
-    private PlatformReply Invoke(CallStage stage)
+    private PlatformReply Invoke(Work work)
     {
+        if (work.Read is { } read)
+            return InvokeCarrierRead(work, read);
+
+        CallStage stage = work.Stage;
         try
         {
             if (stage == CallStage.Activation)
@@ -223,11 +230,4 @@ public sealed class StaComHost : IWaveLabHost
         }
     }
 
-    private sealed class Work(CallStage stage, long started)
-    {
-        public CallStage Stage { get; } = stage;
-        public long Started { get; } = started;
-        public TaskCompletionSource<PlatformReply> Reply { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public ITimer Timer { get; set; } = null!;
-    }
 }

@@ -7,7 +7,7 @@ using WaveLab.Mcp.Contracts.Errors;
 namespace WaveLab.Mcp.Windows.ComHost;
 
 [SupportedOSPlatform("windows")]
-internal static class DispatchNative
+internal static partial class DispatchNative
 {
     private const uint LocalServer = 4;
     private const int IsReadyMember = 2;
@@ -54,7 +54,7 @@ internal static class DispatchNative
     internal static bool DecodeBoolean(ushort type, short value)
     {
         if (type != VariantBool || value is not (-1 or 0))
-            throw new InvalidOperationException("IsReady did not return a VARIANT_BOOL.");
+            throw new InvalidOperationException("The COM call did not return a VARIANT_BOOL.");
         return value == -1;
     }
 
@@ -206,11 +206,12 @@ internal static class DispatchNative
     }
 
     // The Windows x64 VARIANT union can hold a pair of pointers. Leave room for the full native result.
-    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    [StructLayout(LayoutKind.Explicit, Size = VariantSize)]
     private struct NativeVariant
     {
         [FieldOffset(0)] public ushort Type;
         [FieldOffset(8)] public short Boolean;
+        [FieldOffset(8)] public nint Pointer;
     }
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]

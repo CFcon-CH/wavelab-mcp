@@ -70,7 +70,7 @@ internal sealed class ProcessEvidence(string expectedPath, Func<string, ProcessS
         return stamp is { Id: > 0 } && string.Equals(stamp.Path, expectedPath, StringComparison.OrdinalIgnoreCase) ? stamp : null;
     }
 
-    private bool ProvePeer(nint proxy, int processId, Func<nint, int, bool> proveCallback)
+    internal bool ProvePeer(nint proxy, int processId, Func<nint, int, bool> proveCallback)
     {
         int? hint = proxyPid(proxy);
         if (processId <= directPidLimit)

@@ -9,7 +9,7 @@ using WaveLab.Mcp.Windows.Tests.ComHost;
 
 namespace WaveLab.Mcp.Windows.Tests.ComTestObject;
 
-public sealed class ReadOrderTests
+public sealed partial class ReadOrderTests
 {
     private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(5);
@@ -25,6 +25,7 @@ public sealed class ReadOrderTests
     [InlineData("high", null, 2, 3)]
     [InlineData("create-script", ErrorCode.NotDispatched, 1, 0)]
     [InlineData("create-audio", ErrorCode.NotDispatched, 2, 0)]
+    [InlineData("create-null-audio", ErrorCode.NotDispatched, 2, 0)]
     [InlineData("foreign-script", ErrorCode.NotDispatched, 2, 0)]
     [InlineData("foreign-audio", ErrorCode.NotDispatched, 2, 0)]
     [InlineData("high-no-script-callback", ErrorCode.NotDispatched, 2, 0)]
@@ -47,6 +48,9 @@ public sealed class ReadOrderTests
         host.Dispose();
         await host.Completion.WaitAsync(Watchdog);
         fixture.AssertCounts(attempts, calls);
+        if (scenario == "ok")
+            Assert.Equal(new[] { "ready:1", "ready:2", "create:script", "ready:3", "create:audio", "proof:script",
+                "proof:audio", Complete[0], "proof:script", Complete[1], Complete[2], "proof:audio" }, fixture.Events);
         if (scenario == "high")
             Assert.Equal(new[] { "script", "audio", "script", "audio" }, fixture.Callbacks);
     }
@@ -127,15 +131,18 @@ public sealed class ReadOrderTests
 
         internal Action<Guid>? BeforeCreate { get; set; }
         internal Action? OnExecute { get; set; }
+        internal Action<string>? OnCall { get; set; }
+        internal int ReadinessCalls { get; private set; }
+        internal List<string> Events { get; } = [];
         internal List<string> Callbacks { get; } = [];
         internal ManualTimeProvider Clock { get; } = new();
         internal StaComHost Host { get; }
 
-        internal ReadFixture(Process process, string scenario)
+        internal ReadFixture(Process process, string scenario, bool supplyFactory = true)
         {
             this.scenario = scenario;
             stamp = new(process.Id, process.StartTime.ToUniversalTime(), process.MainModule!.FileName);
-            Host = new StaComHost(OpenSession, Clock, Limit, Create);
+            Host = supplyFactory ? new StaComHost(OpenSession, Clock, Limit, Create) : new StaComHost(OpenSession, Clock, Limit);
         }
 
         internal async Task ReadyAsync()
@@ -147,19 +154,35 @@ public sealed class ReadOrderTests
         private DispatchComSession OpenSession()
         {
             sta = Environment.CurrentManagedThreadId;
-            var app = MakePointer(new ProbeDispatch(ProbeMode.Normal));
+            var app = MakePointer(new ReadApplicationProbe(CheckReady));
             bool high = scenario.StartsWith("high", StringComparison.Ordinal);
             var evidence = new ProcessEvidence(stamp.Path, _ => stamp, Hint, high ? 0 : int.MaxValue,
                 _ => new Version(1, 0));
             return new DispatchComSession(app, evidence, Callback);
         }
 
+        private bool CheckReady()
+        {
+            Events.Add($"ready:{++ReadinessCalls}");
+            return ReadinessCalls switch
+            {
+                2 => scenario != "not-ready-first",
+                3 => scenario != "not-ready-second",
+                _ => true,
+            };
+        }
+
         private int? Hint(nint proxy)
         {
             Assert.Equal(sta, Environment.CurrentManagedThreadId);
             if (!proxies.TryGetValue(proxy, out var kind))
+            {
+                if (scenario == "no-held-process")
+                    return null;
                 return scenario.StartsWith("high", StringComparison.Ordinal) ? ushort.MaxValue : stamp.Id;
+            }
             int count = proofs.GetValueOrDefault(proxy) + 1;
+            Events.Add($"proof:{kind}");
             proofs[proxy] = count;
             if (scenario == $"foreign-{kind}" || (scenario == $"lost-{kind}" && count == 2))
                 return stamp.Id + 1;
@@ -180,8 +203,11 @@ public sealed class ReadOrderTests
             Assert.Equal(sta, Environment.CurrentManagedThreadId);
             Assert.Equal(ApartmentState.STA, Thread.CurrentThread.GetApartmentState());
             string kind = clsid == ScriptClass ? "script" : "audio";
+            Events.Add($"create:{kind}");
             attempted.Add(clsid);
             BeforeCreate?.Invoke(clsid);
+            if (scenario == "create-null-audio" && clsid == AudioClass)
+                return 0;
             if (scenario == $"create-{kind}")
                 throw new COMException("Disposable factory refused the object.", PlatformErrors.AccessDenied);
             object fixture = clsid == ScriptClass ? new ReadScriptProbe(Execute) : new ReadAudioProbe(Record);
@@ -203,7 +229,9 @@ public sealed class ReadOrderTests
         private void Record(string call)
         {
             Assert.Equal(sta, Environment.CurrentManagedThreadId);
+            Events.Add(call);
             calls.Add(call);
+            OnCall?.Invoke(call);
             if (scenario == $"{call.Split(':', 2)[0]}-throws")
                 throw new COMException("Disposable dispatch refused the call.", PlatformErrors.CallRejected);
         }
