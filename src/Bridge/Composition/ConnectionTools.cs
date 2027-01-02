@@ -147,8 +147,9 @@ public static class ConnectionTools
         }
 
         // The name census detects ambiguity; only the host's proof can identify the COM target.
-        private StartProofFailure? CheckCensus()
+        private StartProofFailure? CheckCensus(CancellationToken deadline)
         {
+            deadline.ThrowIfCancellationRequested();
             var scan = surroundings.Observe(afterActivation: true);
             if (scan.WaveLabCount is null)
                 return new(StartProofStep.Census, StartProofStatus.Unavailable, scan.HResult);
@@ -161,29 +162,31 @@ public static class ConnectionTools
             int attempt = 0;
             while (true)
             {
-                deadline.ThrowIfCancellationRequested();
                 attempt++;
-                var failure = CheckCensus();
-                if (failure is null)
+                if (CheckCensus(deadline) is { } censusFailure)
                 {
-                    if (binding is { } current && !lifetime!.MayCheckReady(current))
-                        return (null, ErrorCode.OutcomeUnknown);
-                    deadline.ThrowIfCancellationRequested();
-                    var reply = await target.CheckReadyAsync().WaitAsync(deadline).ConfigureAwait(false);
-                    deadline.ThrowIfCancellationRequested();
-                    failure = binding is null ? readProofFailure?.Invoke() : binding.ReadProofFailure();
-                    if (reply.Error is not null)
-                        return (null, RecordFailure(failure, attempt, activated) ?? ErrorCode.OutcomeUnknown);
-                    if (reply.Value && failure is not { Status: not StartProofStatus.Unavailable })
+                    if (RecordFailure(censusFailure, attempt, activated) is { } censusError)
+                        return (null, censusError);
+                    await Task.Delay(ReadyInterval, clock, deadline).ConfigureAwait(false);
+                    continue;
+                }
+                if (binding is { } current && !lifetime!.MayCheckReady(current))
+                    return (null, ErrorCode.OutcomeUnknown);
+                deadline.ThrowIfCancellationRequested();
+                var reply = await target.CheckReadyAsync().WaitAsync(deadline).ConfigureAwait(false);
+                deadline.ThrowIfCancellationRequested();
+                var failure = binding is null ? readProofFailure?.Invoke() : binding.ReadProofFailure();
+                if (reply.Error is not null)
+                    return (null, RecordFailure(failure, attempt, activated) ?? ErrorCode.OutcomeUnknown);
+                if (reply.Value && failure is not { Status: not StartProofStatus.Unavailable })
+                {
+                    failure = CheckCensus(deadline) ?? failure;
+                    if (failure is null)
                     {
-                        failure = CheckCensus() ?? failure;
-                        if (failure is null)
-                        {
-                            var result = Verify(binding, deadline);
-                            if (result.Failure is null)
-                                return (result.Version, null);
-                            failure = result.Failure;
-                        }
+                        var result = Verify(binding, deadline);
+                        if (result.Failure is null)
+                            return (result.Version, null);
+                        failure = result.Failure;
                     }
                 }
                 if (RecordFailure(failure, attempt, activated) is { } terminal)

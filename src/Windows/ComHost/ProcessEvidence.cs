@@ -59,23 +59,7 @@ internal sealed class ProcessEvidence(string expectedPath, Func<string, ProcessS
         return failure;
     }
 
-    private static void Require(StartProofFailure? failure)
-    {
-        if (failure is not null)
-            throw new StartProofException(failure);
-    }
-
-    private static StartProofException Failed(StartProofStep step, StartProofStatus status) => new(new(step, status));
-
     internal static bool IsBusy(int hr) => hr is PlatformErrors.CallRejected or PlatformErrors.RetryLater;
-
-    internal bool ProvePeer(nint proxy, int processId, Func<nint, int, StartProofFailure?> proveCallback)
-    {
-        int? hint = proxyPid(proxy);
-        if (processId <= directPidLimit)
-            return hint == processId;
-        return hint == ushort.MaxValue && proveCallback(proxy, processId) is null;
-    }
 
     private ProcessStamp SampleExpected(StartProofStep step)
     {
@@ -85,6 +69,14 @@ internal sealed class ProcessEvidence(string expectedPath, Func<string, ProcessS
         if (!string.Equals(stamp.Path, expectedPath, StringComparison.OrdinalIgnoreCase))
             throw Failed(step, StartProofStatus.Conflict);
         return stamp;
+    }
+
+    internal bool ProvePeer(nint proxy, int processId, Func<nint, int, StartProofFailure?> proveCallback)
+    {
+        int? hint = proxyPid(proxy);
+        if (processId <= directPidLimit)
+            return hint == processId;
+        return hint == ushort.MaxValue && proveCallback(proxy, processId) is null;
     }
 
     private void RequireStartupPeer(nint proxy, int processId, Func<nint, int, StartProofFailure?> proveCallback)
@@ -109,6 +101,14 @@ internal sealed class ProcessEvidence(string expectedPath, Func<string, ProcessS
             throw new StartProofException(new(step, StartProofStatus.Unavailable, error.HResult));
         }
     }
+
+    private static void Require(StartProofFailure? failure)
+    {
+        if (failure is not null)
+            throw new StartProofException(failure);
+    }
+
+    private static StartProofException Failed(StartProofStep step, StartProofStatus status) => new(new(step, status));
 
     internal static ProcessStamp? Sample(string expectedPath)
     {

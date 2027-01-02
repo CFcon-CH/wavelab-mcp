@@ -104,8 +104,8 @@ public sealed class ConnectionTests
                 else
                     Assert.Equal(BlockScope.Session, host.Read().Status.Block);
                 Assert.Equal(1, Volatile.Read(ref opens));
-            }, timeout.Token, scenario == "different-process"
-                ? () => new StartProofFailure(StartProofStep.Version, StartProofStatus.Conflict) : null);
+            }, scenario == "different-process"
+                ? () => new StartProofFailure(StartProofStep.Version, StartProofStatus.Conflict) : null, timeout.Token);
         }
         finally
         {
@@ -130,7 +130,7 @@ public sealed class ConnectionTests
     }
 
     private static async Task ThroughAdapterAsync(string root, TimeProvider clock, ConnectionProfile profile, StaComHost com,
-        Func<BridgeHost, McpClient, CancellationToken, Task> run, CancellationToken token, Func<StartProofFailure?>? readFailure)
+        Func<BridgeHost, McpClient, CancellationToken, Task> run, Func<StartProofFailure?>? readFailure, CancellationToken token)
     {
         var platform = HostPlatforms.Detect();
         var folders = new SessionFolders(root, SessionFolders.PilotVersion);
