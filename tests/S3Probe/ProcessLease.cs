@@ -9,7 +9,7 @@ internal sealed class ProcessLease : IDisposable
 {
     private readonly Process process;
 
-    private ProcessLease(Process process, string expectedPath, int? fixturePid = null)
+    private ProcessLease(Process process, string expectedPath)
     {
         this.process = process;
         ExpectedPath = expectedPath;
@@ -17,8 +17,7 @@ internal sealed class ProcessLease : IDisposable
         {
             // Materialize and hold the kernel process handle, not just the numeric PID.
             _ = process.SafeHandle;
-            var identity = Describe(process, expectedPath);
-            Identity = fixturePid.HasValue ? identity with { Pid = fixturePid.Value } : identity;
+            Identity = Describe(process, expectedPath);
         }
         catch
         {
@@ -33,7 +32,7 @@ internal sealed class ProcessLease : IDisposable
     public bool Wait(TimeSpan limit) => process.WaitForExit((int)limit.TotalMilliseconds);
     public void Dispose() => process.Dispose();
 
-    public static ProcessLease Pin(int id, string path, int? fixturePid = null) => new(Process.GetProcessById(id), path, fixturePid);
+    public static ProcessLease Pin(int id, string path) => new(Process.GetProcessById(id), path);
 
     public static ProcessLease Launch(string path) => new(Process.Start(new ProcessStartInfo(path)
     {

@@ -20,7 +20,7 @@ internal sealed record ProbeReport(string Status, Candidate[]? Candidates = null
 [SupportedOSPlatform("windows")]
 internal sealed record ProbeSystem(Func<Candidate[]> Census, Func<int, ProcessLease> Pin, Func<ProcessLease> Launch,
     Func<DispatchComSession> Activate, Func<nint, int?> ProxyPid, Func<nint, int, bool> ProveCallbackPid, Func<int, bool> UniquePidHint,
-    Func<int, bool?> HasDcomParent, Func<Version?> ReadVersion);
+    Func<int, bool?> HasDcomParent, Func<Version?> ReadVersion, int DirectPidLimit = ushort.MaxValue);
 
 [SupportedOSPlatform("windows")]
 internal sealed class ProbeRun(ProbeSystem system, Version approvedVersion, ProbeDeadline deadline,
@@ -151,7 +151,7 @@ internal sealed class ProbeRun(ProbeSystem system, Version approvedVersion, Prob
         var target = process.Identity;
         bool eligible = version == approvedVersion && Fits(process, candidates);
         bool proved = eligible && ProvePid(session, process, pid);
-        if (!target.PidAbove65535)
+        if (target.Pid <= system.DirectPidLimit)
             return new(proved && system.UniquePidHint(target.Pid) && process.IsAlive, report);
         if (!proved)
             return new(false, report with { CallbackPidProof = "failed" });
@@ -166,7 +166,7 @@ internal sealed class ProbeRun(ProbeSystem system, Version approvedVersion, Prob
         // Fits already confirmed the pinned process's path and start time; reuse the product's PID rule.
         var target = process.Identity;
         var evidence = new ProcessEvidence(process.ExpectedPath,
-            _ => new(target.Pid, target.StartedUtc!.Value, process.ExpectedPath), _ => hint);
+            _ => new(target.Pid, target.StartedUtc!.Value, process.ExpectedPath), _ => hint, system.DirectPidLimit);
         using var proof = evidence.Capture(session.Proxy, system.ProveCallbackPid);
         return proof is not null;
     }

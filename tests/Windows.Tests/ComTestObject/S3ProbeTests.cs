@@ -106,18 +106,17 @@ public sealed class S3ProbeTests
         string status, string proof)
     {
         await using var fixture = new Fixture();
-        const int highPid = ushort.MaxValue + 1;
-        ProcessLease Launch() => ProcessLease.Pin(fixture.Start(mode: ProbeMode.CallbackMeasurement).Id, fixture.Path, highPid);
+        ProcessLease Launch() => ProcessLease.Pin(fixture.Start(mode: ProbeMode.CallbackMeasurement).Id, fixture.Path);
         bool callbackProved = false;
         Candidate[] Census()
         {
-            var candidates = ProcessLease.Census(fixture.Path).Select(candidate => candidate with { Pid = highPid }).ToArray();
-            return second && callbackProved ? [.. candidates, new(highPid + 1, DateTime.UtcNow, true)] : candidates;
+            var candidates = ProcessLease.Census(fixture.Path);
+            return second && callbackProved ? [.. candidates, new(ushort.MaxValue + 1, DateTime.UtcNow, true)] : candidates;
         }
 
         bool ProveCallback(nint proxy, int expected)
         {
-            Assert.Equal(highPid, expected);
+            Assert.Equal(fixture.First.Id, expected);
             // The allocator need not issue a high PID: the native callback still checks the actual RPC caller.
             callbackProved = DispatchNative.ProveCallbackPid(proxy, foreign ? Environment.ProcessId : fixture.First.Id);
             return callbackProved;
@@ -127,6 +126,7 @@ public sealed class S3ProbeTests
         {
             Launch = Launch, Census = Census, ProxyPid = _ => hint, ProveCallbackPid = ProveCallback,
             UniquePidHint = _ => throw new InvalidOperationException("A high PID is not a 16-bit hint."),
+            DirectPidLimit = 0, // Force the callback path while pinning the fixture's real process object.
         };
         var deadline = new ProbeDeadline(TimeSpan.FromSeconds(4));
         using var input = new StringReader("quit");
@@ -134,7 +134,7 @@ public sealed class S3ProbeTests
 
         Assert.Equal(status, result.Status);
         Assert.Equal(proof, CallbackStateInJson(result));
-        Assert.Equal(highPid, result.Target!.Pid);
+        Assert.Equal(fixture.First.Id, result.Target!.Pid);
         Assert.Equal(hint, result.IpidPid);
         var expected = new List<string> { "factory-entered" };
         if (hint == ushort.MaxValue)
@@ -151,21 +151,19 @@ public sealed class S3ProbeTests
     public async Task AFailedCallbackBeforeQuitReplacesTheEarlierSuccessfulProof()
     {
         await using var fixture = new Fixture();
-        const int highPid = ushort.MaxValue + 1;
         int callbacks = 0;
         DispatchComSession Open()
         {
             fixture.Start(mode: ProbeMode.CallbackMeasurement);
             // IsReady has its own separately tested proof; keep the observed callback count specific to S3.
-            return DispatchComSession.Open(fixture.Contract,
-                path => ProcessEvidence.Sample(path)! with { Id = 1 }, _ => 1, DispatchNative.ProveCallbackPid);
+            return DispatchComSession.Open(fixture.Contract, ProcessEvidence.Sample, _ => fixture.First.Id,
+                DispatchNative.ProveCallbackPid, directPidLimit: int.MaxValue);
         }
 
         var system = fixture.Operations() with
         {
             Activate = Open,
-            Census = () => ProcessLease.Census(fixture.Path).Select(candidate => candidate with { Pid = highPid }).ToArray(),
-            Pin = _ => ProcessLease.Pin(fixture.First.Id, fixture.Path, highPid),
+            DirectPidLimit = 0,
             ProxyPid = _ => ushort.MaxValue,
             HasDcomParent = _ => true,
             ProveCallbackPid = (proxy, _) => DispatchNative.ProveCallbackPid(proxy,
