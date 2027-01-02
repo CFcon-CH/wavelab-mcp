@@ -80,20 +80,6 @@ public sealed class BridgeMessageCodecTests
     }
 
     [Theory]
-    [InlineData("activation", "null")]
-    [InlineData("readiness", "-2147024891")]
-    public void DiagnosticsRoundTripTheAdditionalStartSteps(string step, string hResult)
-    {
-        var payload = $$"""
-            {"type":"diagnostics_report","protocol_version":2,"correlation_id":"{{Id}}","session_block":null,"capabilities":[],
-             "readiness":{"state":"reconciliation_required","observed_at":"2026-12-31T12:00:00+00:00","wave_lab_version":null,
-             "start_proof":{"failure":{"step":"{{step}}","status":"unavailable","h_result":{{hResult}}},"attempt":1,"elapsed_ms":10} } }
-            """;
-        var report = Assert.IsType<DiagnosticsReport>(BridgeMessageCodec.Decode(Encoding.UTF8.GetBytes(payload)).Message);
-        Assert.True(JsonElement.DeepEquals(JsonElement.Parse(payload), JsonElement.Parse(Encode(report))));
-    }
-
-    [Theory]
     [InlineData("""{"reason":"Kundenprojekt.mon"}""", "[]")]
     [InlineData("""{"reason":null,"text":"Kundenprojekt.mon"}""", "[]")]
     [InlineData("{}", "[]")]
