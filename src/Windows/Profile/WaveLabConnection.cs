@@ -47,6 +47,6 @@ internal sealed class WaveLabConnection
             Volatile.Write(ref session, opened);
             return opened;
         }, clock, DeadlineTable.Get(DeadlineKind.TotalStart).Limit);
-        return (host, profile.VerifyInstance, () => null);
+        return (host, profile.VerifyStartInstance, () => Volatile.Read(ref session)?.ProofFailure);
     }
 }

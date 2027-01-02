@@ -155,8 +155,25 @@ public sealed partial class ConnectionTests
                         await child.WaitForExitAsync().WaitAsync(Watchdog);
                     }
                 }
-                File.Delete(image);
+                await DeleteFixtureImageAsync(image);
                 Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    private static async Task DeleteFixtureImageAsync(string image)
+    {
+        using var limit = new CancellationTokenSource(Watchdog);
+        while (true)
+        {
+            try
+            {
+                File.Delete(image);
+                return;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException && !limit.IsCancellationRequested)
+            {
+                await Task.Delay(50, limit.Token);
             }
         }
     }
