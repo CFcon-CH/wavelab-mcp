@@ -80,6 +80,23 @@ public sealed class BridgeDiagnosticsTests
         Assert.DoesNotContain(report.Capabilities, finding => finding.Released);
     }
 
+    [Fact]
+    public void ANewTerminalReadinessObservationIncludesItsCapabilityRefusal()
+    {
+        var fixture = new DispatchFixture();
+        var queue = fixture.Create(SessionState.Connecting);
+        ReadinessFinding Observe()
+        {
+            // The start settles between the status and the readiness read.
+            fixture.CapabilityBlock = ErrorCode.VerificationFailed;
+            return new(SessionState.ReconciliationRequired, fixture.Clock.GetUtcNow(), null);
+        }
+        var diagnostics = new BridgeDiagnostics(queue, fixture, fixture, name => name == CapabilityName.CheckReady, Observe);
+        var report = diagnostics.Answer(new DiagnosticsRequest(Guid.NewGuid()));
+        Assert.Equal(SessionState.ReconciliationRequired, report.Readiness?.State);
+        Assert.Equal(ErrorCode.VerificationFailed, report.Capabilities.Single(item => item.Name == CapabilityName.Connect).Block?.Reason);
+    }
+
     [Theory]
     [InlineData(CapabilityName.Connect, null, null, true)]
     [InlineData(CapabilityName.Connect, ErrorCode.JournalMissing, null, false)]

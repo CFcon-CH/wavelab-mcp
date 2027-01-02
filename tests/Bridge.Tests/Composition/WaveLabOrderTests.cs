@@ -30,6 +30,11 @@ public sealed class WaveLabOrderTests
             capability.Release.TrySetResult();
             Assert.Equal(ErrorCode.OutcomeUnknown, HostFixture.CodeOf(await running));
             Assert.Single(test.Bridge.Read().Open);
+            if (state == WaveLabProcessState.Exited)
+            {
+                await HostFixture.UntilAsync(() => instance.Process.Disposals == 1);
+                Assert.Equal(WaveLabOpening.RestartRequired, test.Bridge.Read().WaveLabOpening);
+            }
             await test.Bridge.OpenWaveLabAsync();
             Assert.Equal(1, test.Factories);
             Assert.Equal(1, capability.Calls);

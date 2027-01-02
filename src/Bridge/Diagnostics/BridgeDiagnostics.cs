@@ -22,9 +22,11 @@ public sealed class BridgeDiagnostics(IStatusSource status, IJournal journal, IC
     {
         // The status decides: while an order runs, the journal reports its open entry, which is no block.
         BlockFinding? session = status.Read().Block == BlockScope.Session ? new BlockFinding(journal.FindBlock()) : null;
+        // Read readiness before capability blocks: a terminal observation already published its refusal.
+        var readiness = readReadiness?.Invoke();
         return new DiagnosticsReport(request.CorrelationId, session, [.. Enum.GetValues<CapabilityName>().Select(name => Find(name, session is null))])
         {
-            Readiness = readReadiness?.Invoke(),
+            Readiness = readiness,
         };
     }
 
