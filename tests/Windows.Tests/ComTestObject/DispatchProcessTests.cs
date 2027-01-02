@@ -42,6 +42,7 @@ public sealed partial class DispatchProcessTests
     [InlineData("high-success", ErrorCode.OutcomeUnknown)]
     [InlineData("high-replaced", ErrorCode.VerificationFailed)]
     [InlineData("before-denied", ErrorCode.OutcomeUnknown)]
+    [InlineData("sample-com", ErrorCode.OutcomeUnknown)]
     [InlineData("after-denied", ErrorCode.OutcomeUnknown)]
     [InlineData("marshal-denied", ErrorCode.OutcomeUnknown)]
     [InlineData("short-objref", ErrorCode.OutcomeUnknown)]
@@ -107,6 +108,8 @@ public sealed partial class DispatchProcessTests
                 int attempt = ++snapshots;
                 if (scenario == "before-denied" && attempt == 1 || scenario == "after-denied" && attempt == 2)
                     throw new Win32Exception(5);
+                if (scenario == "sample-com")
+                    throw new COMException("Fixture sample unavailable.", PlatformErrors.AccessDenied);
                 if (scenario == "exited" && attempt == 2)
                 {
                     End(responder);
@@ -194,7 +197,7 @@ public sealed partial class DispatchProcessTests
                 Assert.Equal(new StartProofFailure(StartProofStep.ProcessHandle, StartProofStatus.Exited, PlatformErrors.AccessDenied), finding.StartProof?.Failure);
             if (scenario == "high-silent")
                 Assert.Equal(new StartProofFailure(StartProofStep.Callback, StartProofStatus.Unavailable, unchecked((int)0x80040202)), finding.StartProof?.Failure);
-            if (scenario == "before-denied")
+            if (scenario is "before-denied" or "sample-com")
                 Assert.Equal(new StartProofFailure(StartProofStep.Sample, StartProofStatus.Unavailable, PlatformErrors.AccessDenied), finding.StartProof?.Failure);
             Assert.Equal(error is null ? SessionState.Ready : SessionState.ReconciliationRequired, finding.State);
             Assert.Equal(error is null ? version : null, profile.VerifyProcess());
