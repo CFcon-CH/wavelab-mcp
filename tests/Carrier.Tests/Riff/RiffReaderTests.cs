@@ -87,7 +87,7 @@ public sealed class RiffReaderTests
         var marker = Note("{}"u8.ToArray());
         Assert.Null(RiffReader.Read(Wave(marker), out _));
         Invalid(BuildRiff(Chunk("fmt ", Format()), Chunk("data", new byte[4]), Chunk("cue ", Cues(19)),
-            List(LabelChunk(19), marker, Chunk("ltxt", Tagged(19, new byte[16])))));
+            List(LabelChunk(19), Chunk("ltxt", marker[8..]))));
     }
 
     [Fact]
