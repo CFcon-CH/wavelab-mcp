@@ -54,9 +54,9 @@ internal sealed class DispatchComSession : IComSession
                 before = null; // The cached image now owns the handle.
             }
 
-            // A definitive capture failure ends polling even if IsReady is false. The
-            // verifier sees no Reached evidence, so ConnectionTools cannot report READY.
-            return ready || before is null;
+            // A definitive proof failure leaves Reached empty. Once IsReady is true,
+            // verification rejects that attempt; until then, keep the normal poll.
+            return ready;
         }
         finally
         {
