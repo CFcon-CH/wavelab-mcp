@@ -88,15 +88,6 @@ public sealed partial class StaComHost : IWaveLabHost
         }
     }
 
-    // Caller holds sync. A timer arriving immediately waits until the work is visible.
-    private Task<PlatformReply> Enqueue(Work work)
-    {
-        work.Timer = clock.CreateTimer(Expire, work, deadline, Timeout.InfiniteTimeSpan);
-        active = work;
-        wake.Set();
-        return work.Reply.Task;
-    }
-
     private void Expire(object? state)
     {
         lock (sync)

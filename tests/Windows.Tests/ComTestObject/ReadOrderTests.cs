@@ -19,6 +19,7 @@ public sealed partial class ReadOrderTests
         "fixture", EffectClass.None, JsonSerializer.SerializeToElement(new { script = "client.js", source = "client.wav" }));
     private static readonly CarrierReadInput Input = new("locked-ü.js", "private-源.wav", "private-out.wav", "%factory%/WAV");
     private static readonly string[] Complete = ["script:locked-ü.js", "open:private-源.wav", "save:private-out.wav:%factory%/WAV"];
+    private static readonly string[] ExpectedCallbacks = ["script", "audio", "script", "audio"];
 
     [Theory]
     [InlineData("ok", null, 2, 3)]
@@ -52,7 +53,7 @@ public sealed partial class ReadOrderTests
             Assert.Equal(new[] { "ready:1", "ready:2", "create:script", "ready:3", "create:audio", "proof:script",
                 "proof:audio", Complete[0], "proof:script", Complete[1], Complete[2], "proof:audio" }, fixture.Events);
         if (scenario == "high")
-            Assert.Equal(new[] { "script", "audio", "script", "audio" }, fixture.Callbacks);
+            Assert.Equal(ExpectedCallbacks, fixture.Callbacks);
     }
 
     [Fact]
