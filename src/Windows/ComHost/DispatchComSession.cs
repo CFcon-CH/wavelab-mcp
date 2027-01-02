@@ -14,7 +14,7 @@ internal sealed class DispatchComSession : IComSession
     private readonly Func<nint, int, bool> proveCallback;
     private ProcessImage? reached;
 
-    private DispatchComSession(nint proxy, ProcessEvidence evidence, Func<nint, int, bool> proveCallback)
+    internal DispatchComSession(nint proxy, ProcessEvidence evidence, Func<nint, int, bool> proveCallback)
     {
         this.proxy = proxy;
         this.evidence = evidence;

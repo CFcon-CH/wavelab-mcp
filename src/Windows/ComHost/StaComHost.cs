@@ -39,6 +39,11 @@ public sealed class StaComHost : IWaveLabHost
         worker.Start();
     }
 
+    internal StaComHost(Func<IComSession> open, TimeProvider clock, TimeSpan deadline, Func<Guid, nint> factory)
+        : this(open, clock, deadline) { }
+
+    internal void BindCarrierRead(Order order, CarrierReadInput input) { }
+
     /// <summary>Completes after STA termination. A blocked call is not interrupted by disposal.</summary>
     public Task Completion => completion.Task;
 
