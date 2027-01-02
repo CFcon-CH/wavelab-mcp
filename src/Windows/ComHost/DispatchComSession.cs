@@ -18,7 +18,7 @@ internal sealed class DispatchComSession : IComSession
     private StartProofFailure? proofFailure;
     private ProcessImage? reached;
 
-    private DispatchComSession(nint proxy, ProcessEvidence evidence, Func<nint, int, StartProofFailure?> proveCallback, Version expectedVersion)
+    internal DispatchComSession(nint proxy, ProcessEvidence evidence, Func<nint, int, StartProofFailure?> proveCallback, Version expectedVersion)
     {
         this.proxy = proxy;
         this.evidence = evidence;
@@ -29,6 +29,13 @@ internal sealed class DispatchComSession : IComSession
     // These cached values are read after the STA acknowledges the poll; neither getter calls COM.
     public ProcessImage? Reached => Volatile.Read(ref reached);
     public StartProofFailure? ProofFailure => Volatile.Read(ref proofFailure);
+
+    // Carrier work borrows the proven process on the STA and never retries its own peer checks.
+    internal WindowsWaveLabProcess? CarrierProcess => Reached?.Process;
+    internal bool IsReadyForCarrier() => DispatchNative.IsReady(proxy);
+    internal bool ProveCarrierReference(nint reference, WindowsWaveLabProcess process) =>
+        evidence.ProvePeer(reference, process.Id, proveCallback);
+
 
     public static DispatchComSession Open(RegisteredContract contract) =>
         Open(contract, ProcessEvidence.Sample, DispatchNative.ProxyPid, DispatchNative.CheckCallbackPid);

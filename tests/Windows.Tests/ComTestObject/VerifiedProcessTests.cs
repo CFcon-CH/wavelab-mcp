@@ -47,7 +47,8 @@ public sealed class VerifiedProcessTests
                 Assert.False(pinned.Matches(stamp with { Id = Environment.ProcessId }));
                 Assert.False(pinned.Matches(stamp with { Path = image + ".different" }));
                 var noVersion = new ProcessEvidence(image, _ => stamp, _ => child.Id, int.MaxValue, _ => null);
-                Assert.Null(noVersion.Confirm(0, pinned, (_, _) => false));
+                Assert.Equal(new StartProofFailure(StartProofStep.Version, StartProofStatus.Unavailable),
+                    Assert.Throws<StartProofException>(() => noVersion.ConfirmAttempt(0, pinned, (_, _) => null)).Failure);
 
                 host.Dispose();
                 await host.Completion.WaitAsync(Watchdog);
@@ -66,7 +67,8 @@ public sealed class VerifiedProcessTests
                         signalledDuringVersion = SpinWait.SpinUntil(() => proof.Process.Read() == WaveLabProcessState.Exited, Watchdog);
                         return contract.FileVersion;
                     });
-                    Assert.Null(exitsDuringVersion.Confirm(0, pinned, (_, _) => false));
+                    Assert.Equal(new StartProofFailure(StartProofStep.ProcessHandle, StartProofStatus.Exited),
+                        Assert.Throws<StartProofException>(() => exitsDuringVersion.ConfirmAttempt(0, pinned, (_, _) => null)).Failure);
                     Assert.True(signalledDuringVersion);
                     Assert.Equal(WaveLabProcessState.Exited, proof.Process.Read());
                     Assert.False(other.HasExited);

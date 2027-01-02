@@ -1,6 +1,5 @@
-using System.Diagnostics;
 using System.ComponentModel;
-using System.Runtime.InteropServices;
+using System.Diagnostics;
 using System.Runtime.Versioning;
 using Microsoft.Win32.SafeHandles;
 using WaveLab.Mcp.Contracts.Errors;
@@ -15,38 +14,8 @@ internal sealed record ProcessStamp(int Id, DateTime Started, string Path);
 internal sealed class ProcessEvidence(string expectedPath, Func<string, ProcessStamp?> sample, Func<nint, int?> proxyPid,
     int directPidLimit = ushort.MaxValue, Func<string, Version?>? readVersion = null, Func<int, SafeProcessHandle>? openProcess = null)
 {
-    public WindowsWaveLabProcess? Capture(nint proxy, Func<nint, int, bool> proveCallback)
-    {
-        WindowsWaveLabProcess? held = null;
-        try
-        {
-            CaptureAttempt(proxy, ref held, LegacyCallback(proveCallback));
-            var proven = held;
-            held = null;
-            return proven;
-        }
-        catch (StartProofException failure) { return LegacyFailure<WindowsWaveLabProcess>(failure); }
-        finally
-        {
-            held?.Dispose();
-        }
-    }
-
-    public ProcessImage? Confirm(nint proxy, WindowsWaveLabProcess before, Func<nint, int, bool> proveCallback)
-    {
-        try { return ConfirmAttempt(proxy, before, LegacyCallback(proveCallback)); }
-        catch (StartProofException failure) { return LegacyFailure<ProcessImage>(failure); }
-    }
-
     internal static Func<nint, int, StartProofFailure?> LegacyCallback(Func<nint, int, bool> callback) =>
         (proxy, pid) => callback(proxy, pid) ? null : new(StartProofStep.Callback, StartProofStatus.Unavailable);
-
-    private static T? LegacyFailure<T>(StartProofException failure) where T : class
-    {
-        if (failure.Failure.HResult is { } hr && IsBusy(hr))
-            throw new COMException("The process proof call was busy.", hr);
-        return null;
-    }
 
     internal void CaptureAttempt(nint proxy, ref WindowsWaveLabProcess? held, Func<nint, int, StartProofFailure?> callback)
     {
@@ -58,7 +27,7 @@ internal sealed class ProcessEvidence(string expectedPath, Func<string, ProcessS
             step = StartProofStep.ProcessHandle;
             held ??= new((openProcess ?? ProcessNative.OpenForProof)(stamp.Id), stamp.Id);
             Require(held.CheckIdentity(stamp));
-            ProvePeer(proxy, stamp.Id, callback);
+            RequireStartupPeer(proxy, stamp.Id, callback);
         }
         catch (Exception error) { throw Classify(error, step, held); }
     }
@@ -71,7 +40,7 @@ internal sealed class ProcessEvidence(string expectedPath, Func<string, ProcessS
             var stamp = SampleExpected(step);
             step = StartProofStep.ProcessHandle;
             Require(held.CheckIdentity(stamp));
-            ProvePeer(proxy, stamp.Id, callback);
+            RequireStartupPeer(proxy, stamp.Id, callback);
             step = StartProofStep.Version;
             var version = (readVersion ?? ReadVersion)(stamp.Path) ?? throw Failed(step, StartProofStatus.Unavailable);
             Require(held.CheckRunning());
@@ -98,9 +67,15 @@ internal sealed class ProcessEvidence(string expectedPath, Func<string, ProcessS
 
     private static StartProofException Failed(StartProofStep step, StartProofStatus status) => new(new(step, status));
 
-    internal static bool IsBusy(Exception failure) => failure is COMException com && IsBusy(com.HResult);
-
     internal static bool IsBusy(int hr) => hr is PlatformErrors.CallRejected or PlatformErrors.RetryLater;
+
+    internal bool ProvePeer(nint proxy, int processId, Func<nint, int, StartProofFailure?> proveCallback)
+    {
+        int? hint = proxyPid(proxy);
+        if (processId <= directPidLimit)
+            return hint == processId;
+        return hint == ushort.MaxValue && proveCallback(proxy, processId) is null;
+    }
 
     private ProcessStamp SampleExpected(StartProofStep step)
     {
@@ -112,7 +87,7 @@ internal sealed class ProcessEvidence(string expectedPath, Func<string, ProcessS
         return stamp;
     }
 
-    private void ProvePeer(nint proxy, int processId, Func<nint, int, StartProofFailure?> proveCallback)
+    private void RequireStartupPeer(nint proxy, int processId, Func<nint, int, StartProofFailure?> proveCallback)
     {
         var step = StartProofStep.Ipid;
         try
