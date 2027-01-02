@@ -36,6 +36,7 @@ public static class ConnectionTools
         SurroundingsCheck surroundings, WaveLabLifetime? lifetime) : ICapability, IDispatchPermission
     {
         private static readonly TimeSpan Limit = DeadlineTable.Get(DeadlineKind.TotalStart).Limit;
+        private static readonly TimeSpan ReadyInterval = TimeSpan.FromMilliseconds(250);
         private static readonly JsonElement Ready = JsonSerializer.SerializeToElement(new { state = "ready" });
         private Observation observation = new(new(SessionState.Disconnected, clock.GetUtcNow(), null), profileBlock);
 
@@ -139,13 +140,9 @@ public static class ConnectionTools
             if (!activation.Value)
                 return (null, ErrorCode.OutcomeUnknown);
             deadline.ThrowIfCancellationRequested();
-            if (HasAmbiguousProcessCensus())
-                return (null, ErrorCode.VerificationFailed);
-            if (binding is not null && !lifetime!.MayCheckReady(binding))
-                return (null, ErrorCode.OutcomeUnknown);
-            PlatformReply ready = await target.CheckReadyAsync().WaitAsync(deadline).ConfigureAwait(false);
-            if (ready.Error is not null || !ready.Value)
-                return (null, ErrorCode.OutcomeUnknown);
+            if (await WaitForReadyAsync(target, binding, deadline).ConfigureAwait(false) is { } readinessError)
+                return (null, readinessError);
+            deadline.ThrowIfCancellationRequested();
             if (HasAmbiguousProcessCensus())
                 return (null, ErrorCode.VerificationFailed);
             if (binding is not null)
@@ -156,6 +153,25 @@ public static class ConnectionTools
 
         // The name census detects ambiguity; only the host's proof can identify the COM target.
         private bool HasAmbiguousProcessCensus() => surroundings.Observe().WaveLabCount is not (<= 1);
+
+        private async Task<ErrorCode?> WaitForReadyAsync(IPlatformAccess target, WaveLabBinding? binding, CancellationToken deadline)
+        {
+            while (true)
+            {
+                bool ambiguous = HasAmbiguousProcessCensus();
+                if (ambiguous)
+                    return ErrorCode.VerificationFailed;
+                if (binding is { } current && !lifetime!.MayCheckReady(current))
+                    return ErrorCode.OutcomeUnknown;
+                deadline.ThrowIfCancellationRequested();
+                var reply = await target.CheckReadyAsync().WaitAsync(deadline).ConfigureAwait(false);
+                if (reply.Error is not null)
+                    return ErrorCode.OutcomeUnknown;
+                if (reply.Value)
+                    return null;
+                await Task.Delay(ReadyInterval, clock, deadline).ConfigureAwait(false);
+            }
+        }
 
         private void Publish(SessionState state, Version? version, ErrorCode? error, ErrorCode? refusal = null) =>
             Volatile.Write(ref observation, new Observation(new(state, clock.GetUtcNow(), version) { RefusalReason = refusal }, error));
