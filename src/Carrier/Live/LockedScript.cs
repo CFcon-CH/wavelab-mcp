@@ -21,8 +21,8 @@ public sealed class LockedScript : IDisposable
     public string Sha256 { get; }
 
     /// <summary>
-    /// Locks first and compares then, so a change after the writing is noticed. Conflict: other content, or the path no longer
-    /// leads to the script in the folder of this order.
+    /// Locks first and compares then, so a change after the writing is noticed. Conflict: other content, or the name belongs to a
+    /// link or a folder by now.
     /// </summary>
     public static ErrorCode? Open(CarrierWorkspace workspace, byte[] written, out LockedScript? script)
     {

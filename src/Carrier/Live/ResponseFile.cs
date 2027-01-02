@@ -7,8 +7,8 @@ namespace WaveLab.Mcp.Carrier.Live;
 
 /// <summary>Returns the content if the rule takes the file as finished, otherwise null. It may throw like any file access.</summary>
 /// <param name="open">
-/// Opens the response in the folder of this order. The rule only chooses what others may do meanwhile. Null if the folder was
-/// replaced or the name does not belong to a file.
+/// Opens the response in the folder of this order. The rule only chooses what others may do meanwhile. Null if the name does not
+/// belong to a file.
 /// </param>
 public delegate byte[]? FinishedFileRule(Func<FileShare, Stream?> open);
 
@@ -35,8 +35,7 @@ public sealed class ResponseFile
     }
 
     /// <summary>
-    /// Call it before the execution. Conflict: there is already a file, so a later answer could not be told apart, or the path no
-    /// longer leads to the folder of this order.
+    /// Call it before the execution. Conflict: there is already a file, so a later answer could not be told apart.
     /// </summary>
     public static ErrorCode? Expect(CarrierWorkspace workspace, TimeProvider clock, FinishedFileRule finished, out ResponseFile? file)
     {

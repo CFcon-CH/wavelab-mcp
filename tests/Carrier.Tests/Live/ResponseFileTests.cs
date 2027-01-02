@@ -120,21 +120,6 @@ public sealed class ResponseFileTests : IDisposable
     }
 
     [Fact]
-    public async Task AnAnswerInAnotherFolderAtTheSamePathIsNeverAccepted()
-    {
-        var clock = new WaitingClock(wait =>
-        {
-            if (wait != 1)
-                return;
-            folders.ReplaceTarget(byLink: false);
-            Write(Good);
-        });
-        Assert.Equal(new ResponseReading(null, ErrorCode.OutcomeUnknown), await ReadAsync(clock));
-        Assert.Equal(Limit, clock.Waits);
-        Assert.Equal(Good, await File.ReadAllBytesAsync(workspace.ResponseFile));
-    }
-
-    [Fact]
     public async Task TheRuleForFinishedFilesCanBeReplaced()
     {
         var clock = new WaitingClock(_ => { });

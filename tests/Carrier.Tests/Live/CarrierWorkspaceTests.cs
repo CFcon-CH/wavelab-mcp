@@ -81,25 +81,26 @@ public sealed class CarrierWorkspaceTests : IDisposable
         Assert.Equal(Content, File.ReadAllBytes(workspace.ScriptFile));
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void WritesAndLocksNothingInAnotherFolderAtTheSamePath(bool byLink)
+    [Fact]
+    public void HoldsTheFolderUntilTheCleanUp()
+    {
+        using var workspace = folders.Create();
+        Assert.Null(workspace.WriteCarrier(Content));
+        Assert.Null(workspace.WriteScript(Content));
+        Assert.Null(workspace.ExpectResponse());
+        Assert.True(folders.IsHeld);
+        Assert.True(workspace.CleanUp());
+        Assert.False(folders.IsHeld);
+    }
+
+    [Fact]
+    public void CanBeReleasedWithoutDeletingAnything()
     {
         var workspace = folders.Create();
-        string other = folders.ReplaceTarget(byLink);
-        Assert.Equal(ErrorCode.Conflict, workspace.WriteCarrier(Content));
-        Assert.Equal(ErrorCode.Conflict, workspace.WriteScript(Content));
-        Assert.Equal(ErrorCode.Conflict, workspace.ExpectResponse());
-        Assert.Empty(Directory.GetFileSystemEntries(other));
-
-        string script = Path.Combine(other, "order.js");
-        File.WriteAllBytes(script, Content);
-        Assert.Equal(ErrorCode.Conflict, LockedScript.Open(workspace, Content, out var locked));
-        Assert.Null(locked);
-        Assert.False(workspace.CleanUp());
-        Assert.Equal([script], Directory.GetFileSystemEntries(other));
-        Assert.Equal(Content, File.ReadAllBytes(script));
+        Assert.Null(workspace.WriteCarrier(Content));
+        workspace.Dispose();
+        Assert.False(folders.IsHeld);
+        Assert.Equal(Content, File.ReadAllBytes(workspace.CarrierFile));
     }
 
     [Fact]
@@ -151,24 +152,6 @@ public sealed class CarrierWorkspaceTests : IDisposable
         Assert.Equal(Content, File.ReadAllBytes(Path.Combine(moved, "carrier.wav")));
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void NeverCleansUpAnotherFolderAtTheSamePath(bool isEmpty)
-    {
-        var workspace = folders.Create();
-        Assert.Null(workspace.WriteCarrier(Content));
-        Directory.Move(workspace.Folder, Path.Combine(folders.Base, "moved"));
-        Directory.CreateDirectory(workspace.Folder);
-        folders.Identity = "second";
-        string[] kept = isEmpty ? [] : [workspace.CarrierFile];
-        foreach (string path in kept)
-            File.WriteAllBytes(path, Content);
-        Assert.False(workspace.CleanUp());
-        Assert.Equal(kept, Directory.GetFileSystemEntries(workspace.Folder));
-        Assert.All(kept, path => Assert.Equal(Content, File.ReadAllBytes(path)));
-    }
-
     [Fact]
     public void BlocksAtTheNumberOfLeftoversAndDeletesNone()
     {
@@ -202,10 +185,10 @@ public sealed class CarrierWorkspaceTests : IDisposable
     private void RefusesWithoutCreating(ErrorCode expected)
     {
         bool called = false;
-        Assert.Equal(expected, folders.TryCreate(out var workspace, _ =>
+        Assert.Equal(expected, folders.TryCreate(out var workspace, path =>
         {
             called = true;
-            return folders.Identity;
+            return folders.Hold(path);
         }));
         Assert.Null(workspace);
         Assert.False(called);

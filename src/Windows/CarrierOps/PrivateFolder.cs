@@ -7,22 +7,33 @@ using static WaveLab.Mcp.Windows.CarrierOps.FolderEntry;
 namespace WaveLab.Mcp.Windows.CarrierOps;
 
 /// <summary>
-/// Creates a folder exclusively, and writes, reads and deletes only in that one. The usual calls accept an existing folder, follow
-/// links in the path and take whatever has the name by then. Here every name is opened inside the folder that was checked just
-/// before, so a path that changes meanwhile leads nowhere else.
+/// A folder that was created exclusively and stays open until it is released. Windows refuses to rename, replace or delete an open
+/// folder and its parents, so the path leads to this folder for every program, without a check before each access. Files are opened
+/// inside the open folder, never by their path.
 /// </summary>
 [SupportedOSPlatform("windows")]
-public static class PrivateFolder
+public sealed class PrivateFolder : IDisposable
 {
+    private readonly string path;
+    private readonly string identity;
+    private readonly SafeFileHandle held;
+
+    private PrivateFolder(string path, SafeFileHandle held)
+    {
+        this.path = path;
+        this.held = held;
+        identity = Identify(held);
+    }
+
     /// <summary>
     /// Creates a folder and its missing parents for the current user and the system only, without inherited rights. Existing
     /// parents stay as they are.
     /// </summary>
     /// <param name="path">A full path on a drive.</param>
     /// <returns>
-    /// The identity of the new folder. Null if the name is taken or a parent is a link. Then nothing was changed there.
+    /// The new folder, held from its creation on. Null if the name is taken or a parent is a link. Then nothing was changed there.
     /// </returns>
-    public static string? Create(string path)
+    public static PrivateFolder? Create(string path)
     {
         using var user = WindowsIdentity.GetCurrent();
         var access = new DirectorySecurity();
@@ -34,31 +45,24 @@ public static class PrivateFolder
         if (parent is null)
             return null;
         int status = Open(parent, Path.GetFileName(path), Traverse, CreateNew, null, rights, out var folder);
-        using (folder)
-            return status == NameTaken ? null : Identify(Require(status, folder));
+        return status == NameTaken ? null : new PrivateFolder(path, Require(status, folder));
     }
 
-    /// <summary>Creates a file in the folder with this identity and opens it for writing. Nobody else can open it meanwhile.</summary>
-    /// <returns>Null if the path no longer leads to this folder or the name is taken. Then nothing was changed.</returns>
-    public static FileStream? CreateFile(string path, string identity, string name)
+    /// <summary>Creates a file in the folder and opens it for writing. Nobody else can open it meanwhile.</summary>
+    /// <returns>Null if the name is taken. Then nothing was changed.</returns>
+    public FileStream? CreateFile(string name)
     {
-        using var folder = OpenOwn(path, identity, Traverse);
-        if (folder is null)
-            return null;
-        int status = Open(folder, name, WriteData, CreateNew, FileShare.None, null, out var file);
+        int status = Open(held, name, WriteData, CreateNew, FileShare.None, null, out var file);
         return status == NameTaken ? null : new FileStream(Require(status, file), FileAccess.Write);
     }
 
-    /// <summary>Opens a file in the folder with this identity for reading.</summary>
+    /// <summary>Opens a file in the folder for reading.</summary>
     /// <param name="share">What others may do with the file while it is open.</param>
-    /// <returns>Null if the path no longer leads to this folder, or if the name belongs to a link or a folder.</returns>
+    /// <returns>Null if the name belongs to a link or a folder.</returns>
     /// <exception cref="FileNotFoundException">Nothing in the folder has this name.</exception>
-    public static FileStream? ReadFile(string path, string identity, string name, FileShare share)
+    public FileStream? ReadFile(string name, FileShare share)
     {
-        using var folder = OpenOwn(path, identity, Traverse);
-        if (folder is null)
-            return null;
-        int status = Open(folder, name, ReadData, OpenExisting, share, null, out var file);
+        int status = Open(held, name, ReadData, OpenExisting, share, null, out var file);
         if (status == NameMissing)
             throw new FileNotFoundException("Nothing in the folder has this name.", name);
         if (IsPlainFile(Require(status, file)))
@@ -68,14 +72,16 @@ public static class PrivateFolder
     }
 
     /// <summary>
-    /// Deletes the own files in the folder and then the folder, if the path still leads to the folder with this identity and no
-    /// parent is a link. Links and folders inside stay, as does a file that is in use.
+    /// Ends the hold, then deletes the own files in the folder and the folder itself. Deleting needs another access, which the hold
+    /// refuses to everybody, so the path is checked again: it must lead to this folder and over no link. Links and folders inside
+    /// stay, as does a file that is in use. It can be repeated.
     /// </summary>
     /// <param name="isOwn">Decides by the name of a file. Not asked if another folder is there.</param>
     /// <returns>False if another folder is there, then nothing was changed, or if something is left in the folder.</returns>
-    public static bool Remove(string path, string identity, Func<string, bool> isOwn)
+    public bool Remove(Func<string, bool> isOwn)
     {
-        using var folder = OpenOwn(path, identity, ReadData | DeleteEntry);
+        held.Dispose();
+        using var folder = OpenOwn();
         if (folder is null)
             return false;
         // The path only supplies names. What is deleted is looked up in the open folder.
@@ -84,13 +90,16 @@ public static class PrivateFolder
         return Delete(folder);
     }
 
+    /// <summary>Ends the hold and deletes nothing.</summary>
+    public void Dispose() => held.Dispose();
+
     /// <summary>Null if the path leads to another folder or over a link. The folder cannot be replaced while it is open.</summary>
-    private static SafeFileHandle? OpenOwn(string path, string identity, uint access)
+    private SafeFileHandle? OpenOwn()
     {
         using var parent = OpenParent(path, OpenExisting, null);
         if (parent is null)
             return null;
-        var folder = OpenFolder(parent, Path.GetFileName(path), access, OpenExisting, null);
+        var folder = OpenFolder(parent, Path.GetFileName(path), ReadData | DeleteEntry, OpenExisting, null);
         if (!IsLink(folder) && Identify(folder) == identity)
             return folder;
         folder.Dispose();

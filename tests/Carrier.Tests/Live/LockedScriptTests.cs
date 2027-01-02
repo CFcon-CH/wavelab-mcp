@@ -63,5 +63,15 @@ public sealed class LockedScriptTests : IDisposable
         Assert.Null(script);
     }
 
+    [Fact]
+    public void RefusesALinkInPlaceOfTheScript()
+    {
+        string outside = Path.Combine(folders.Base, "outside.js");
+        File.Move(workspace.ScriptFile, outside);
+        File.CreateSymbolicLink(workspace.ScriptFile, outside);
+        Assert.Equal(ErrorCode.Conflict, LockedScript.Open(workspace, Script, out var script));
+        Assert.Null(script);
+    }
+
     public void Dispose() => folders.Dispose();
 }

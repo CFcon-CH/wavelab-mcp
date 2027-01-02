@@ -3,33 +3,27 @@ using WaveLab.Mcp.Contracts.Errors;
 namespace WaveLab.Mcp.Carrier.Live;
 
 /// <summary>
-/// The steps that need the system: only it can create a folder exclusively, tell it from a later one and open a file in exactly
-/// this folder. The identity comes from the creation.
+/// The new folder of one order, held open by the system. Until it is released nobody can rename, replace or delete it or one of its
+/// parents, so its path leads to this folder for everybody. Files are opened in the held folder itself.
 /// </summary>
-/// <param name="Create">
-/// Creates the folder with access for the current user only and returns its identity. Null if the name is taken, even by an empty
-/// folder, or if a parent is a link. Missing parents are created as well, but nothing behind a link.
-/// </param>
-/// <param name="CreateFile">
-/// Path, identity and name. Creates the file and opens it for writing. Null if the path no longer leads to this folder or the name
-/// is taken. Then nothing is changed.
-/// </param>
+/// <param name="CreateFile">Creates the file with this name and opens it for writing. Null if the name is taken.</param>
 /// <param name="ReadFile">
-/// Path, identity and name. Opens the file for reading. Null if the path no longer leads to this folder, or if the name belongs
-/// to a link or a folder. Throws <see cref="FileNotFoundException"/> only if nothing in this folder has the name.
+/// Opens the file with this name for reading. Null if the name belongs to a link or a folder. Throws
+/// <see cref="FileNotFoundException"/> only if nothing in the folder has the name.
 /// </param>
 /// <param name="Remove">
-/// Deletes the files with an own name and then the folder, if the path still leads to the folder with this identity. Links and
-/// folders inside stay. False if another folder is there, then nothing is deleted, or if something is left.
+/// Releases the folder, deletes the files with an own name and then the folder, if the path still leads to it. Links and folders
+/// inside stay. False if another folder is there, then nothing is deleted, or if something is left. It can be repeated.
 /// </param>
-public sealed record FolderCalls(Func<string, string?> Create, Func<string, string, string, Stream?> CreateFile,
-    Func<string, string, string, FileShare, Stream?> ReadFile, Func<string, string, Func<string, bool>, bool> Remove);
+/// <param name="Release">Ends the hold and deletes nothing.</param>
+public sealed record HeldFolder(Func<string, Stream?> CreateFile, Func<string, FileShare, Stream?> ReadFile,
+    Func<Func<string, bool>, bool> Remove, Action Release);
 
 /// <summary>
 /// The private folder of one order, below a root that only the bridge uses. All names come from the bridge. Every folder that is
 /// still there when the next order starts is a leftover, so a crash needs no list of its own. Unknown content is never deleted.
 /// </summary>
-public sealed class CarrierWorkspace
+public sealed class CarrierWorkspace : IDisposable
 {
     /// <summary>Start values. One order needs about 0.3 MB, so the number is normally reached first.</summary>
     public const int MaxLeftovers = 20;
@@ -43,14 +37,12 @@ public sealed class CarrierWorkspace
     private const string ViewFileName = CarrierName + ".vs";
     private const string TemporaryEnding = ".$$$";
     private readonly HashSet<string> recorded = new(StringComparer.Ordinal);
-    private readonly FolderCalls calls;
-    private readonly string identity;
+    private readonly HeldFolder held;
 
-    private CarrierWorkspace(string folder, FolderCalls calls, string identity)
+    private CarrierWorkspace(string folder, HeldFolder held)
     {
         Folder = folder;
-        this.calls = calls;
-        this.identity = identity;
+        this.held = held;
     }
 
     public string Folder { get; }
@@ -65,11 +57,15 @@ public sealed class CarrierWorkspace
     /// Conflict: the target exists, or a part of the path leads elsewhere. NotDispatched: too many leftovers (see
     /// <see cref="IsBlocked"/>), or the system refused. No existing entry is changed in either case.
     /// </summary>
-    public static ErrorCode? Create(string root, Guid requestId, FolderCalls calls, out CarrierWorkspace? workspace)
+    /// <param name="create">
+    /// Creates the folder with access for the current user only and holds it from then on. Null if the name is taken, even by an
+    /// empty folder, or if a parent is a link. Missing parents are created as well, but nothing behind a link.
+    /// </param>
+    public static ErrorCode? Create(string root, Guid requestId, Func<string, HeldFolder?> create, out CarrierWorkspace? workspace)
     {
         string folder = Path.Combine(Path.GetFullPath(root), requestId.ToString("N"));
         CarrierWorkspace? created = null;
-        ErrorCode? failure = Attempt(() => Prepare(folder, calls, out created));
+        ErrorCode? failure = Attempt(() => Prepare(folder, create, out created));
         workspace = created;
         return failure;
     }
@@ -77,7 +73,7 @@ public sealed class CarrierWorkspace
     /// <summary>True if the leftovers reached a limit or cannot be read. Only a person can lift this block.</summary>
     public static bool IsBlocked(string root) => Attempt(() => Measure(new DirectoryInfo(root))) is not null;
 
-    /// <summary>Conflict: the name is taken, or the path no longer leads to the folder of this order.</summary>
+    /// <summary>Conflict: the name is taken.</summary>
     public ErrorCode? WriteCarrier(byte[] content) => Attempt(() => WriteNew(CarrierName, content));
 
     /// <inheritdoc cref="WriteCarrier"/>
@@ -88,15 +84,18 @@ public sealed class CarrierWorkspace
 
     /// <summary>
     /// Deletes recorded files and the known by-products in this folder, then the folder if it is empty. Call it only after the
-    /// last platform call has returned and the script is released. It can be repeated.
+    /// last platform call has returned and the script is released. It ends the hold, so afterwards it can only be repeated.
     /// </summary>
     /// <returns>False if the folder stays as a leftover.</returns>
     public bool CleanUp() => Attempt(RemoveOwn) is null;
 
-    /// <summary>Others can only read the script while it is open.</summary>
-    internal Stream? OpenScript() => calls.ReadFile(Folder, identity, ScriptName, FileShare.Read);
+    /// <summary>Ends the hold without deleting anything. Needed only if the folder has to stay as a leftover without a clean-up.</summary>
+    public void Dispose() => held.Release();
 
-    internal Stream? OpenResponse(FileShare share) => calls.ReadFile(Folder, identity, ResponseName, share);
+    /// <summary>Others can only read the script while it is open.</summary>
+    internal Stream? OpenScript() => held.ReadFile(ScriptName, FileShare.Read);
+
+    internal Stream? OpenResponse(FileShare share) => held.ReadFile(ResponseName, share);
 
     /// <summary>Runs one step on the disk. A refusal of the system before the execution means that nothing was dispatched.</summary>
     internal static ErrorCode? Attempt(Func<ErrorCode?> step)
@@ -111,7 +110,7 @@ public sealed class CarrierWorkspace
         }
     }
 
-    private static ErrorCode? Prepare(string folder, FolderCalls calls, out CarrierWorkspace? workspace)
+    private static ErrorCode? Prepare(string folder, Func<string, HeldFolder?> create, out CarrierWorkspace? workspace)
     {
         workspace = null;
         if (ReadAttributes(folder) is not null || IsRedirected(folder))
@@ -119,9 +118,9 @@ public sealed class CarrierWorkspace
         if (IsBlocked(Path.GetDirectoryName(folder)!))
             return ErrorCode.NotDispatched;
         // The name or a parent can have changed since the checks above, so the system checks both again while it creates.
-        if (calls.Create(folder) is not { } identity)
+        if (create(folder) is not { } held)
             return ErrorCode.Conflict;
-        workspace = new CarrierWorkspace(folder, calls, identity);
+        workspace = new CarrierWorkspace(folder, held);
         return null;
     }
 
@@ -140,7 +139,7 @@ public sealed class CarrierWorkspace
 
     private ErrorCode? WriteNew(string name, byte[] content)
     {
-        using var file = calls.CreateFile(Folder, identity, name);
+        using var file = held.CreateFile(name);
         if (file is null)
             return ErrorCode.Conflict;
         recorded.Add(name);
@@ -166,10 +165,8 @@ public sealed class CarrierWorkspace
     {
         if (ReadAttributes(Folder) is null)
             return null;
-        if (IsRedirected(Folder))
-            return ErrorCode.Conflict;
         // Fails as long as anything is left.
-        return calls.Remove(Folder, identity, IsOwn) ? null : ErrorCode.Conflict;
+        return held.Remove(IsOwn) ? null : ErrorCode.Conflict;
     }
 
     private bool IsOwn(string name) =>

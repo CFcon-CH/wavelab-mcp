@@ -13,7 +13,7 @@ public sealed class PrivateFolderTests : IDisposable
     {
         string parent = Path.Combine(root, "orders");
         string folder = Path.Combine(parent, "one");
-        Assert.NotNull(PrivateFolder.Create(folder));
+        using var held = PrivateFolder.Create(folder)!;
         string file = Path.Combine(folder, "file");
         File.WriteAllBytes(file, [1]);
 
@@ -59,138 +59,145 @@ public sealed class PrivateFolderTests : IDisposable
         Assert.Equal([1], File.ReadAllBytes(file));
     }
 
+    /// <summary>No file is open here: the open folder alone keeps its path, for every program.</summary>
+    [Fact]
+    public void NeitherTheFolderNorAParentCanBeMovedWhileItIsHeld()
+    {
+        string orders = Path.Combine(root, "top", "orders");
+        string folder = Path.Combine(orders, "one");
+        using var held = PrivateFolder.Create(folder)!;
+        string[] places = [folder, orders, Path.Combine(root, "top")];
+        Assert.All(places, place => Assert.Throws<IOException>(() => Directory.Move(place, place + "-moved")));
+        Assert.Throws<IOException>(() => Directory.Delete(folder));
+
+        // Other programs can still work inside by the path.
+        string path = Path.Combine(folder, "file");
+        File.WriteAllBytes(path + ".new", [1]);
+        File.Move(path + ".new", path);
+        Assert.Equal([path], Directory.GetFileSystemEntries(folder));
+
+        held.Dispose();
+        Assert.All(places, place =>
+        {
+            Directory.Move(place, place + "-moved");
+            Directory.Move(place + "-moved", place);
+        });
+        Assert.Throws<ObjectDisposedException>(() => held.CreateFile("late"));
+        Assert.True(held.Remove(name => name == "file"));
+        Assert.Empty(Directory.GetFileSystemEntries(orders));
+    }
+
     [Fact]
     public void RemovesItsOwnFilesAndTheFolderOnceItIsEmpty()
     {
         string folder = Path.Combine(root, "orders", "one");
-        string identity = PrivateFolder.Create(folder)!;
+        using var held = PrivateFolder.Create(folder)!;
         string own = Path.Combine(folder, "own");
         string unknown = Path.Combine(folder, "unknown");
         File.WriteAllBytes(own, [1]);
         File.WriteAllBytes(unknown, [1]);
-        Assert.False(PrivateFolder.Remove(folder, identity, name => name == "own"));
+        Assert.False(held.Remove(name => name == "own"));
         Assert.Equal([unknown], Directory.GetFileSystemEntries(folder));
 
-        Assert.True(PrivateFolder.Remove(folder, identity, _ =>
+        Assert.True(held.Remove(_ =>
         {
             Assert.Throws<IOException>(() => Directory.Move(folder, folder + "-moved"));
             return true;
         }));
         Assert.Empty(Directory.GetFileSystemEntries(Path.Combine(root, "orders")));
-        Assert.Throws<IOException>(() => PrivateFolder.Remove(folder, identity, _ => true));
+        Assert.Throws<IOException>(() => held.Remove(_ => true));
     }
 
     [Fact]
     public void AFileInUseStaysButDoesNotKeepTheOthers()
     {
         string folder = Path.Combine(root, "one");
-        string identity = PrivateFolder.Create(folder)!;
+        using var held = PrivateFolder.Create(folder)!;
         string used = Path.Combine(folder, "a");
         File.WriteAllBytes(used, [1]);
         File.WriteAllBytes(Path.Combine(folder, "b"), [1]);
         using (File.OpenRead(used))
         {
-            Assert.False(PrivateFolder.Remove(folder, identity, _ => true));
+            Assert.False(held.Remove(_ => true));
             Assert.Equal([used], Directory.GetFileSystemEntries(folder));
         }
-        Assert.True(PrivateFolder.Remove(folder, identity, _ => true));
+        Assert.True(held.Remove(_ => true));
     }
 
     [Fact]
     public void KeepsLinksAndFoldersInside()
     {
         string folder = Path.Combine(root, "one");
-        string identity = PrivateFolder.Create(folder)!;
+        using var held = PrivateFolder.Create(folder)!;
         string outside = Path.Combine(root, "outside");
         File.WriteAllBytes(outside, [1]);
         File.CreateSymbolicLink(Path.Combine(folder, "link"), outside);
         Directory.CreateDirectory(Path.Combine(folder, "folder"));
         string[] before = Tree(folder);
-        Assert.False(PrivateFolder.Remove(folder, identity, _ => true));
+        Assert.False(held.Remove(_ => true));
         Assert.Equal(before, Tree(folder));
         Assert.Equal([1], File.ReadAllBytes(outside));
-    }
-
-    /// <summary>The identity alone does not help here: behind the link is the very folder that was created.</summary>
-    [Fact]
-    public void RemovesNothingBehindALink()
-    {
-        string orders = Path.Combine(root, "orders");
-        string folder = Path.Combine(orders, "one");
-        string identity = PrivateFolder.Create(folder)!;
-        File.WriteAllBytes(Path.Combine(folder, "own"), [1]);
-        string moved = Path.Combine(root, "moved");
-        Directory.Move(orders, moved);
-        string[] before = Tree(moved);
-        Directory.CreateSymbolicLink(orders, moved);
-
-        Assert.False(PrivateFolder.Remove(folder, identity, _ => true));
-        Assert.Equal(before, Tree(moved));
     }
 
     [Fact]
     public void WritesLocksAndReadsInItsFolder()
     {
-        string orders = Path.Combine(root, "orders");
-        string folder = Path.Combine(orders, "one");
-        string identity = PrivateFolder.Create(folder)!;
+        string folder = Path.Combine(root, "orders", "one");
+        using var held = PrivateFolder.Create(folder)!;
         string path = Path.Combine(folder, "file");
-        Assert.Throws<FileNotFoundException>(() => PrivateFolder.ReadFile(folder, identity, "file", FileShare.None));
-        using (var written = PrivateFolder.CreateFile(folder, identity, "file")!)
+        Assert.Throws<FileNotFoundException>(() => held.ReadFile("file", FileShare.None));
+        using (var written = held.CreateFile("file")!)
         {
             written.Write([1, 2, 3]);
-            Assert.Throws<IOException>(() => PrivateFolder.ReadFile(folder, identity, "file", FileShare.ReadWrite));
+            Assert.Throws<IOException>(() => held.ReadFile("file", FileShare.ReadWrite));
         }
-        Assert.Null(PrivateFolder.CreateFile(folder, identity, "file"));
+        Assert.Null(held.CreateFile("file"));
 
-        using (var locked = PrivateFolder.ReadFile(folder, identity, "file", FileShare.Read)!)
+        using (var locked = held.ReadFile("file", FileShare.Read)!)
         {
             Assert.Equal(3, locked.Length);
             Assert.Equal([1, 2, 3], File.ReadAllBytes(path));
-            Assert.Throws<IOException>(() => PrivateFolder.ReadFile(folder, identity, "file", FileShare.None));
+            Assert.Throws<IOException>(() => held.ReadFile("file", FileShare.None));
             Assert.Throws<IOException>(() => File.WriteAllBytes(path, [9]));
             Assert.Throws<IOException>(() => File.Delete(path));
-            // So the path leads to this file as long as it is open.
-            Assert.Throws<IOException>(() => Directory.Move(folder, folder + "-moved"));
-            Assert.Throws<IOException>(() => Directory.Move(orders, orders + "-moved"));
         }
-        using (var alone = PrivateFolder.ReadFile(folder, identity, "file", FileShare.None)!)
+        using (var alone = held.ReadFile("file", FileShare.None)!)
         {
             byte[] content = new byte[3];
             alone.ReadExactly(content);
             Assert.Equal([1, 2, 3], content);
             Assert.Throws<IOException>(() => File.ReadAllBytes(path));
         }
-        Assert.True(PrivateFolder.Remove(folder, identity, name => name == "file"));
+        Assert.True(held.Remove(name => name == "file"));
     }
 
+    /// <summary>Possible once the hold has ended. Two of the links lead to the very folder that was created.</summary>
     [Theory]
     [InlineData("another folder")]
     [InlineData("link")]
     [InlineData("link to its folder")]
     [InlineData("parent link")]
-    public void WritesAndReadsNothingElsewhereOnceThePathHasChanged(string change)
+    public void RemovesNothingOnceThePathHasChanged(string change)
     {
         string orders = Path.Combine(root, "orders");
         string folder = Path.Combine(orders, "one");
-        string identity = PrivateFolder.Create(folder)!;
+        using var held = PrivateFolder.Create(folder)!;
+        held.Dispose();
         string moved = Path.Combine(root, "moved");
-        string foreign = Path.Combine(root, "foreign");
         Directory.Move(change == "parent link" ? orders : folder, moved);
         if (change == "another folder")
             Directory.CreateDirectory(folder);
         else if (change == "link")
-            Directory.CreateSymbolicLink(folder, Directory.CreateDirectory(foreign).FullName);
+            Directory.CreateSymbolicLink(folder, Directory.CreateDirectory(Path.Combine(root, "foreign")).FullName);
         else
             Directory.CreateSymbolicLink(change == "parent link" ? orders : folder, moved);
         string existing = Path.Combine(folder, "existing");
         File.WriteAllBytes(existing, [1]);
         string[] before = Tree(root);
 
-        Assert.Null(PrivateFolder.CreateFile(folder, identity, "new"));
-        Assert.Null(PrivateFolder.ReadFile(folder, identity, "existing", FileShare.Read));
-        Assert.Null(PrivateFolder.ReadFile(folder, identity, "missing", FileShare.Read));
-        Assert.False(PrivateFolder.Remove(folder, identity, _ => true));
+        bool called = false;
+        Assert.False(held.Remove(_ => called = true));
+        Assert.False(called);
         Assert.Equal(before, Tree(root));
         Assert.Equal([1], File.ReadAllBytes(existing));
     }
@@ -199,7 +206,7 @@ public sealed class PrivateFolderTests : IDisposable
     public void NeverUsesALinkOrAFolderAsAFile()
     {
         string folder = Path.Combine(root, "one");
-        string identity = PrivateFolder.Create(folder)!;
+        using var held = PrivateFolder.Create(folder)!;
         string outside = Path.Combine(root, "outside");
         File.WriteAllBytes(outside, [1]);
         File.CreateSymbolicLink(Path.Combine(folder, "link"), outside);
@@ -208,30 +215,23 @@ public sealed class PrivateFolderTests : IDisposable
         string[] before = Tree(root);
         Assert.All(["link", "dangling", "folder"], name =>
         {
-            Assert.Null(PrivateFolder.CreateFile(folder, identity, name));
-            Assert.Null(PrivateFolder.ReadFile(folder, identity, name, FileShare.Read));
+            Assert.Null(held.CreateFile(name));
+            Assert.Null(held.ReadFile(name, FileShare.Read));
         });
         Assert.Equal(before, Tree(root));
         Assert.Equal([1], File.ReadAllBytes(outside));
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void AnotherFolderAtTheSamePathStaysAsItIs(bool isEmpty)
+    [Fact]
+    public void AnotherEmptyFolderAtTheSamePathStays()
     {
         string folder = Path.Combine(root, "one");
-        string identity = PrivateFolder.Create(folder)!;
+        using var first = PrivateFolder.Create(folder)!;
+        first.Dispose();
         Directory.Delete(folder);
-        Assert.NotEqual(identity, PrivateFolder.Create(folder));
-        string[] kept = isEmpty ? [] : [Path.Combine(folder, "carrier.wav")];
-        foreach (string path in kept)
-            File.WriteAllBytes(path, [1]);
-
-        bool called = false;
-        Assert.False(PrivateFolder.Remove(folder, identity, _ => called = true));
-        Assert.False(called);
-        Assert.Equal(kept, Directory.GetFileSystemEntries(folder));
+        PrivateFolder.Create(folder)!.Dispose();
+        Assert.False(first.Remove(_ => true));
+        Assert.True(Directory.Exists(folder));
     }
 
     public void Dispose() => Directory.Delete(root, recursive: true);
