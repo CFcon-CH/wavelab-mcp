@@ -95,8 +95,9 @@ public static class ConnectionTools
                 Publish(SessionState.ReconciliationRequired, null, failure);
                 return new OrderFailed(order.RequestId, failure);
             }
+            // The replaceable host derives readiness from its retained process proof.
             if (lifetime is null)
-                Publish(SessionState.Ready, version, null);
+                Publish(SessionState.Ready, version, error: null);
             return new OrderCompleted(order.RequestId, Ready);
         }
 
