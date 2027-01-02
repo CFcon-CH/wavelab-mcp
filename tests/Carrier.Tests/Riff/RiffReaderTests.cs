@@ -73,6 +73,24 @@ public sealed class RiffReaderTests
     }
 
     [Fact]
+    public void RejectsATruncatedSubchunkHeaderAfterAValidMarker()
+    {
+        var marker = Note("{}"u8.ToArray());
+        Assert.Null(RiffReader.Read(Wave(marker), out _));
+        Invalid(BuildRiff(Chunk("fmt ", Format()), Chunk("data", new byte[4]), Chunk("cue ", Cues(19)),
+            List(LabelChunk(19), marker, "JUNK"u8.ToArray())));
+    }
+
+    [Fact]
+    public void RejectsAnUnsupportedSubchunkEvenWhenItsCueIdIsKnown()
+    {
+        var marker = Note("{}"u8.ToArray());
+        Assert.Null(RiffReader.Read(Wave(marker), out _));
+        Invalid(BuildRiff(Chunk("fmt ", Format()), Chunk("data", new byte[4]), Chunk("cue ", Cues(19)),
+            List(LabelChunk(19), Chunk("ltxt", marker[8..]))));
+    }
+
+    [Fact]
     public void RejectsLengthPaddingAndFormatMismatches()
     {
         var good = Wave(Note("{}"u8.ToArray()));

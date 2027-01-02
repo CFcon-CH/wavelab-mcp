@@ -243,6 +243,35 @@ public sealed class MacIdentityChannelTests
         await Assert.ThrowsAsync<EndOfStreamException>(() => reading);
     }
 
+    [Fact]
+    public async Task MissingEndpointDirectoryDoesNotYieldLocalIdentity()
+    {
+        // Only the disposable hosted account may have its endpoint directory moved by this test.
+        if (!OperatingSystem.IsMacOS() || Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted")
+            return;
+
+        string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            "Library", "Application Support", "WaveLabMCP", "b1");
+        string saved = directory + "-" + Guid.NewGuid().ToString("N");
+        bool existed = Directory.Exists(directory);
+        if (existed)
+        {
+            Assert.Empty(Directory.EnumerateFileSystemEntries(directory));
+            Directory.Move(directory, saved);
+        }
+        try
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            Assert.Null(await new MacIdentityChannel().ReadAsync(true, deadline.Token));
+            Assert.False(Directory.Exists(directory));
+        }
+        finally
+        {
+            if (existed)
+                Directory.Move(saved, directory);
+        }
+    }
+
     private static string NativeEndpoint()
     {
         Type native = typeof(TicketStore).Assembly.GetType("WaveLab.Mcp.Transport.Identity.MacNative", throwOnError: true)!;
