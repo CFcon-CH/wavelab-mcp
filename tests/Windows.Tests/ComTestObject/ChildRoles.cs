@@ -41,6 +41,7 @@ internal static class ChildRoles
 
     private static int WaitForInput()
     {
+        Say("idle-ready");
         Console.In.ReadLine();
         return 0;
     }

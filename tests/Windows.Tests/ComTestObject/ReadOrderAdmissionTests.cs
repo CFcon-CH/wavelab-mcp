@@ -88,6 +88,8 @@ public sealed partial class ReadOrderTests
 
         try
         {
+            // Process.Start may return before the fixture image's main module is observable.
+            Assert.Equal("idle-ready", await process.StandardOutput.ReadLineAsync().WaitAsync(Watchdog));
             var fixture = new ReadFixture(process, "ok");
             using StaComHost host = fixture.Host;
             await fixture.ReadyAsync();
