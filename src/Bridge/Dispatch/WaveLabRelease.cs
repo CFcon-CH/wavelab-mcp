@@ -10,7 +10,7 @@ internal sealed partial class WaveLabLifetime
     /// <summary>Only a retained exit proof permits retiring an activated binding for a new attempt.</summary>
     public void RetireExited(bool unsettled)
     {
-        if (stopping || retiring || cleanupFailed || binding is not { Exited: true } old)
+        if (retiring || cleanupFailed || binding is not { Exited: true } old)
             return;
         restartRequired = unsettled;
         retiring = true;
@@ -44,7 +44,8 @@ internal sealed partial class WaveLabLifetime
     {
         lock (Gate)
         {
-            if (stopping || !starting || binding is not null || creation is not null)
+            // The order queue reserves a single start only after retirement completes.
+            if (stopping)
                 return null;
             // Track even a slow factory so Stop can request release if the host appears after the deadline.
             creation = Task.Run(() =>
@@ -69,7 +70,7 @@ internal sealed partial class WaveLabLifetime
     {
         lock (Gate)
         {
-            if (stopping || !starting || !ReferenceEquals(binding, candidate) || candidate.Host.Completion.IsCompleted)
+            if (!CanCall(candidate))
                 return false;
             candidate.ActivationCommitted = true;
             return true;
@@ -79,14 +80,16 @@ internal sealed partial class WaveLabLifetime
     public bool MayCheckReady(WaveLabBinding candidate)
     {
         lock (Gate)
-            return !stopping && starting && ReferenceEquals(binding, candidate) && !candidate.Host.Completion.IsCompleted;
+            return CanCall(candidate);
     }
+
+    private bool CanCall(WaveLabBinding candidate) => !stopping && !candidate.Host.Completion.IsCompleted;
 
     public bool Attach(WaveLabBinding candidate, VerifiedWaveLab proof)
     {
         lock (Gate)
         {
-            if (stopping || !ReferenceEquals(candidate, binding))
+            if (stopping)
             {
                 WaveLabBinding.Drop(proof);
                 return false;

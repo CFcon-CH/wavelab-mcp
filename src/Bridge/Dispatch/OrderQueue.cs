@@ -211,7 +211,7 @@ public sealed partial class OrderQueue : IOrderQueue, IStatusSource
         bool starting = item.Order.Capability == "connect" && !item.Completion.IsCompleted;
         if (waveLab is not null && (item.WaveLabEpoch != waveLab.Epoch ||
             (!(item.Completion.IsCompletedSuccessfully && item.Completion.Result is OrderFailed) &&
-                (closed || !(starting ? waveLab.CanReportStarting() : waveLab.Usable())))))
+                !(starting ? waveLab.CanReportStarting : waveLab.Usable()))))
             return Refusal(request, ErrorCode.ResultNotAvailable);
         return starting ? Acknowledge(request) : item.AnswerAsync(request.CorrelationId);
     }

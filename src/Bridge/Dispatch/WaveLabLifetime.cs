@@ -62,14 +62,10 @@ internal sealed partial class WaveLabLifetime
     public bool ConfirmCandidate()
     {
         Refresh();
-        return starting && !retiring && !lost && !stopping && binding is { HasProof: true };
+        return !lost && !stopping && binding is { HasProof: true };
     }
 
-    public bool CanReportStarting()
-    {
-        Refresh();
-        return starting && !stopping && !lost;
-    }
+    public bool CanReportStarting => !lost && !stopping;
 
     public WaveLabOpening Opening(bool closed, bool blocked)
     {

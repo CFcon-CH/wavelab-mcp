@@ -11,7 +11,7 @@ public sealed partial class OrderQueue
     private bool Start(QueuedOrder item)
     {
         bool connect = item.Order.Capability == "connect";
-        if (closed || (waveLab is not null && (connect ? !CanAccept(connect) : !CanUseBinding(item))))
+        if (!connect && waveLab is not null && !waveLab.Usable())
         {
             item.Refuse(ErrorCode.NotDispatched);
             return false;
@@ -43,11 +43,11 @@ public sealed partial class OrderQueue
     private async Task ExecuteAsync(QueuedOrder item, JournalEntry intent, bool connect)
     {
         var result = await dispatch.RunAsync(item, intent, StopAdmission,
-            waveLab is null ? null : () => MayEnter(item, connect),
-            waveLab is null ? null : () => MayPublishSuccess(item, connect)).ConfigureAwait(false);
+            waveLab is null ? null : () => MayEnter(connect),
+            waveLab is null ? null : () => MayPublishSuccess(connect)).ConfigureAwait(false);
         lock (gate)
         {
-            bool live = waveLab is null || IsLive(item, connect);
+            bool live = waveLab is null || IsLive(connect);
             if (!live && result.Answer is OrderCompleted)
             {
                 // The journal may already have settled the effect; never expose Ready or a result tied to the old binding.
@@ -74,21 +74,19 @@ public sealed partial class OrderQueue
         }
     }
 
-    private bool CanUseBinding(QueuedOrder item) => item.WaveLabEpoch == waveLab!.Epoch && waveLab.Usable();
-
-    private bool MayEnter(QueuedOrder item, bool connect)
+    private bool MayEnter(bool connect)
     {
         lock (gate)
-            return !closed && ReferenceEquals(item, active) && (connect || CanUseBinding(item));
+            return !closed && (connect || waveLab!.Usable());
     }
 
-    private bool MayPublishSuccess(QueuedOrder item, bool connect)
+    private bool MayPublishSuccess(bool connect)
     {
         lock (gate)
-            return ReferenceEquals(item, active) && IsLive(item, connect);
+            return IsLive(connect);
     }
 
-    private bool IsLive(QueuedOrder item, bool connect) => !closed && (connect ? waveLab!.ConfirmCandidate() : CanUseBinding(item));
+    private bool IsLive(bool connect) => !closed && (connect ? waveLab!.ConfirmCandidate() : waveLab!.Usable());
 
     private void StopAdmission()
     {

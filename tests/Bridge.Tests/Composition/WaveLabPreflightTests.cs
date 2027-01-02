@@ -16,7 +16,7 @@ public sealed class WaveLabPreflightTests
         var instance = new LifetimeHost(pauseTermination: hangs);
         await using var test = await LifetimeFixture.StartAsync([instance], readProcesses: () =>
         {
-            var processes = new Dictionary<int, string>();
+            var processes = new Dictionary<int, string> { [Environment.ProcessId] = SurroundingsCheck.BridgeProcess };
             if (Interlocked.Increment(ref samples) > 1)
                 processes[Environment.ProcessId + 1] = "WaveLab13";
             return processes;
