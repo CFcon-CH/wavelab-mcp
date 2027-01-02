@@ -31,12 +31,43 @@ public sealed class TornLineTests
         return state;
     }
 
+    private static JournalState AfterOrder(Guid id) => After(Setup, Intent(2, id), Process with { RequestId = id },
+        Result with { RequestId = id }, Closed with { RequestId = id });
+
     [Fact]
     public void EveryStartOfTheNextLineIsPossible()
     {
         AssertEveryStart(After(Setup), Intent(2, A));
         AssertEveryStart(After(Setup, Intent(2, A)), Process);
-        AssertEveryStart(After(Setup, Intent(2, A), Process, Result, Closed), Intent(6, B));
+        AssertEveryStart(AfterOrder(A), Intent(6, B));
+    }
+
+    /// <summary>A number that is still incomplete is no repetition, whatever its missing digits would have to be.</summary>
+    [Theory]
+    [InlineData("12345678-1234-4234-8234-123456789ab0", "12345678-1234-4234-8234-123456789ab1")]
+    [InlineData("12345678-1234-4000-8000-000000000000", "12345678-1234-4000-8000-000000000001")]
+    [InlineData("00000000-0000-4000-8000-000000000000", "12345678-1234-4234-8234-123456789ab1")]
+    public void ANewNumberMayStartLikeAnOldOne(string old, string next) =>
+        AssertEveryStart(AfterOrder(Guid.Parse(old)), Intent(6, Guid.Parse(next)));
+
+    [Fact]
+    public void ACompleteRepeatedNumberIsNoStart()
+    {
+        AssertPossibleBefore(35, A, AfterOrder(A), Intent(6, B) with { RequestId = A });
+        AssertPossibleBefore(35, A, AfterOrder(A), Intent(6, B) with { OperationId = A });
+    }
+
+    /// <summary>The bridge takes both numbers from <see cref="Guid.NewGuid"/>, so version and variant are fixed.</summary>
+    [Theory]
+    [InlineData("12345678-1234-5234-8234-123456789ab1", 14)]
+    [InlineData("12345678-1234-0234-8234-123456789ab1", 14)]
+    [InlineData("12345678-1234-4234-7234-123456789ab1", 19)]
+    [InlineData("12345678-1234-4234-c234-123456789ab1", 19)]
+    public void ANumberOfAnotherKindIsNoStart(string number, int digit)
+    {
+        var id = Guid.Parse(number);
+        AssertPossibleBefore(digit, id, After(Setup), Intent(2, B) with { RequestId = id });
+        AssertPossibleBefore(digit, id, After(Setup), Intent(2, B) with { OperationId = id });
     }
 
     [Theory]
@@ -66,7 +97,6 @@ public sealed class TornLineTests
         AssertNoStart(open, Result with { Seq = 3 });
 
         AssertNoStart(After(Setup, Intent(2, A), Process), Process with { Seq = 4 });
-        AssertNoStart(After(Setup, Intent(2, A), Process, Result, Closed), Intent(6, A));
     }
 
     /// <summary>Each single byte of a torn line counts. Only inside the random numbers can another one be right as well.</summary>
@@ -87,6 +117,15 @@ public sealed class TornLineTests
         for (int length = 1; length < line.Length; length++)
             Assert.True(TornLine.IsPossible(state, line.AsSpan(0, length)), $"Length {length}");
         Assert.False(TornLine.IsPossible(state, line));
+    }
+
+    /// <summary>The line is possible until this digit of the number is there, and never again after it.</summary>
+    private static void AssertPossibleBefore(int digit, Guid id, JournalState state, JournalRecord next)
+    {
+        byte[] line = state.Format(next);
+        int end = Encoding.Latin1.GetString(line).IndexOf(id.ToString(), StringComparison.Ordinal) + digit;
+        for (int length = 1; length < line.Length; length++)
+            Assert.True(TornLine.IsPossible(state, line.AsSpan(0, length)) == (length <= end), $"Length {length}, digit at {end}");
     }
 
     private static void AssertNoStart(JournalState state, JournalRecord entry) =>

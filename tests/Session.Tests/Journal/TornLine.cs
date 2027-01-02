@@ -13,7 +13,9 @@ namespace WaveLab.Mcp.Session.Tests.Journal;
 internal static class TornLine
 {
     private const int HashLength = 64;
-    private static readonly string NoId = Guid.Empty.ToString();
+
+    /// <summary>Has only the digits that <see cref="Guid.NewGuid"/> always sets: version 4 and the variant.</summary>
+    private const string AnyId = "00000000-0000-4000-8000-000000000000";
     private static readonly DateTimeOffset At = new ManualClock().GetUtcNow();
 
     /// <summary>Appended are only an intent in a free session and the process of an open order.</summary>
@@ -32,24 +34,29 @@ internal static class TornLine
 
     private static bool IsIntent(JournalState state, string text)
     {
-        var entry = new IntentRecord(state.NextSeq, Guid.Empty, Guid.Empty, state.Generation, EffectClass.None, At, BridgeRun.Bridge);
+        // It fits by construction. Only a repeated number could still break the rules, and ReadId refuses that.
+        var any = Guid.Parse(AnyId);
+        var entry = new IntentRecord(state.NextSeq, any, any, state.Generation, EffectClass.None, At, BridgeRun.Bridge);
         string line = Line(state, entry);
-        int request = line.IndexOf(NoId, StringComparison.Ordinal);
-        int operation = line.LastIndexOf(NoId, StringComparison.Ordinal);
-        if (ReadId(text, request) is not { } requestId || ReadId(text, operation) is not { } operationId)
+        int request = line.IndexOf(AnyId, StringComparison.Ordinal);
+        int operation = line.LastIndexOf(AnyId, StringComparison.Ordinal);
+        if (ReadId(text, request, state.Requests) is not { } requestId
+            || ReadId(text, operation, state.Operations) is not { } operationId)
+        {
             return false;
+        }
 
         entry = entry with { RequestId = requestId, OperationId = operationId };
         line = Line(state, entry);
         // The hash covers both numbers. Before they are complete only its spelling can be checked.
-        if (text.Length < operation + NoId.Length)
+        if (text.Length < operation + AnyId.Length)
         {
             string hash = text[..Math.Min(text.Length, HashLength)];
             if (!hash.All(char.IsAsciiHexDigitLower))
                 return false;
             line = hash + line[hash.Length..];
         }
-        return state.Fits(entry) && IsStart(text, line);
+        return IsStart(text, line);
     }
 
     private static string Line(JournalState state, JournalRecord entry) => Encoding.Latin1.GetString(state.Format(entry));
@@ -57,10 +64,15 @@ internal static class TornLine
     private static bool IsStart(string text, string line) =>
         text.Length > 0 && text.Length < line.Length && line.StartsWith(text, StringComparison.Ordinal);
 
-    /// <summary>The number at this place, missing digits as zeros. Null if it is none.</summary>
-    private static Guid? ReadId(string text, int start)
+    /// <summary>
+    /// The number at this place, missing digits from <see cref="AnyId"/>. Null if no new random number starts like this. Only
+    /// a complete one can be a repetition.
+    /// </summary>
+    private static Guid? ReadId(string text, int start, HashSet<Guid> used)
     {
-        string found = text[Math.Min(text.Length, start)..Math.Min(text.Length, start + NoId.Length)];
-        return Guid.TryParseExact(found + NoId[found.Length..], "D", out var id) ? id : null;
+        string found = text[Math.Min(text.Length, start)..Math.Min(text.Length, start + AnyId.Length)];
+        if (!Guid.TryParseExact(found + AnyId[found.Length..], "D", out var id) || id.Version != 4 || id.Variant is < 8 or > 11)
+            return null;
+        return found.Length == AnyId.Length && used.Contains(id) ? null : id;
     }
 }
