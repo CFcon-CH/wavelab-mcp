@@ -4,7 +4,7 @@ using WaveLab.Mcp.Bridge.Composition;
 using WaveLab.Mcp.Contracts.Errors;
 using WaveLab.Mcp.Contracts.Messages;
 using WaveLab.Mcp.Contracts.Ports;
-using WaveLab.Mcp.Session.Ownership;
+using WaveLab.Mcp.Contracts.States;
 using WaveLab.Mcp.Windows.ComHost;
 using WaveLab.Mcp.Windows.Profile;
 using WaveLab.Mcp.Windows.Tests.ComHost;
