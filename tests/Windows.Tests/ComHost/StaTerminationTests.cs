@@ -1,4 +1,3 @@
-using WaveLab.Mcp.Contracts.Ports;
 using WaveLab.Mcp.Windows.ComHost;
 
 namespace WaveLab.Mcp.Windows.Tests.ComHost;
@@ -12,7 +11,7 @@ public sealed class StaTerminationTests
         var releasing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var allowExit = new ManualResetEventSlim();
         Thread? worker = null;
-        using IWaveLabHost host = new StaComHost(() =>
+        using var host = new StaComHost(() =>
         {
             worker = Thread.CurrentThread;
             return new Session(() =>
