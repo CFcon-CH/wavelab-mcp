@@ -6,7 +6,11 @@ using WaveLab.Mcp.Contracts.Errors;
 namespace WaveLab.Mcp.Carrier.Live;
 
 /// <summary>Returns the content if the rule takes the file as finished, otherwise null. It may throw like any file access.</summary>
-public delegate byte[]? FinishedFileRule(string path);
+/// <param name="open">
+/// Opens the response in the folder of this order. The rule only chooses what others may do meanwhile. Null if the folder was
+/// replaced or the name does not belong to a file.
+/// </param>
+public delegate byte[]? FinishedFileRule(Func<FileShare, Stream?> open);
 
 /// <summary>Exactly one of both is set. A response can itself carry an error of the script.</summary>
 public sealed record ResponseReading(CarrierEnvelope? Response, ErrorCode? Failure);
@@ -19,22 +23,25 @@ public sealed class ResponseFile
     /// <summary>More than ten times the size of a carrier with its answer.</summary>
     public const int MaxBytes = 1024 * 1024;
     private const int RiffHeaderSize = 8;
-    private readonly string path;
+    private readonly CarrierWorkspace workspace;
     private readonly TimeProvider clock;
     private readonly FinishedFileRule finished;
 
-    private ResponseFile(string path, TimeProvider clock, FinishedFileRule finished)
+    private ResponseFile(CarrierWorkspace workspace, TimeProvider clock, FinishedFileRule finished)
     {
-        this.path = path;
+        this.workspace = workspace;
         this.clock = clock;
         this.finished = finished;
     }
 
-    /// <summary>Call it before the execution. Conflict: there is already a file, so a later answer could not be told apart.</summary>
+    /// <summary>
+    /// Call it before the execution. Conflict: there is already a file, so a later answer could not be told apart, or the path no
+    /// longer leads to the folder of this order.
+    /// </summary>
     public static ErrorCode? Expect(CarrierWorkspace workspace, TimeProvider clock, FinishedFileRule finished, out ResponseFile? file)
     {
         ErrorCode? failure = workspace.ExpectResponse();
-        file = failure is null ? new ResponseFile(workspace.ResponseFile, clock, finished) : null;
+        file = failure is null ? new ResponseFile(workspace, clock, finished) : null;
         return failure;
     }
 
@@ -42,12 +49,10 @@ public sealed class ResponseFile
     /// ASSUMPTION, not proven with WaveLab: a file is finished if it opens exclusively and its RIFF size matches its length.
     /// Only a candidate. Its content is checked separately, and an unusable one is read again until the deadline.
     /// </summary>
-    public static byte[]? ReadIfAssumedFinished(string path)
+    public static byte[]? ReadIfAssumedFinished(Func<FileShare, Stream?> open)
     {
-        if (!CarrierWorkspace.IsPlainFile(path))
-            return null;
-        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
-        if (file.Length is < RiffHeaderSize or > MaxBytes)
+        using var file = open(FileShare.None);
+        if (file is null || file.Length is < RiffHeaderSize or > MaxBytes)
             return null;
         byte[] content = new byte[file.Length];
         file.ReadExactly(content);
@@ -74,7 +79,7 @@ public sealed class ResponseFile
         byte[]? content = null;
         CarrierWorkspace.Attempt(() =>
         {
-            content = finished(path);
+            content = finished(workspace.OpenResponse);
             return null;
         });
         return content is null

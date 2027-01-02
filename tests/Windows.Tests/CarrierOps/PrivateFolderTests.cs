@@ -128,6 +128,93 @@ public sealed class PrivateFolderTests : IDisposable
         Assert.Equal(before, Tree(moved));
     }
 
+    [Fact]
+    public void WritesLocksAndReadsInItsFolder()
+    {
+        string orders = Path.Combine(root, "orders");
+        string folder = Path.Combine(orders, "one");
+        string identity = PrivateFolder.Create(folder)!;
+        string path = Path.Combine(folder, "file");
+        Assert.Throws<FileNotFoundException>(() => PrivateFolder.ReadFile(folder, identity, "file", FileShare.None));
+        using (var written = PrivateFolder.CreateFile(folder, identity, "file")!)
+        {
+            written.Write([1, 2, 3]);
+            Assert.Throws<IOException>(() => PrivateFolder.ReadFile(folder, identity, "file", FileShare.ReadWrite));
+        }
+        Assert.Null(PrivateFolder.CreateFile(folder, identity, "file"));
+
+        using (var locked = PrivateFolder.ReadFile(folder, identity, "file", FileShare.Read)!)
+        {
+            Assert.Equal(3, locked.Length);
+            Assert.Equal([1, 2, 3], File.ReadAllBytes(path));
+            Assert.Throws<IOException>(() => PrivateFolder.ReadFile(folder, identity, "file", FileShare.None));
+            Assert.Throws<IOException>(() => File.WriteAllBytes(path, [9]));
+            Assert.Throws<IOException>(() => File.Delete(path));
+            // So the path leads to this file as long as it is open.
+            Assert.Throws<IOException>(() => Directory.Move(folder, folder + "-moved"));
+            Assert.Throws<IOException>(() => Directory.Move(orders, orders + "-moved"));
+        }
+        using (var alone = PrivateFolder.ReadFile(folder, identity, "file", FileShare.None)!)
+        {
+            byte[] content = new byte[3];
+            alone.ReadExactly(content);
+            Assert.Equal([1, 2, 3], content);
+            Assert.Throws<IOException>(() => File.ReadAllBytes(path));
+        }
+        Assert.True(PrivateFolder.Remove(folder, identity, name => name == "file"));
+    }
+
+    [Theory]
+    [InlineData("another folder")]
+    [InlineData("link")]
+    [InlineData("link to its folder")]
+    [InlineData("parent link")]
+    public void WritesAndReadsNothingElsewhereOnceThePathHasChanged(string change)
+    {
+        string orders = Path.Combine(root, "orders");
+        string folder = Path.Combine(orders, "one");
+        string identity = PrivateFolder.Create(folder)!;
+        string moved = Path.Combine(root, "moved");
+        string foreign = Path.Combine(root, "foreign");
+        Directory.Move(change == "parent link" ? orders : folder, moved);
+        if (change == "another folder")
+            Directory.CreateDirectory(folder);
+        else if (change == "link")
+            Directory.CreateSymbolicLink(folder, Directory.CreateDirectory(foreign).FullName);
+        else
+            Directory.CreateSymbolicLink(change == "parent link" ? orders : folder, moved);
+        string existing = Path.Combine(folder, "existing");
+        File.WriteAllBytes(existing, [1]);
+        string[] before = Tree(root);
+
+        Assert.Null(PrivateFolder.CreateFile(folder, identity, "new"));
+        Assert.Null(PrivateFolder.ReadFile(folder, identity, "existing", FileShare.Read));
+        Assert.Null(PrivateFolder.ReadFile(folder, identity, "missing", FileShare.Read));
+        Assert.False(PrivateFolder.Remove(folder, identity, _ => true));
+        Assert.Equal(before, Tree(root));
+        Assert.Equal([1], File.ReadAllBytes(existing));
+    }
+
+    [Fact]
+    public void NeverUsesALinkOrAFolderAsAFile()
+    {
+        string folder = Path.Combine(root, "one");
+        string identity = PrivateFolder.Create(folder)!;
+        string outside = Path.Combine(root, "outside");
+        File.WriteAllBytes(outside, [1]);
+        File.CreateSymbolicLink(Path.Combine(folder, "link"), outside);
+        File.CreateSymbolicLink(Path.Combine(folder, "dangling"), Path.Combine(root, "missing"));
+        Directory.CreateDirectory(Path.Combine(folder, "folder"));
+        string[] before = Tree(root);
+        Assert.All(["link", "dangling", "folder"], name =>
+        {
+            Assert.Null(PrivateFolder.CreateFile(folder, identity, name));
+            Assert.Null(PrivateFolder.ReadFile(folder, identity, name, FileShare.Read));
+        });
+        Assert.Equal(before, Tree(root));
+        Assert.Equal([1], File.ReadAllBytes(outside));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

@@ -2,16 +2,28 @@ using WaveLab.Mcp.Contracts.Errors;
 
 namespace WaveLab.Mcp.Carrier.Live;
 
-/// <summary>The two steps that need the system: only it can create a folder exclusively and tell it from a later one.</summary>
+/// <summary>
+/// The steps that need the system: only it can create a folder exclusively, tell it from a later one and open a file in exactly
+/// this folder. The identity comes from the creation.
+/// </summary>
 /// <param name="Create">
 /// Creates the folder with access for the current user only and returns its identity. Null if the name is taken, even by an empty
 /// folder, or if a parent is a link. Missing parents are created as well, but nothing behind a link.
+/// </param>
+/// <param name="CreateFile">
+/// Path, identity and name. Creates the file and opens it for writing. Null if the path no longer leads to this folder or the name
+/// is taken. Then nothing is changed.
+/// </param>
+/// <param name="ReadFile">
+/// Path, identity and name. Opens the file for reading. Null if the path no longer leads to this folder, or if the name belongs
+/// to a link or a folder. Throws <see cref="FileNotFoundException"/> only if nothing in this folder has the name.
 /// </param>
 /// <param name="Remove">
 /// Deletes the files with an own name and then the folder, if the path still leads to the folder with this identity. Links and
 /// folders inside stay. False if another folder is there, then nothing is deleted, or if something is left.
 /// </param>
-public sealed record FolderCalls(Func<string, string?> Create, Func<string, string, Func<string, bool>, bool> Remove);
+public sealed record FolderCalls(Func<string, string?> Create, Func<string, string, string, Stream?> CreateFile,
+    Func<string, string, string, FileShare, Stream?> ReadFile, Func<string, string, Func<string, bool>, bool> Remove);
 
 /// <summary>
 /// The private folder of one order, below a root that only the bridge uses. All names come from the bridge. Every folder that is
@@ -24,6 +36,8 @@ public sealed class CarrierWorkspace
     public const long MaxLeftoverBytes = 50 * 1024 * 1024;
 
     private const string CarrierName = "carrier.wav";
+    private const string ScriptName = "order.js";
+    private const string ResponseName = "response.wav";
 
     // Seen in the lab: a view file beside each input, and a copy of the input with a random name.
     private const string ViewFileName = CarrierName + ".vs";
@@ -43,9 +57,9 @@ public sealed class CarrierWorkspace
 
     public string CarrierFile => Path.Combine(Folder, CarrierName);
 
-    public string ScriptFile => Path.Combine(Folder, "order.js");
+    public string ScriptFile => Path.Combine(Folder, ScriptName);
 
-    public string ResponseFile => Path.Combine(Folder, "response.wav");
+    public string ResponseFile => Path.Combine(Folder, ResponseName);
 
     /// <summary>
     /// Conflict: the target exists, or a part of the path leads elsewhere. NotDispatched: too many leftovers (see
@@ -63,9 +77,11 @@ public sealed class CarrierWorkspace
     /// <summary>True if the leftovers reached a limit or cannot be read. Only a person can lift this block.</summary>
     public static bool IsBlocked(string root) => Attempt(() => Measure(new DirectoryInfo(root))) is not null;
 
-    public ErrorCode? WriteCarrier(byte[] content) => Attempt(() => WriteNew(CarrierFile, content));
+    /// <summary>Conflict: the name is taken, or the path no longer leads to the folder of this order.</summary>
+    public ErrorCode? WriteCarrier(byte[] content) => Attempt(() => WriteNew(CarrierName, content));
 
-    public ErrorCode? WriteScript(byte[] content) => Attempt(() => WriteNew(ScriptFile, content));
+    /// <inheritdoc cref="WriteCarrier"/>
+    public ErrorCode? WriteScript(byte[] content) => Attempt(() => WriteNew(ScriptName, content));
 
     /// <summary>Must succeed before the execution. A file that is already there is never read as an answer.</summary>
     public ErrorCode? ExpectResponse() => Attempt(ReserveResponse);
@@ -76,6 +92,11 @@ public sealed class CarrierWorkspace
     /// </summary>
     /// <returns>False if the folder stays as a leftover.</returns>
     public bool CleanUp() => Attempt(RemoveOwn) is null;
+
+    /// <summary>Others can only read the script while it is open.</summary>
+    internal Stream? OpenScript() => calls.ReadFile(Folder, identity, ScriptName, FileShare.Read);
+
+    internal Stream? OpenResponse(FileShare share) => calls.ReadFile(Folder, identity, ResponseName, share);
 
     /// <summary>Runs one step on the disk. A refusal of the system before the execution means that nothing was dispatched.</summary>
     internal static ErrorCode? Attempt(Func<ErrorCode?> step)
@@ -89,10 +110,6 @@ public sealed class CarrierWorkspace
             return ErrorCode.NotDispatched;
         }
     }
-
-    /// <summary>False for a link, a folder and a missing file.</summary>
-    internal static bool IsPlainFile(string path) =>
-        ReadAttributes(path) is { } found && (found & (FileAttributes.ReparsePoint | FileAttributes.Directory)) == 0;
 
     private static ErrorCode? Prepare(string folder, FolderCalls calls, out CarrierWorkspace? workspace)
     {
@@ -121,22 +138,28 @@ public sealed class CarrierWorkspace
         return root.EnumerateFiles("*", everything).Sum(file => file.Length) >= MaxLeftoverBytes ? ErrorCode.NotDispatched : null;
     }
 
-    private ErrorCode? WriteNew(string path, byte[] content)
+    private ErrorCode? WriteNew(string name, byte[] content)
     {
-        if (ReadAttributes(path) is not null)
+        using var file = calls.CreateFile(Folder, identity, name);
+        if (file is null)
             return ErrorCode.Conflict;
-        using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-        recorded.Add(Path.GetFileName(path));
+        recorded.Add(name);
         file.Write(content);
         return null;
     }
 
     private ErrorCode? ReserveResponse()
     {
-        if (ReadAttributes(ResponseFile) is not null)
+        try
+        {
+            OpenResponse(FileShare.ReadWrite | FileShare.Delete)?.Dispose();
             return ErrorCode.Conflict;
-        recorded.Add(Path.GetFileName(ResponseFile));
-        return null;
+        }
+        catch (FileNotFoundException)
+        {
+            recorded.Add(ResponseName);
+            return null;
+        }
     }
 
     private ErrorCode? RemoveOwn()

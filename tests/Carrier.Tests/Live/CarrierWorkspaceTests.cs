@@ -81,6 +81,27 @@ public sealed class CarrierWorkspaceTests : IDisposable
         Assert.Equal(Content, File.ReadAllBytes(workspace.ScriptFile));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WritesAndLocksNothingInAnotherFolderAtTheSamePath(bool byLink)
+    {
+        var workspace = folders.Create();
+        string other = folders.ReplaceTarget(byLink);
+        Assert.Equal(ErrorCode.Conflict, workspace.WriteCarrier(Content));
+        Assert.Equal(ErrorCode.Conflict, workspace.WriteScript(Content));
+        Assert.Equal(ErrorCode.Conflict, workspace.ExpectResponse());
+        Assert.Empty(Directory.GetFileSystemEntries(other));
+
+        string script = Path.Combine(other, "order.js");
+        File.WriteAllBytes(script, Content);
+        Assert.Equal(ErrorCode.Conflict, LockedScript.Open(workspace, Content, out var locked));
+        Assert.Null(locked);
+        Assert.False(workspace.CleanUp());
+        Assert.Equal([script], Directory.GetFileSystemEntries(other));
+        Assert.Equal(Content, File.ReadAllBytes(script));
+    }
+
     [Fact]
     public void CleansUpRecordedFilesAndBothByProducts()
     {

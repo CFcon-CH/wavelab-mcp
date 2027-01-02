@@ -18,7 +18,7 @@ public sealed class LockedScriptTests : IDisposable
     [Fact]
     public void HoldsTheScriptWithItsHashWhileOthersRead()
     {
-        Assert.Null(LockedScript.Open(workspace.ScriptFile, Script, out var script));
+        Assert.Null(LockedScript.Open(workspace, Script, out var script));
         using (script)
         {
             // The published test value of SHA-256 for "abc".
@@ -34,7 +34,7 @@ public sealed class LockedScriptTests : IDisposable
     {
         if (!OperatingSystem.IsWindows())
             return; // Other systems have only advisory locks.
-        Assert.Null(LockedScript.Open(workspace.ScriptFile, Script, out var script));
+        Assert.Null(LockedScript.Open(workspace, Script, out var script));
         using (script)
         {
             Assert.Throws<IOException>(() => new FileStream(workspace.ScriptFile, FileMode.Open, FileAccess.Write, FileShare.ReadWrite));
@@ -50,7 +50,7 @@ public sealed class LockedScriptTests : IDisposable
     public void RefusesAChangedScriptAndReleasesIt()
     {
         File.WriteAllText(workspace.ScriptFile, "abd");
-        Assert.Equal(ErrorCode.Conflict, LockedScript.Open(workspace.ScriptFile, Script, out var script));
+        Assert.Equal(ErrorCode.Conflict, LockedScript.Open(workspace, Script, out var script));
         Assert.Null(script);
         using var free = new FileStream(workspace.ScriptFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
     }
@@ -59,7 +59,7 @@ public sealed class LockedScriptTests : IDisposable
     public void RefusesAMissingScript()
     {
         File.Delete(workspace.ScriptFile);
-        Assert.Equal(ErrorCode.NotDispatched, LockedScript.Open(workspace.ScriptFile, Script, out var script));
+        Assert.Equal(ErrorCode.NotDispatched, LockedScript.Open(workspace, Script, out var script));
         Assert.Null(script);
     }
 

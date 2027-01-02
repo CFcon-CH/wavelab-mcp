@@ -20,12 +20,26 @@ internal sealed class LiveFolders : IDisposable
     public string Identity { get; set; } = "first";
 
     public ErrorCode? TryCreate(out CarrierWorkspace? workspace, Func<string, string?>? create = null) =>
-        CarrierWorkspace.Create(Root, RequestId, new FolderCalls(create ?? CreateFolder, RemoveFolder), out workspace);
+        CarrierWorkspace.Create(Root, RequestId, new FolderCalls(create ?? CreateFolder, CreateFile, ReadFile, RemoveFolder), out workspace);
 
     public CarrierWorkspace Create()
     {
         Assert.Null(TryCreate(out var workspace));
         return workspace!;
+    }
+
+    /// <summary>Somebody moves the folder away and puts another one, or a link to another one, in its place.</summary>
+    /// <returns>The other folder. It is empty.</returns>
+    public string ReplaceTarget(bool byLink)
+    {
+        Directory.Move(Target, Path.Combine(Base, "moved"));
+        string other = byLink ? Path.Combine(Base, "foreign") : Target;
+        Directory.CreateDirectory(other);
+        if (byLink)
+            Directory.CreateSymbolicLink(Target, other);
+        else
+            Identity = "second";
+        return other;
     }
 
     public void Dispose() => Directory.Delete(Base, recursive: true);
@@ -36,9 +50,24 @@ internal sealed class LiveFolders : IDisposable
         return Identity;
     }
 
+    private bool IsOwn(string path, string identity) => identity == Identity && new DirectoryInfo(path).LinkTarget is null;
+
+    private FileStream? CreateFile(string path, string identity, string name)
+    {
+        string file = Path.Combine(path, name);
+        return IsOwn(path, identity) && !Path.Exists(file) ? new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None) : null;
+    }
+
+    private FileStream? ReadFile(string path, string identity, string name, FileShare share)
+    {
+        string file = Path.Combine(path, name);
+        bool isFile = IsOwn(path, identity) && !Directory.Exists(file) && new FileInfo(file).LinkTarget is null;
+        return isFile ? new FileStream(file, FileMode.Open, FileAccess.Read, share) : null;
+    }
+
     private bool RemoveFolder(string path, string identity, Func<string, bool> isOwn)
     {
-        if (identity != Identity)
+        if (!IsOwn(path, identity))
             return false;
         foreach (string file in Directory.GetFiles(path).Where(file => isOwn(Path.GetFileName(file))))
             File.Delete(file);

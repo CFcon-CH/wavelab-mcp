@@ -9,9 +9,9 @@ namespace WaveLab.Mcp.Carrier.Live;
 /// </summary>
 public sealed class LockedScript : IDisposable
 {
-    private readonly FileStream file;
+    private readonly Stream file;
 
-    private LockedScript(FileStream file, string sha256)
+    private LockedScript(Stream file, string sha256)
     {
         this.file = file;
         Sha256 = sha256;
@@ -20,27 +20,38 @@ public sealed class LockedScript : IDisposable
     /// <summary>Of the locked content, in upper case hexadecimal digits.</summary>
     public string Sha256 { get; }
 
-    /// <summary>Locks first and compares then, so a change after the writing is noticed. Conflict: other content.</summary>
-    public static ErrorCode? Open(string path, byte[] written, out LockedScript? script)
+    /// <summary>
+    /// Locks first and compares then, so a change after the writing is noticed. Conflict: other content, or the path no longer
+    /// leads to the script in the folder of this order.
+    /// </summary>
+    public static ErrorCode? Open(CarrierWorkspace workspace, byte[] written, out LockedScript? script)
     {
-        script = null;
-        string expected = Convert.ToHexString(SHA256.HashData(written));
-        string actual = string.Empty;
-        FileStream? opened = null;
-        ErrorCode? failure = CarrierWorkspace.Attempt(() =>
-        {
-            opened = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-            actual = Convert.ToHexString(SHA256.HashData(opened));
-            return null;
-        });
-        if (failure is null && actual == expected)
-        {
-            script = new LockedScript(opened!, actual);
-            return null;
-        }
-        opened?.Dispose();
-        return failure ?? ErrorCode.Conflict;
+        LockedScript? locked = null;
+        ErrorCode? failure = CarrierWorkspace.Attempt(() => Lock(workspace, written, out locked));
+        script = locked;
+        return failure;
     }
 
     public void Dispose() => file.Dispose();
+
+    private static ErrorCode? Lock(CarrierWorkspace workspace, byte[] written, out LockedScript? script)
+    {
+        script = null;
+        var opened = workspace.OpenScript();
+        if (opened is null)
+            return ErrorCode.Conflict;
+        try
+        {
+            string actual = Convert.ToHexString(SHA256.HashData(opened));
+            if (actual != Convert.ToHexString(SHA256.HashData(written)))
+                return ErrorCode.Conflict;
+            script = new LockedScript(opened, actual);
+            return null;
+        }
+        finally
+        {
+            if (script is null)
+                opened.Dispose();
+        }
+    }
 }
