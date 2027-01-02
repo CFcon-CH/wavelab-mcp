@@ -56,9 +56,9 @@ internal sealed partial class WaveLabLifetime
             {
                 try
                 {
-                    var (host, verify) = factory();
+                    var created = factory();
                     lock (Gate)
-                        return binding = new WaveLabBinding(host, verify);
+                        return binding = new WaveLabBinding(created.Host, created.Verify, created.ReadFailure);
                 }
                 finally
                 {

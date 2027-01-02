@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Microsoft.Win32.SafeHandles;
+using WaveLab.Mcp.Contracts.Messages;
 using WaveLab.Mcp.Contracts.Ports;
 using WaveLab.Mcp.Windows.ComHost;
 using WaveLab.Mcp.Windows.Profile;
@@ -30,11 +31,13 @@ public sealed class VerifiedProcessTests
             {
                 var profile = Profile(contract, () => session?.Reached);
                 Assert.Null(profile.VerifyInstance());
+                Assert.Equal(new StartProofFailure(StartProofStep.Version, StartProofStatus.Unavailable),
+                    Assert.Throws<StartProofException>(() => profile.VerifyStartInstance()).Failure);
                 Assert.True((await host.ActivateAsync().WaitAsync(Watchdog)).Value);
                 Assert.True((await host.CheckReadyAsync().WaitAsync(Watchdog)).Value);
                 Assert.Equal("factory-entered", await ReadAsync(child));
                 Assert.Equal($"ready-called={child.Id}", await ReadAsync(child));
-                var proof = Assert.IsType<VerifiedWaveLab>(profile.VerifyInstance());
+                var proof = Assert.IsType<VerifiedWaveLab>(profile.VerifyStartInstance());
                 using var lease = proof.Process;
                 Assert.Equal(contract.FileVersion, proof.Version);
                 Assert.Equal(running, proof.Process.Read());
@@ -129,6 +132,10 @@ public sealed class VerifiedProcessTests
         using var process = new WindowsWaveLabProcess(new SafeProcessHandle(0, ownsHandle: false), Environment.ProcessId);
         Assert.Equal(WaveLabProcessState.Unknown, process.Read());
         Assert.Null(process.Duplicate());
+        var contract = TransferContract();
+        var profile = Profile(contract, () => new ProcessImage(contract.ExecutablePath, contract.FileVersion) { Process = process });
+        Assert.Equal(new StartProofFailure(StartProofStep.Attach, StartProofStatus.Unavailable, unchecked((int)0x80070006)),
+            Assert.Throws<StartProofException>(() => profile.VerifyStartInstance()).Failure);
         Assert.False(process.Matches(new ProcessStamp(Environment.ProcessId, DateTime.UtcNow, "fixture.exe")));
         Assert.Equal(WaveLabProcessState.WindowUnknown, ProcessNative.ReadWindowState(int.MaxValue));
     }
@@ -151,13 +158,31 @@ public sealed class VerifiedProcessTests
     [Fact]
     public void VersionOnlyEvidenceRemainsCompatibleButDoesNotVerifyAnInstance()
     {
-        Version version = new(1, 2, 3);
-        var contract = new RegisteredContract(Guid.NewGuid(), "fixture.exe", version, Guid.NewGuid(), "1.0", "fixture.tlb", "fixture");
+        var contract = TransferContract();
+        var version = contract.FileVersion;
         var profile = Profile(contract, () => new ProcessImage(contract.ExecutablePath, version));
         Assert.Equal(version, profile.VerifyProcess());
         Assert.Null(profile.VerifyInstance());
+        Assert.Equal(new StartProofFailure(StartProofStep.Attach, StartProofStatus.Unavailable),
+            Assert.Throws<StartProofException>(() => profile.VerifyStartInstance()).Failure);
         Assert.Null(ConnectionProfile.Unqualified.VerifyInstance());
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CompletedProfileComparisonRejectsDifferentVersionOrPath(bool differentVersion)
+    {
+        var contract = TransferContract();
+        var image = differentVersion ? new ProcessImage(contract.ExecutablePath, new Version(1, 2, 4))
+            : new ProcessImage("other.exe", contract.FileVersion);
+        var profile = Profile(contract, () => image);
+        Assert.Equal(new StartProofFailure(StartProofStep.Version, StartProofStatus.Conflict),
+            Assert.Throws<StartProofException>(() => profile.VerifyStartInstance()).Failure);
+    }
+
+    private static RegisteredContract TransferContract() =>
+        new(Guid.NewGuid(), "fixture.exe", new Version(1, 2, 3), Guid.NewGuid(), "1.0", "fixture.tlb", "fixture");
 
     private static RegisteredContract Contract(Guid clsid, string image) =>
         new(clsid, image, Assert.IsType<Version>(ProcessEvidence.ReadVersion(image)), Guid.NewGuid(), "1.0", "fixture.tlb", "fixture");

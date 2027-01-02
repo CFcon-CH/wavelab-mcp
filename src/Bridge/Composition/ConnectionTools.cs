@@ -19,7 +19,7 @@ public static class ConnectionTools
 
     /// <summary>The factory creates one fresh host and a verifier bound to that host, once per approved start.</summary>
     public static HostParts RegisterLifecycle(HostParts parts, ErrorCode? profileBlock,
-        Func<(IWaveLabHost Host, Func<VerifiedWaveLab?> Verify)>? factory)
+        Func<(IWaveLabHost Host, Func<VerifiedWaveLab?> Verify, Func<StartProofFailure?> ReadFailure)>? factory)
     {
         var lifetime = profileBlock is null && factory is not null ? new WaveLabLifetime(parts.Clock, factory) : null;
         return Register(parts, lifetime is null ? profileBlock ?? ErrorCode.ProfileMismatch : null, null, () => null, lifetime);
@@ -171,7 +171,7 @@ public static class ConnectionTools
                     deadline.ThrowIfCancellationRequested();
                     var reply = await target.CheckReadyAsync().WaitAsync(deadline).ConfigureAwait(false);
                     deadline.ThrowIfCancellationRequested();
-                    failure = readProofFailure?.Invoke();
+                    failure = binding is null ? readProofFailure?.Invoke() : binding.ReadProofFailure();
                     if (reply.Error is not null)
                         return (null, RecordFailure(failure, attempt, activated) ?? ErrorCode.OutcomeUnknown);
                     if (reply.Value && failure is not { Status: not StartProofStatus.Unavailable })

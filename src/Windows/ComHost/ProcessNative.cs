@@ -80,11 +80,13 @@ internal static class ProcessNative
         _ => ProcessWait.Unknown,
     };
 
-    public static SafeProcessHandle? Copy(SafeProcessHandle original)
+    public static SafeProcessHandle? Copy(SafeProcessHandle original, out int? hr)
     {
         nint current = -1; // GetCurrentProcess pseudo-handle, never closed.
+        hr = null;
         if (Duplicate(current, original, current, out var copy, 0, 0, DuplicateSameAccess) != 0)
             return copy;
+        hr = Marshal.GetHRForLastWin32Error();
         copy.Dispose();
         return null;
     }
@@ -106,7 +108,7 @@ internal static class ProcessNative
         [Out, MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.U2)] char[] path, ref uint length);
     [UnmanagedFunctionPointer(CallingConvention.Winapi, SetLastError = true)]
     private delegate uint WaitCall(SafeProcessHandle process, uint milliseconds);
-    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    [UnmanagedFunctionPointer(CallingConvention.Winapi, SetLastError = true)]
     private delegate int DuplicateCall(nint source, SafeProcessHandle process, nint target, out SafeProcessHandle duplicate,
         uint access, int inherit, uint options);
 }

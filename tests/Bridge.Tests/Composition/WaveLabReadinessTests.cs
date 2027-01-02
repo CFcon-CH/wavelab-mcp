@@ -116,7 +116,7 @@ public sealed class WaveLabReadinessTests
             Assert.Equal(ErrorCode.OutcomeUnknown, Assert.Single(test.Bridge.Read().Open).Error);
             var report = Assert.IsType<DiagnosticsReport>(await test.SendAsync(new DiagnosticsRequest(Guid.NewGuid())));
             Assert.Equal(new StartProofFinding(new(StartProofStep.Census, StartProofStatus.Unavailable,
-                throws ? PlatformErrors.AccessDenied : null), 1, 0), report.Readiness?.StartProof);
+                throws ? PlatformErrors.AccessDenied : null), 480, 119_750), report.Readiness?.StartProof);
         }
         else
             Assert.Equal(WaveLabOpening.Connected, test.Bridge.Read().WaveLabOpening);
@@ -153,6 +153,38 @@ public sealed class WaveLabReadinessTests
         Assert.Equal(1, instance.Activations);
         Assert.Equal(2, instance.Verifies);
         Assert.Equal(WaveLabOpening.Connected, test.Bridge.Read().WaveLabOpening);
+    }
+
+    [Theory]
+    [InlineData(StartProofStatus.Unavailable)]
+    [InlineData(StartProofStatus.Conflict)]
+    [InlineData(StartProofStatus.Exited)]
+    public async Task NotReadyStillPublishesTheFailureOfItsOwnBinding(StartProofStatus status)
+    {
+        var clock = new PollClock();
+        var expected = new StartProofFailure(StartProofStep.Callback, status, PlatformErrors.AccessDenied);
+        int checks = 0;
+        var instance = new LifetimeHost
+        {
+            ReadReady = () => new(PlatformErrors.Success, Interlocked.Increment(ref checks) > 1, default),
+            ProofFailure = expected,
+        };
+        await using var test = await LifetimeFixture.StartAsync([instance], clock: clock);
+        Task open = test.Bridge.OpenWaveLabAsync();
+        if (status == StartProofStatus.Unavailable)
+            Assert.Same(clock.PollScheduled.Task, await Task.WhenAny(clock.PollScheduled.Task, open).WaitAsync(HostFixture.Limit));
+        else
+            Assert.Same(open, await Task.WhenAny(clock.PollScheduled.Task, open).WaitAsync(HostFixture.Limit));
+        Assert.Equal(0, instance.Verifies);
+        var report = Assert.IsType<DiagnosticsReport>(await test.SendAsync(new DiagnosticsRequest(Guid.NewGuid())));
+        Assert.Equal(new StartProofFinding(expected, 1, 0), report.Readiness?.StartProof);
+        instance.ProofFailure = null;
+        clock.Advance(TimeSpan.FromMilliseconds(250));
+        await open.WaitAsync(HostFixture.Limit);
+        Assert.Equal(status == StartProofStatus.Unavailable ? 2 : 1, checks);
+        Assert.Equal(status == StartProofStatus.Unavailable ? WaveLabOpening.Connected : WaveLabOpening.Unknown,
+            test.Bridge.Read().WaveLabOpening);
+        Assert.Equal(1, instance.Activations);
     }
 
     private sealed class PollClock : TimeProvider

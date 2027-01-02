@@ -33,7 +33,8 @@ public sealed class WaveLabPreflightTests
             await Task.Delay(10, watchdog.Token);
         test.Host.Clock.Advance(DeadlineTable.Get(DeadlineKind.TotalStart).Limit);
         await start.WaitAsync(HostFixture.Limit);
-        Assert.Equal(1, instance.Verifies);
+        Assert.Equal(1, instance.Activations);
+        Assert.True(instance.Verifies > 1);
         Assert.Equal(ErrorCode.OutcomeUnknown, Assert.Single(test.Bridge.Read().Open).Error);
     }
 

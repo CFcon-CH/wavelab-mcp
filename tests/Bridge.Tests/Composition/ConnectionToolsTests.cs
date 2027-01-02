@@ -344,9 +344,13 @@ public sealed class ConnectionToolsTests
             var connect = Assert.Single(report.Capabilities, item => item.Name == CapabilityName.Connect);
             Assert.Equal(reason, Assert.IsType<BlockFinding>(connect.Block).Reason);
             Assert.Equal(1, platform.Activations);
-            Assert.Equal(1, platform.Checks);
-            if (!readinessThrows)
+            if (readinessThrows)
+                Assert.Equal(1, platform.Checks);
+            else
+            {
+                Assert.True(platform.Checks > 1);
                 Assert.Equal(StartProofStep.Version, report.Readiness!.StartProof!.Failure.Step);
+            }
         }
         finally
         {

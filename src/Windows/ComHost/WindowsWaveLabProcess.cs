@@ -18,13 +18,16 @@ internal sealed class WindowsWaveLabProcess(SafeProcessHandle handle, int id) : 
 
     public StartProofFailure? CheckRunning() => ProcessNative.CheckRunning(handle);
 
-    public WindowsWaveLabProcess? Duplicate()
+    public WindowsWaveLabProcess? Duplicate() => Duplicate(out _);
+
+    public WindowsWaveLabProcess? Duplicate(out int? hr)
     {
         lock (sync)
         {
+            hr = null;
             if (handle.IsClosed)
                 return null;
-            return ProcessNative.Copy(handle) is { } copy ? new(copy, id) : null;
+            return ProcessNative.Copy(handle, out hr) is { } copy ? new(copy, id) : null;
         }
     }
 
