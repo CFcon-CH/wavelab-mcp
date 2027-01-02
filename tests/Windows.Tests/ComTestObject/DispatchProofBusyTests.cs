@@ -42,13 +42,13 @@ public sealed partial class DispatchProcessTests
             var trace = new List<string>();
             int probes = 0;
             DispatchComSession? session = null;
-            bool Probe(nint proxy, int pid)
+            StartProofFailure? Probe(nint proxy, int pid)
             {
                 trace.Add("callback");
                 Assert.Equal(child.Id, pid);
                 if (++probes == busyAt)
                     throw new COMException("Fixture rejected the proof call.", hr);
-                return DispatchNative.ProveCallbackPid(proxy, pid);
+                return DispatchNative.CheckCallbackPid(proxy, pid);
             }
             host = new StaComHost(() => session = DispatchComSession.Open(contract, _ =>
             {
@@ -67,11 +67,11 @@ public sealed partial class DispatchProcessTests
             {
                 verifications++;
                 return session?.Reached?.FileVersion;
-            });
+            }, () => session?.ProofFailure);
 
             await ExpectProofPollAsync(clock, start);
             Assert.Null(session!.Reached);
-            Assert.True(Assert.Single(opened).IsClosed);
+            Assert.False(Assert.Single(opened).IsClosed);
             Assert.Equal(0, verifications);
             Assert.Equal(busyAt == 2 ? ConfirmTrace : CaptureTrace, trace);
             clock.AdvancePoll();
@@ -79,7 +79,7 @@ public sealed partial class DispatchProcessTests
             {
                 await ExpectProofPollAsync(clock, start);
                 Assert.Null(session.Reached);
-                Assert.Collection(opened, first => Assert.True(first.IsClosed), second => Assert.True(second.IsClosed));
+                Assert.False(Assert.Single(opened).IsClosed);
                 clock.ExpireStart();
                 Assert.Equal(ErrorCode.OutcomeUnknown, Assert.IsType<OrderFailed>(await start.WaitAsync(Watchdog)).Code);
                 Assert.Equal(0, verifications);
@@ -94,7 +94,7 @@ public sealed partial class DispatchProcessTests
             Assert.Equal(1, verifications);
             Assert.Equal(busyAt + 2, probes);
             Assert.Equal(contract.FileVersion, session.Reached?.FileVersion);
-            Assert.Collection(opened, first => Assert.True(first.IsClosed), second => Assert.False(second.IsClosed));
+            Assert.False(Assert.Single(opened).IsClosed);
             Assert.Equal("factory-entered", await ReadAsync(child));
             string query = $"server-pid={child.Id} qi=0x80004002";
             if (busyAt == 2)
@@ -120,7 +120,7 @@ public sealed partial class DispatchProcessTests
     [InlineData(ProbeMode.CallbackMeasurement, false)] // Wrong RPC caller PID.
     [InlineData(ProbeMode.CallbackRejectedAfterQuery, false)] // Rejected callback still counts as observed.
     [InlineData(ProbeMode.CallbackRejectedAfterQuery, true)]
-    public async Task DefinitiveProcessProofFailureDoesNotPoll(ProbeMode mode, bool matchingCaller)
+    public async Task OnlyAContradictoryCallbackEndsTheAttemptImmediately(ProbeMode mode, bool matchingCaller)
     {
         Guid clsid = Guid.NewGuid();
         using var child = ChildRoles.StartServer(clsid, mode);
@@ -134,15 +134,21 @@ public sealed partial class DispatchProcessTests
             host = new StaComHost(() => session = DispatchComSession.Open(contract, _ => stamp, _ => ushort.MaxValue, (proxy, pid) =>
             {
                 probes++;
-                return DispatchNative.ProveCallbackPid(proxy, matchingCaller ? pid : Environment.ProcessId);
+                return DispatchNative.CheckCallbackPid(proxy, matchingCaller ? pid : Environment.ProcessId);
             }, directPidLimit: 0), TimeProvider.System, Watchdog);
             var clock = new ReadinessResultTests.PollingClock();
             var parts = ProofParts(clock);
             using var ownership = parts.Ownership;
-            var start = StartProof(parts, host, () => session?.Reached?.FileVersion);
-            var poll = clock.NextPollAsync();
-            Assert.Same(start, await Task.WhenAny(start, poll).WaitAsync(Watchdog));
-            Assert.Equal(ErrorCode.VerificationFailed, Assert.IsType<OrderFailed>(await start).Code);
+            var start = StartProof(parts, host, () => session?.Reached?.FileVersion, () => session?.ProofFailure);
+            if (matchingCaller)
+            {
+                await ExpectProofPollAsync(clock, start);
+                clock.ExpireStart();
+            }
+            else
+                Assert.Same(start, await Task.WhenAny(start, clock.NextPollAsync()).WaitAsync(Watchdog));
+            Assert.Equal(matchingCaller ? ErrorCode.OutcomeUnknown : ErrorCode.VerificationFailed,
+                Assert.IsType<OrderFailed>(await start.WaitAsync(Watchdog)).Code);
             Assert.Equal(1, probes);
             Assert.Null(session!.Reached);
             Assert.Equal("factory-entered", await ReadAsync(child));
@@ -158,7 +164,7 @@ public sealed partial class DispatchProcessTests
     }
 
     [Theory]
-    [InlineData(false)] // Wrong PID throughout; IsReady never succeeds.
+    [InlineData(false)] // Unreadable PID throughout; IsReady never succeeds.
     [InlineData(true)] // Non-busy proof error before IsReady becomes true.
     public async Task NotReadyWithFailedProofWaitsForReadiness(bool recovers)
     {
@@ -192,11 +198,11 @@ public sealed partial class DispatchProcessTests
             {
                 verifications++;
                 return session?.Reached?.FileVersion;
-            });
+            }, () => session?.ProofFailure);
 
             await ExpectProofPollAsync(clock, start);
             Assert.Null(session!.Reached);
-            Assert.True(Assert.Single(opened).IsClosed);
+            Assert.False(Assert.Single(opened).IsClosed);
             Assert.Equal(0, verifications);
             Assert.Equal("factory-entered", await ReadAsync(child));
             Assert.Equal($"ready-called={child.Id}", await ReadAsync(child));
@@ -208,7 +214,7 @@ public sealed partial class DispatchProcessTests
                 Assert.Equal(1, verifications);
                 Assert.Equal(3, probes);
                 Assert.Equal(contract.FileVersion, session.Reached?.FileVersion);
-                Assert.Collection(opened, first => Assert.True(first.IsClosed), second => Assert.False(second.IsClosed));
+                Assert.False(Assert.Single(opened).IsClosed);
                 string query = $"server-pid={child.Id} qi=0x80004002";
                 Assert.Equal(query, await ReadAsync(child));
                 Assert.Equal($"ready-called={child.Id}", await ReadAsync(child));
@@ -218,7 +224,7 @@ public sealed partial class DispatchProcessTests
             {
                 await ExpectProofPollAsync(clock, start);
                 Assert.Null(session.Reached);
-                Assert.Collection(opened, first => Assert.True(first.IsClosed), second => Assert.True(second.IsClosed));
+                Assert.False(Assert.Single(opened).IsClosed);
                 Assert.Equal($"ready-called={child.Id}", await ReadAsync(child));
                 clock.ExpireStart();
                 Assert.Equal(ErrorCode.OutcomeUnknown, Assert.IsType<OrderFailed>(await start.WaitAsync(Watchdog)).Code);
@@ -249,9 +255,9 @@ public sealed partial class DispatchProcessTests
         ReadProcesses = () => new Dictionary<int, string> { [Environment.ProcessId] = SurroundingsCheck.BridgeProcess },
     };
 
-    private static Task<OrderAnswer> StartProof(HostParts parts, StaComHost host, Func<Version?> verify)
+    private static Task<OrderAnswer> StartProof(HostParts parts, StaComHost host, Func<Version?> verify, Func<StartProofFailure?> readFailure)
     {
-        parts = ConnectionTools.Register(parts, null, host, verify);
+        parts = ConnectionTools.Register(parts, null, host, verify, readFailure);
         var connect = Assert.IsType<ICapability>(parts.Capabilities.Find("connect"), exactMatch: false);
         return connect.ExecuteAsync(new Order(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 1, "connect", EffectClass.None,
             JsonSerializer.SerializeToElement(new { allow_start = true })));

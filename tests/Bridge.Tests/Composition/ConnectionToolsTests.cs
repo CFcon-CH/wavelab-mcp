@@ -83,6 +83,7 @@ public sealed class ConnectionToolsTests
     [Theory]
     [InlineData("already_two", 0)]
     [InlineData("helper_near_match", 0)]
+    [InlineData("other_version", 0)]
     [InlineData("second_during_readiness", 1)]
     public async Task AmbiguousCensusAfterActivationLeavesTheSessionBlocked(string scenario, int checks)
     {
@@ -94,7 +95,7 @@ public sealed class ConnectionToolsTests
             var processes = Processes();
             if (platform.Activations > 0)
             {
-                processes[OtherPid] = "WaveLab13";
+                processes[OtherPid] = scenario == "other_version" ? "WaveLab12" : "WaveLab13";
                 if (scenario == "already_two")
                     processes[OtherPid + 1] = "WaveLab13";
                 if (scenario == "helper_near_match")
@@ -119,6 +120,12 @@ public sealed class ConnectionToolsTests
             var report = Assert.IsType<DiagnosticsReport>(await fixture.SendAsync(connection, new DiagnosticsRequest(Guid.NewGuid())));
             var blocked = Assert.Single(report.Capabilities, item => item.Name == CapabilityName.Connect);
             Assert.Equal(ErrorCode.VerificationFailed, Assert.IsType<BlockFinding>(blocked.Block).Reason);
+            var proof = ReadWire(report).GetProperty("start_proof");
+            Assert.Equal(1, proof.GetProperty("attempt").GetInt32());
+            Assert.Equal(0, proof.GetProperty("elapsed_ms").GetInt64());
+            Assert.Equal("census", proof.GetProperty("failure").GetProperty("step").GetString());
+            Assert.Equal("conflict", proof.GetProperty("failure").GetProperty("status").GetString());
+            Assert.DoesNotContain("WaveLab12", proof.GetRawText(), StringComparison.Ordinal);
         }
         finally
         {
@@ -310,7 +317,7 @@ public sealed class ConnectionToolsTests
 
     [Theory]
     [InlineData(true, ErrorCode.OutcomeUnknown)]
-    [InlineData(false, ErrorCode.VerificationFailed)]
+    [InlineData(false, ErrorCode.OutcomeUnknown)]
     public async Task AReadinessExceptionOrMissingTargetProofCannotSettleAnActivation(bool readinessThrows, ErrorCode reason)
     {
         using var fixture = new HostFixture();
@@ -325,6 +332,11 @@ public sealed class ConnectionToolsTests
         try
         {
             Assert.Equal("connecting", State(await fixture.SendAsync(connection, Request(true))));
+            if (!readinessThrows)
+            {
+                await HostFixture.UntilAsync(() => parts.ReadReadiness!()!.StartProof is not null);
+                fixture.Clock.Advance(DeadlineTable.Get(DeadlineKind.TotalStart).Limit);
+            }
             await HostFixture.UntilAsync(() => host.Read().Queue.Running is null);
             Assert.Equal(SessionState.ReconciliationRequired, host.Read().Status.State);
             Assert.Equal(ErrorCode.OutcomeUnknown, Assert.Single(host.Read().Open).Error);
@@ -333,6 +345,8 @@ public sealed class ConnectionToolsTests
             Assert.Equal(reason, Assert.IsType<BlockFinding>(connect.Block).Reason);
             Assert.Equal(1, platform.Activations);
             Assert.Equal(1, platform.Checks);
+            if (!readinessThrows)
+                Assert.Equal(StartProofStep.Version, report.Readiness!.StartProof!.Failure.Step);
         }
         finally
         {

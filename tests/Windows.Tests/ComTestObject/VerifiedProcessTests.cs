@@ -105,9 +105,10 @@ public sealed class VerifiedProcessTests
             try
             {
                 Assert.True((await host.ActivateAsync().WaitAsync(Watchdog)).Value);
-                Assert.True((await host.CheckReadyAsync().WaitAsync(Watchdog)).Value);
+                Assert.Equal(!changeBefore, (await host.CheckReadyAsync().WaitAsync(Watchdog)).Value);
                 Assert.Equal("factory-entered", await ReadAsync(child));
-                Assert.Equal($"ready-called={child.Id}", await ReadAsync(child));
+                if (!changeBefore)
+                    Assert.Equal($"ready-called={child.Id}", await ReadAsync(child));
                 var profile = Profile(contract, () => session?.Reached);
                 Assert.Equal(changeBefore ? 1 : 2, samples);
                 Assert.Null(profile.VerifyInstance());

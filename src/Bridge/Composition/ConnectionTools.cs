@@ -13,8 +13,9 @@ public static class ConnectionTools
 {
     /// <param name="platform">The STA binding for an approved profile; null in the offline product.</param>
     /// <param name="verifyProcess">Checks cached evidence of the instance reached by that binding, never the registered version alone.</param>
-    public static HostParts Register(HostParts parts, ErrorCode? profileBlock, IPlatformAccess? platform, Func<Version?> verifyProcess)
-        => Register(parts, profileBlock, platform, verifyProcess, null);
+    public static HostParts Register(HostParts parts, ErrorCode? profileBlock, IPlatformAccess? platform, Func<Version?> verifyProcess,
+        Func<StartProofFailure?>? readProofFailure = null)
+        => Register(parts, profileBlock, platform, verifyProcess, null, readProofFailure);
 
     /// <summary>The factory creates one fresh host and a verifier bound to that host, once per approved start.</summary>
     public static HostParts RegisterLifecycle(HostParts parts, ErrorCode? profileBlock,
@@ -25,20 +26,21 @@ public static class ConnectionTools
     }
 
     private static HostParts Register(HostParts parts, ErrorCode? profileBlock, IPlatformAccess? platform, Func<Version?> verifyProcess,
-        WaveLabLifetime? lifetime)
+        WaveLabLifetime? lifetime, Func<StartProofFailure?>? readProofFailure = null)
     {
-        var connect = new Connect(parts.Clock, profileBlock, platform, verifyProcess, new SurroundingsCheck(parts.ReadProcesses), lifetime);
+        var connect = new Connect(parts.Clock, profileBlock, platform, verifyProcess, new SurroundingsCheck(parts.ReadProcesses), lifetime, readProofFailure);
         parts.Capabilities.Register(connect);
         return parts with { Permission = connect, Permits = connect.Permits, ReadReadiness = connect.Read, WaveLab = lifetime };
     }
 
     private sealed class Connect(TimeProvider clock, ErrorCode? profileBlock, IPlatformAccess? platform, Func<Version?> verifyProcess,
-        SurroundingsCheck surroundings, WaveLabLifetime? lifetime) : ICapability, IDispatchPermission
+        SurroundingsCheck surroundings, WaveLabLifetime? lifetime, Func<StartProofFailure?>? readProofFailure) : ICapability, IDispatchPermission
     {
         private static readonly TimeSpan Limit = DeadlineTable.Get(DeadlineKind.TotalStart).Limit;
         private static readonly TimeSpan ReadyInterval = TimeSpan.FromMilliseconds(250);
         private static readonly JsonElement Ready = JsonSerializer.SerializeToElement(new { state = "ready" });
         private Observation observation = new(new(SessionState.Disconnected, clock.GetUtcNow(), null), profileBlock);
+        private StartProofFinding? startProof;
 
         public string Name => "connect";
         public EffectClass Effect => EffectClass.None;
@@ -49,7 +51,7 @@ public static class ConnectionTools
         public ReadinessFinding Read()
         {
             var finding = Volatile.Read(ref observation).Finding;
-            return lifetime?.Read(finding) ?? finding;
+            return (lifetime?.Read(finding) ?? finding) with { StartProof = Volatile.Read(ref startProof) };
         }
 
         // Called under the queue lock: bounded JSON inspection and in-memory decisions only.
@@ -70,6 +72,7 @@ public static class ConnectionTools
 
         public async Task<OrderAnswer> ExecuteAsync(Order order)
         {
+            Volatile.Write(ref startProof, null);
             Publish(SessionState.Connecting, null, null);
             // Only the queue can reserve this start, after any prior host was retired.
             if (StartRefusal() is { } reason)
@@ -140,47 +143,85 @@ public static class ConnectionTools
             if (!activation.Value)
                 return (null, ErrorCode.OutcomeUnknown);
             deadline.ThrowIfCancellationRequested();
-            if (await WaitForReadyAsync(target, binding, deadline).ConfigureAwait(false) is { } readinessError)
-                return (null, readinessError);
-            deadline.ThrowIfCancellationRequested();
-            if (binding is not null)
-                return binding.Verify() is { } proof && lifetime!.Attach(binding, proof)
-                    ? (proof.Version, null) : (null, ErrorCode.VerificationFailed);
-            return verifyProcess() is { } version ? (version, null) : (null, ErrorCode.VerificationFailed);
+            return await WaitForProofAsync(target, binding, clock.GetTimestamp(), deadline).ConfigureAwait(false);
         }
 
         // The name census detects ambiguity; only the host's proof can identify the COM target.
-        private int? ReadActivatedProcessCount() => surroundings.Observe(afterActivation: true).WaveLabCount;
-
-        private async Task<ErrorCode?> WaitForReadyAsync(IPlatformAccess target, WaveLabBinding? binding, CancellationToken deadline)
+        private StartProofFailure? CheckCensus()
         {
+            var scan = surroundings.Observe(afterActivation: true);
+            if (scan.WaveLabCount is null)
+                return new(StartProofStep.Census, StartProofStatus.Unavailable, scan.HResult);
+            return scan.WaveLabCount > 1 || scan.ForeignVersion ? new(StartProofStep.Census, StartProofStatus.Conflict) : null;
+        }
+
+        private async Task<(Version?, ErrorCode?)> WaitForProofAsync(IPlatformAccess target, WaveLabBinding? binding, long activated,
+            CancellationToken deadline)
+        {
+            int attempt = 0;
             while (true)
             {
                 deadline.ThrowIfCancellationRequested();
-                int? before = ReadActivatedProcessCount();
-                if (before is > 1)
-                    return ErrorCode.VerificationFailed;
-                if (binding is { } current && !lifetime!.MayCheckReady(current))
-                    return ErrorCode.OutcomeUnknown;
-                deadline.ThrowIfCancellationRequested();
-                if (before.HasValue)
+                attempt++;
+                var failure = CheckCensus();
+                if (failure is null)
                 {
+                    if (binding is { } current && !lifetime!.MayCheckReady(current))
+                        return (null, ErrorCode.OutcomeUnknown);
+                    deadline.ThrowIfCancellationRequested();
                     var reply = await target.CheckReadyAsync().WaitAsync(deadline).ConfigureAwait(false);
-                    if (reply.Error is not null)
-                        return ErrorCode.OutcomeUnknown;
-                    if (reply.Value)
+                    deadline.ThrowIfCancellationRequested();
+                    failure = readProofFailure?.Invoke();
+                    if (failure is { Status: not StartProofStatus.Unavailable })
                     {
-                        deadline.ThrowIfCancellationRequested();
-                        int? after = ReadActivatedProcessCount();
-                        if (after is > 1)
-                            return ErrorCode.VerificationFailed;
-                        if (after.HasValue)
-                            return null;
+                        RecordFailure(failure, attempt, activated);
+                        return (null, ErrorCode.VerificationFailed);
                     }
+                    if (reply.Error is not null)
+                        return (null, ErrorCode.OutcomeUnknown);
+                    if (failure is null && reply.Value)
+                    {
+                        failure = CheckCensus();
+                        if (failure is null)
+                        {
+                            var result = Verify(binding, deadline);
+                            if (result.Failure is null)
+                                return (result.Version, null);
+                            failure = result.Failure;
+                        }
+                    }
+                }
+                if (failure is not null)
+                {
+                    RecordFailure(failure, attempt, activated);
+                    if (failure.Status != StartProofStatus.Unavailable)
+                        return (null, ErrorCode.VerificationFailed);
                 }
                 await Task.Delay(ReadyInterval, clock, deadline).ConfigureAwait(false);
             }
         }
+
+        private (Version? Version, StartProofFailure? Failure) Verify(WaveLabBinding? binding, CancellationToken deadline)
+        {
+            try
+            {
+                if (binding is null)
+                    return verifyProcess() is { } version ? (version, null) : (null, new(StartProofStep.Version, StartProofStatus.Unavailable));
+                var proof = binding.Verify();
+                if (proof is null)
+                    return (null, new(StartProofStep.Attach, StartProofStatus.Unavailable));
+                if (deadline.IsCancellationRequested)
+                {
+                    WaveLabBinding.Drop(proof);
+                    deadline.ThrowIfCancellationRequested();
+                }
+                return lifetime!.Attach(binding, proof) ? (proof.Version, null) : (null, new(StartProofStep.Attach, StartProofStatus.Conflict));
+            }
+            catch (StartProofException failure) { return (null, failure.Failure); }
+        }
+
+        private void RecordFailure(StartProofFailure failure, int attempt, long activated) =>
+            Volatile.Write(ref startProof, new(failure, attempt, (long)clock.GetElapsedTime(activated).TotalMilliseconds));
 
         private void Publish(SessionState state, Version? version, ErrorCode? error, ErrorCode? refusal = null) =>
             Volatile.Write(ref observation, new Observation(new(state, clock.GetUtcNow(), version) { RefusalReason = refusal }, error));

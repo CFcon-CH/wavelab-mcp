@@ -24,7 +24,7 @@ public sealed class ConnectionTests
     [Theory]
     [InlineData("ready", "ready", null)]
     [InlineData("different-process", "reconciliation_required", "verification_failed")]
-    [InlineData("no-process-proof", "reconciliation_required", "verification_failed")]
+    [InlineData("no-process-proof", "reconciliation_required", "outcome_unknown")]
     [InlineData("denied", "reconciliation_required", "access_denied")]
     [InlineData("lost-com", "reconciliation_required", "outcome_unknown")]
     [InlineData("timeout", "reconciliation_required", "outcome_unknown")]
@@ -85,6 +85,14 @@ public sealed class ConnectionTests
                 else if (mode == ProbeMode.Normal && scenario != "lost-com")
                     Assert.Equal("server-ping", await LineAsync(server, token));
 
+                if (scenario == "no-process-proof")
+                {
+                    while (Data(await client.CallToolAsync("diagnostics", cancellationToken: token))
+                        .GetProperty("start_proof").GetProperty("value").ValueKind == JsonValueKind.Null)
+                        await Task.Delay(20, token);
+                    clock.Advance(StartLimit);
+                }
+
                 var final = await WaitForAsync(client, state, token);
                 Assert.Equal(error, final.GetProperty("block").GetString());
                 Assert.Equal(error is null, final.GetProperty("version_verified").GetBoolean());
@@ -96,7 +104,8 @@ public sealed class ConnectionTests
                 else
                     Assert.Equal(BlockScope.Session, host.Read().Status.Block);
                 Assert.Equal(1, Volatile.Read(ref opens));
-            }, timeout.Token);
+            }, timeout.Token, scenario == "different-process"
+                ? () => new StartProofFailure(StartProofStep.Version, StartProofStatus.Conflict) : null);
         }
         finally
         {
@@ -121,7 +130,7 @@ public sealed class ConnectionTests
     }
 
     private static async Task ThroughAdapterAsync(string root, TimeProvider clock, ConnectionProfile profile, StaComHost com,
-        Func<BridgeHost, McpClient, CancellationToken, Task> run, CancellationToken token)
+        Func<BridgeHost, McpClient, CancellationToken, Task> run, CancellationToken token, Func<StartProofFailure?>? readFailure)
     {
         var platform = HostPlatforms.Detect();
         var folders = new SessionFolders(root, SessionFolders.PilotVersion);
@@ -136,7 +145,7 @@ public sealed class ConnectionTests
             Clock = clock,
             Listen = (ownership, dispatch, reports, _, stop) => BridgeListener.ServeAsync(ownership, dispatch, reports, TimeProvider.System, stop),
         };
-        var host = new BridgeHost(ConnectionTools.Register(parts, profile.Block, com, profile.VerifyProcess));
+        var host = new BridgeHost(ConnectionTools.Register(parts, profile.Block, com, profile.VerifyProcess, readFailure));
         try
         {
             Assert.True(host.Read().Listening);

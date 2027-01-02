@@ -80,7 +80,7 @@ internal sealed record BlockView(bool Blocked, ErrorCode? Code, string? Reason)
 internal sealed record CapabilityView(CapabilityName Name, BlockView Block);
 
 internal sealed record DiagnosticsAnswer(ConnectionView Connection, Reading<string?> VersionProfile, Reading<BlockView?> SessionBlock,
-    IReadOnlyList<CapabilityView> Capabilities)
+    IReadOnlyList<CapabilityView> Capabilities, Reading<StartProofFinding?> StartProof)
 {
     public static DiagnosticsAnswer From(Exchange<DiagnosticsReport> exchange)
     {
@@ -89,12 +89,13 @@ internal sealed record DiagnosticsAnswer(ConnectionView Connection, Reading<stri
         {
             var unreachable = BlockView.Because(exchange.Failure!.Code);
             return new DiagnosticsAnswer(connection, Reading.Of<string?>(null), Reading.Of<BlockView?>(null),
-                [.. Enum.GetValues<CapabilityName>().Select(name => new CapabilityView(name, unreachable))]);
+                [.. Enum.GetValues<CapabilityName>().Select(name => new CapabilityView(name, unreachable))], Reading.Of<StartProofFinding?>(null));
         }
         var block = BlockView.From(report.SessionBlock, "Der Grund ist noch nicht verfügbar.");
         return new DiagnosticsAnswer(connection, new Reading<string?>(Availability.NotImplemented, null), Reading.Of<BlockView?>(block),
             [.. report.Capabilities.Select(finding =>
-                new CapabilityView(finding.Name, BlockView.From(finding.Block, "Diese Funktion gibt es noch nicht.")))]);
+                new CapabilityView(finding.Name, BlockView.From(finding.Block, "Diese Funktion gibt es noch nicht.")))],
+            Reading.Of(report.Readiness?.StartProof));
     }
 }
 
