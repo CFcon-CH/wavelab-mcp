@@ -224,7 +224,7 @@ public sealed class SessionReleaseTests : IAsyncLifetime
     }
 
     private static SessionRelease ReleaseWith(BridgeRun bridge, IReconciliation reconciliation) =>
-        new(bridge.Journal, new CompletionCheck(bridge.Journal, bridge.Platform, bridge.Activations), reconciliation);
+        new(bridge.Journal, new CompletionCheck(bridge.Journal, bridge.Platform, bridge.Activations, bridge.CountWaveLabAsync), reconciliation);
 
     /// <summary>The first call waits for its answer. Every later one proves the effect at once.</summary>
     private sealed class PausedReconciliation : IReconciliation

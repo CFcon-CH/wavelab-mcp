@@ -34,6 +34,9 @@ internal sealed class WaveLabBinding(IWaveLabHost host, Func<VerifiedWaveLab?> v
         }
     }
 
+    /// <summary>Only without a proof, after <see cref="Composition.WaveLabAbsence"/> has established the end.</summary>
+    public void MarkExited() => exited = true;
+
     public static void Drop(VerifiedWaveLab? value)
     {
         try { value?.Process.Dispose(); }

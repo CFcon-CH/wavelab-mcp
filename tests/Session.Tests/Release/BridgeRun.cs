@@ -25,7 +25,7 @@ internal sealed class BridgeRun : IDisposable
         Acquired = Ownership.Acquire();
         Journal = new SessionJournal(Ownership, folders, Platform, Clock, Bridge);
         Calls = new FakePlatform(Clock);
-        Release = new SessionRelease(Journal, new CompletionCheck(Journal, Platform, Activations), Reconciliation);
+        Release = new SessionRelease(Journal, new CompletionCheck(Journal, Platform, Activations, CountWaveLabAsync), Reconciliation);
         Entry = NewEntry();
     }
 
@@ -44,7 +44,17 @@ internal sealed class BridgeRun : IDisposable
 
     public JournalEntry Entry { get; private set; }
 
-    public JournalEntry NewEntry(EffectClass effect = EffectClass.None) =>
+    /// <summary>What the two process lists show. Asked only for an order without an effect.</summary>
+    public int? WaveLabCount { get; set; } = 0;
+    public int Counts { get; private set; }
+
+    public Task<int?> CountWaveLabAsync()
+    {
+        Counts++;
+        return Task.FromResult(WaveLabCount);
+    }
+
+    public JournalEntry NewEntry(EffectClass effect = EffectClass.HelperDocument) =>
         new(Guid.NewGuid(), Guid.NewGuid(), Journal.Generation, effect, Clock.GetUtcNow(), default, null);
 
     /// <summary>A normal dispatch: only after the durable intent is there a platform call.</summary>

@@ -121,7 +121,10 @@ internal sealed record ClosedRecord(long Seq, Guid RequestId, bool ExecutionEnde
     public override void ApplyTo(JournalState state) => state.Settle(this, OrderPhase.Free);
 }
 
-/// <summary>After an unknown outcome nothing can act any more. The session stays blocked, only the comparison is allowed.</summary>
+/// <summary>
+/// After an unknown outcome nothing can act any more. The session stays blocked, only the comparison is allowed. A start can
+/// fail before its process is known, so an order without an effect needs no recorded process.
+/// </summary>
 internal sealed record ProofRecord(long Seq, Guid RequestId, bool ExecutionEnded, bool EffectProven, ErrorCode? Error, long Generation)
     : OutcomeRecord(Seq, RequestId, ExecutionEnded, EffectProven, Error, Generation)
 {
@@ -129,7 +132,7 @@ internal sealed record ProofRecord(long Seq, Guid RequestId, bool ExecutionEnded
         new(state.NextSeq, requestId, true, false, ErrorCode.OutcomeUnknown, state.Generation + 1);
 
     public override bool Fits(JournalState state) => state.Phase == OrderPhase.Open
-        && state.Processes.Count == 1
+        && (state.Processes.Count == 1 || state.Order!.Effect == EffectClass.None)
         && this == Of(state.Order!.RequestId, state);
 
     public override void ApplyTo(JournalState state) => state.Settle(this, OrderPhase.Reconcilable);

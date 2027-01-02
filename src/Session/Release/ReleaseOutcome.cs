@@ -9,6 +9,14 @@ public enum ReleaseOutcome
     NotAvailable,
     NotProven,
 
+    /// <summary>The bridge that recorded the order still runs, or its number is in use.</summary>
+    BridgeNotEnded,
+    WaveLabRunning,
+
+    /// <summary>A process has the number of the recorded WaveLab. It may be another program.</summary>
+    ProcessNumberInUse,
+    ProcessesUnreadable,
+
     /// <summary>The proof exists, but it is not certain that it was stored. The journal decides after a restart.</summary>
     ProvenNotStored,
     Stored,

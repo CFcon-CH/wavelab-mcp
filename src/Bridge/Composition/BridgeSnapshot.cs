@@ -14,6 +14,9 @@ public sealed record BridgeSnapshot(DateTimeOffset At, bool Listening, ErrorCode
     bool OffersReading)
 {
     public WaveLabOpening WaveLabOpening { get; init; }
+
+    /// <summary>The published finding of the last order, or null. It matters only with <see cref="Open"/> and is no outcome.</summary>
+    public ErrorCode? OpenFinding { get; init; }
 }
 
 /// <summary>The last refused or failed order of a connected client.</summary>

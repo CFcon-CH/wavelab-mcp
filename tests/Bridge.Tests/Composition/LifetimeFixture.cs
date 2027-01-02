@@ -44,6 +44,23 @@ internal sealed class LifetimeFixture : IAsyncDisposable
         return test;
     }
 
+    /// <summary>Ends the bridge and starts the next one as its own process on the same files.</summary>
+    public async Task RestartAsync(Func<IReadOnlyDictionary<int, string>> readProcesses)
+    {
+        fixture.Reports.Ended(Connection);
+        await Bridge.StopAsync().WaitAsync(HostFixture.Limit);
+        var parts = fixture.Parts() with
+        {
+            Process = new ProcessIdentity(4713, fixture.Clock.GetUtcNow()),
+            Capabilities = new CapabilityRegistry(),
+            ReadProcesses = readProcesses,
+            Activations = null,
+            Reconciliation = new NoReconciliation(),
+        };
+        Bridge = new BridgeHost(ConnectionTools.RegisterLifecycle(parts, null, CreateHost));
+        fixture.Reports.Began(Connection);
+    }
+
     private (IWaveLabHost Host, Func<VerifiedWaveLab?> Verify) CreateHost()
     {
         int index = Interlocked.Increment(ref factories) - 1;

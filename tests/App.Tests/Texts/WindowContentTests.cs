@@ -81,6 +81,29 @@ public sealed class WindowContentTests
     }
 
     [Theory]
+    [InlineData(ErrorCode.VerificationFailed, "outcome_unknown, Befund: verification_failed")]
+    [InlineData(ErrorCode.OutcomeUnknown, "outcome_unknown")]
+    [InlineData(null, "outcome_unknown")]
+    public void TheFindingOfAnUnresolvedOrderIsShownNextToItsOutcome(ErrorCode? finding, string code)
+    {
+        var content = Show(FakeBridgeHost.CreateUnresolved() with { OpenFinding = finding });
+
+        Assert.Equal(new ContentError("", ErrorCatalog.Get(ErrorCode.OutcomeUnknown).Answer, code), content.OpenOrderError);
+        Assert.Contains($"    {code}", TrayLines.From(content));
+    }
+
+    [Theory]
+    [InlineData(BlockCheck.BridgeNotEnded, "Bitte WaveLab schliessen, die Bridge beenden und neu starten, dann erneut prüfen.")]
+    [InlineData(BlockCheck.WaveLabRunning, "Bitte WaveLab schliessen und dann erneut prüfen.")]
+    [InlineData(BlockCheck.ProcessNumberInUse, "Bitte später erneut prüfen, spätestens nach einem Neustart des Computers.")]
+    [InlineData(BlockCheck.ProcessesUnreadable, "Bitte später erneut prüfen.")]
+    public void AnUnmetConditionSaysWhatToDo(BlockCheck result, string advice)
+    {
+        Assert.Contains(advice, AppTexts.Describe(result), StringComparison.Ordinal);
+        Assert.EndsWith("Die Sperre bleibt bestehen.", AppTexts.Describe(result), StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData(ErrorCode.SessionInUse)]
     [InlineData(ErrorCode.PortInUse)]
     public void RefusedStartUsesTheCatalogAndDoesNotStayOpen(ErrorCode refusal)

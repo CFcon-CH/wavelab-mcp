@@ -155,6 +155,7 @@ internal sealed class MainWindow : FittedWindow, IReadConfirmation
     private async void OnCheckBlock(object? sender, RoutedEventArgs e)
     {
         checkBlock.IsEnabled = false;
+        ShowNotice(AppTexts.CheckingBlock);
         ShowNotice(AppTexts.Describe(await host.CheckBlockAsync()));
         checkBlock.IsEnabled = true;
     }
