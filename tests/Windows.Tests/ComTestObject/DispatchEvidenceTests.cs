@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
+using WaveLab.Mcp.Contracts.Messages;
 using WaveLab.Mcp.Windows.ComHost;
 
 namespace WaveLab.Mcp.Windows.Tests.ComTestObject;
@@ -31,6 +32,15 @@ public sealed partial class DispatchProcessTests
     public void CallerMustBeTheFullExpectedPidOverLocalRpc(int status, uint protocol, uint actual, bool matches)
     {
         Assert.Equal(matches, CallbackPidSink.Matches(65536, status, protocol, actual));
+    }
+
+    [Theory]
+    [InlineData(1725, 3u, 17u, StartProofStatus.Unavailable, unchecked((int)0x800706bd))]
+    [InlineData(0, 3u, 0u, StartProofStatus.Unavailable, null)]
+    [InlineData(0, 3u, 17u, StartProofStatus.Conflict, null)]
+    public void AForeignCallerRequiresAReadablePositivePid(int status, uint protocol, uint actual, StartProofStatus result, int? hr)
+    {
+        Assert.Equal(new StartProofFailure(StartProofStep.Callback, result, hr), CallbackPidSink.CheckCaller(65536, status, protocol, actual));
     }
 
     [Fact]

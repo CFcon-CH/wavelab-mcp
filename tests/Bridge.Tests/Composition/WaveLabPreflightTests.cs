@@ -1,6 +1,7 @@
 using WaveLab.Mcp.Bridge.Composition;
 using WaveLab.Mcp.Contracts.Deadlines;
 using WaveLab.Mcp.Contracts.Errors;
+using WaveLab.Mcp.Contracts.Messages;
 using WaveLab.Mcp.Contracts.Ports;
 using WaveLab.Mcp.Session.Ownership;
 
@@ -25,7 +26,13 @@ public sealed class WaveLabPreflightTests
     {
         var instance = new LifetimeHost { ReadProof = () => null };
         await using var test = await LifetimeFixture.StartAsync([instance]);
-        await test.Bridge.OpenWaveLabAsync();
+        Task start = test.Bridge.OpenWaveLabAsync();
+        using var watchdog = new CancellationTokenSource(HostFixture.Limit);
+        while ((await test.SendAsync(new DiagnosticsRequest(Guid.NewGuid())).WaitAsync(watchdog.Token)) is not DiagnosticsReport
+            { Readiness.StartProof: not null })
+            await Task.Delay(10, watchdog.Token);
+        test.Host.Clock.Advance(DeadlineTable.Get(DeadlineKind.TotalStart).Limit);
+        await start.WaitAsync(HostFixture.Limit);
         Assert.Equal(1, instance.Verifies);
         Assert.Equal(ErrorCode.OutcomeUnknown, Assert.Single(test.Bridge.Read().Open).Error);
     }

@@ -191,7 +191,9 @@ public sealed partial class DispatchProcessTests
                 Assert.Equal(new StartProofFailure(StartProofStep.Ipid, StartProofStatus.Conflict), finding.StartProof?.Failure);
             }
             if (scenario == "exited")
-                Assert.Equal(StartProofStatus.Exited, finding.StartProof?.Failure.Status);
+                Assert.Equal(new StartProofFailure(StartProofStep.ProcessHandle, StartProofStatus.Exited, PlatformErrors.AccessDenied), finding.StartProof?.Failure);
+            if (scenario == "high-silent")
+                Assert.Equal(new StartProofFailure(StartProofStep.Callback, StartProofStatus.Unavailable, unchecked((int)0x80040202)), finding.StartProof?.Failure);
             if (scenario == "before-denied")
                 Assert.Equal(new StartProofFailure(StartProofStep.Sample, StartProofStatus.Unavailable, PlatformErrors.AccessDenied), finding.StartProof?.Failure);
             Assert.Equal(error is null ? SessionState.Ready : SessionState.ReconciliationRequired, finding.State);

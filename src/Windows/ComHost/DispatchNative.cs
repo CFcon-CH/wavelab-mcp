@@ -187,11 +187,9 @@ internal static class DispatchNative
             throw new COMException("Advise was rejected before a callback was observed.", result);
         if (result >= 0)
             _ = Method<CookieCall>(point, 6)(point, cookie);
-        if (result == CannotConnect)
-            return failure;
-        if (failure?.Status == StartProofStatus.Conflict)
-            return failure with { HResult = result };
-        return new(StartProofStep.Callback, StartProofStatus.Unavailable, failure?.HResult ?? result);
+        if (result == CannotConnect && failure is null)
+            return null;
+        return new(StartProofStep.Callback, failure?.Status ?? StartProofStatus.Unavailable, failure?.HResult ?? result);
     }
 
     private static nint OpenGit()

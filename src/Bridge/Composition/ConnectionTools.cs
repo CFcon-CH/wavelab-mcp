@@ -172,16 +172,11 @@ public static class ConnectionTools
                     var reply = await target.CheckReadyAsync().WaitAsync(deadline).ConfigureAwait(false);
                     deadline.ThrowIfCancellationRequested();
                     failure = readProofFailure?.Invoke();
-                    if (failure is { Status: not StartProofStatus.Unavailable })
-                    {
-                        RecordFailure(failure, attempt, activated);
-                        return (null, ErrorCode.VerificationFailed);
-                    }
                     if (reply.Error is not null)
-                        return (null, ErrorCode.OutcomeUnknown);
-                    if (failure is null && reply.Value)
+                        return (null, RecordFailure(failure, attempt, activated) ?? ErrorCode.OutcomeUnknown);
+                    if (reply.Value && failure is not { Status: not StartProofStatus.Unavailable })
                     {
-                        failure = CheckCensus();
+                        failure = CheckCensus() ?? failure;
                         if (failure is null)
                         {
                             var result = Verify(binding, deadline);
@@ -191,12 +186,8 @@ public static class ConnectionTools
                         }
                     }
                 }
-                if (failure is not null)
-                {
-                    RecordFailure(failure, attempt, activated);
-                    if (failure.Status != StartProofStatus.Unavailable)
-                        return (null, ErrorCode.VerificationFailed);
-                }
+                if (RecordFailure(failure, attempt, activated) is { } terminal)
+                    return (null, terminal);
                 await Task.Delay(ReadyInterval, clock, deadline).ConfigureAwait(false);
             }
         }
@@ -220,8 +211,13 @@ public static class ConnectionTools
             catch (StartProofException failure) { return (null, failure.Failure); }
         }
 
-        private void RecordFailure(StartProofFailure failure, int attempt, long activated) =>
+        private ErrorCode? RecordFailure(StartProofFailure? failure, int attempt, long activated)
+        {
+            if (failure is null)
+                return null;
             Volatile.Write(ref startProof, new(failure, attempt, (long)clock.GetElapsedTime(activated).TotalMilliseconds));
+            return failure.Status == StartProofStatus.Unavailable ? null : ErrorCode.VerificationFailed;
+        }
 
         private void Publish(SessionState state, Version? version, ErrorCode? error, ErrorCode? refusal = null) =>
             Volatile.Write(ref observation, new Observation(new(state, clock.GetUtcNow(), version) { RefusalReason = refusal }, error));

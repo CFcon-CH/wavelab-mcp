@@ -86,7 +86,7 @@ internal sealed class ProcessEvidence(string expectedPath, Func<string, ProcessS
             error is Win32Exception win32 ? unchecked((int)0x80070000) | (win32.NativeErrorCode & 0xffff) : error.HResult));
         // A failed read can be caused by process exit. Never replace the pinned object in that case.
         if (failure.Failure.Status == StartProofStatus.Unavailable && held?.CheckRunning() is { Status: StartProofStatus.Exited } exited)
-            return new(exited);
+            return new(exited with { HResult = failure.Failure.HResult });
         return failure;
     }
 

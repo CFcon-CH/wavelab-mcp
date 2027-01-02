@@ -1,6 +1,7 @@
 using WaveLab.Mcp.Bridge.Composition;
 using WaveLab.Mcp.Contracts.Deadlines;
 using WaveLab.Mcp.Contracts.Errors;
+using WaveLab.Mcp.Contracts.Messages;
 using WaveLab.Mcp.Contracts.Ports;
 using WaveLab.Mcp.Contracts.States;
 using WaveLab.Mcp.TestDoubles.Fakes;
@@ -81,10 +82,11 @@ public sealed class WaveLabReadinessTests
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public async Task IncompleteCensusWaitsForRecoveryOrTheOriginalDeadline(bool afterReady, bool expires)
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, true, true)]
+    public async Task IncompleteCensusWaitsForRecoveryOrTheOriginalDeadline(bool afterReady, bool expires, bool throws)
     {
         var clock = new PollClock();
         var instance = new LifetimeHost();
@@ -94,6 +96,8 @@ public sealed class WaveLabReadinessTests
             var processes = new Dictionary<int, string> { [Environment.ProcessId] = SurroundingsCheck.BridgeProcess };
             if (instance.Activations == 0)
                 return processes;
+            if (throws)
+                throw new System.Runtime.InteropServices.COMException("private fixture path", PlatformErrors.AccessDenied);
             if (expires || ++scans == (afterReady ? 2 : 1))
                 processes.Clear();
             return processes;
@@ -108,9 +112,47 @@ public sealed class WaveLabReadinessTests
         Assert.Equal(1, instance.Activations);
         Assert.Equal(expires ? 0 : 1, instance.Verifies);
         if (expires)
+        {
             Assert.Equal(ErrorCode.OutcomeUnknown, Assert.Single(test.Bridge.Read().Open).Error);
+            var report = Assert.IsType<DiagnosticsReport>(await test.SendAsync(new DiagnosticsRequest(Guid.NewGuid())));
+            Assert.Equal(new StartProofFinding(new(StartProofStep.Census, StartProofStatus.Unavailable,
+                throws ? PlatformErrors.AccessDenied : null), 1, 0), report.Readiness?.StartProof);
+        }
         else
             Assert.Equal(WaveLabOpening.Connected, test.Bridge.Read().WaveLabOpening);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AProofUnavailableAtTransferRetriesWithinTheSameBinding(bool withCode)
+    {
+        var clock = new PollClock();
+        var instance = new LifetimeHost();
+        var expected = new StartProofFailure(StartProofStep.Attach, StartProofStatus.Unavailable,
+            withCode ? PlatformErrors.AccessDenied : null);
+        instance.ReadProof = () =>
+        {
+            if (instance.Verifies != 1)
+                return new(instance.Version, instance.Process);
+            clock.Advance(TimeSpan.FromMilliseconds(30));
+            if (withCode)
+                throw new StartProofException(expected);
+            return null;
+        };
+        await using var test = await LifetimeFixture.StartAsync([instance], clock: clock);
+        Task open = test.Bridge.OpenWaveLabAsync();
+        Assert.Same(clock.PollScheduled.Task, await Task.WhenAny(clock.PollScheduled.Task, open).WaitAsync(HostFixture.Limit));
+        var pending = Assert.IsType<DiagnosticsReport>(await test.SendAsync(new DiagnosticsRequest(Guid.NewGuid())));
+        Assert.Equal(new StartProofFinding(expected, 1, 30), pending.Readiness?.StartProof);
+        Assert.Equal(SessionState.Connecting, pending.Readiness?.State);
+        Assert.Null(pending.Readiness?.WaveLabVersion);
+        clock.Advance(TimeSpan.FromMilliseconds(250));
+        await open.WaitAsync(HostFixture.Limit);
+        Assert.Equal(1, test.Factories);
+        Assert.Equal(1, instance.Activations);
+        Assert.Equal(2, instance.Verifies);
+        Assert.Equal(WaveLabOpening.Connected, test.Bridge.Read().WaveLabOpening);
     }
 
     private sealed class PollClock : TimeProvider

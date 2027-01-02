@@ -40,11 +40,13 @@ public sealed partial class DispatchProcessTests
             await ConfirmRegistrationAsync(child);
             var (contract, stamp) = ReadProofFixture(clsid, child);
             var trace = new List<string>();
+            var proxies = new List<nint>();
             int probes = 0;
             DispatchComSession? session = null;
             StartProofFailure? Probe(nint proxy, int pid)
             {
                 trace.Add("callback");
+                proxies.Add(proxy);
                 Assert.Equal(child.Id, pid);
                 if (++probes == busyAt)
                     throw new COMException("Fixture rejected the proof call.", hr);
@@ -84,6 +86,7 @@ public sealed partial class DispatchProcessTests
                 Assert.Equal(ErrorCode.OutcomeUnknown, Assert.IsType<OrderFailed>(await start.WaitAsync(Watchdog)).Code);
                 Assert.Equal(0, verifications);
                 Assert.Equal(2, probes);
+                Assert.Single(proxies.Distinct());
                 Assert.Equal("factory-entered", await ReadAsync(child));
                 Assert.Equal("advise-without-query", await ReadAsync(child));
                 Assert.Equal("advise-without-query", await ReadAsync(child));
@@ -93,6 +96,7 @@ public sealed partial class DispatchProcessTests
             Assert.IsType<OrderCompleted>(await start.WaitAsync(Watchdog));
             Assert.Equal(1, verifications);
             Assert.Equal(busyAt + 2, probes);
+            Assert.Single(proxies.Distinct());
             Assert.Equal(contract.FileVersion, session.Reached?.FileVersion);
             Assert.False(Assert.Single(opened).IsClosed);
             Assert.Equal("factory-entered", await ReadAsync(child));
