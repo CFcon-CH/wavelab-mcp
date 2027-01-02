@@ -59,19 +59,6 @@ public sealed class CarrierWorkspaceTests : IDisposable
     }
 
     [Fact]
-    public void RefusesAPathThatWasRedirectedMeanwhile()
-    {
-        string elsewhere = Directory.CreateDirectory(Path.Combine(folders.Base, "elsewhere")).FullName;
-        Directory.CreateDirectory(folders.Root);
-        Assert.Equal(ErrorCode.Conflict, folders.TryCreate(out var workspace, path =>
-        {
-            Directory.CreateSymbolicLink(path, elsewhere);
-            return folders.Identity;
-        }));
-        Assert.Null(workspace);
-    }
-
-    [Fact]
     public void ReportsARefusalOfTheSystem()
     {
         Assert.Equal(ErrorCode.NotDispatched, folders.TryCreate(out _, _ => throw new UnauthorizedAccessException()));
@@ -132,19 +119,6 @@ public sealed class CarrierWorkspaceTests : IDisposable
     }
 
     [Fact]
-    public void KeepsFoldersAndLinksWithTheNameOfAByProduct()
-    {
-        var workspace = folders.Create();
-        string outside = Path.Combine(folders.Base, "outside");
-        File.WriteAllBytes(outside, Content);
-        Directory.CreateDirectory(Path.Combine(workspace.Folder, "a.$$$"));
-        File.CreateSymbolicLink(Path.Combine(workspace.Folder, "b.$$$"), outside);
-        Assert.False(workspace.CleanUp());
-        Assert.Equal(2, Directory.GetFileSystemEntries(workspace.Folder).Length);
-        Assert.Equal(Content, File.ReadAllBytes(outside));
-    }
-
-    [Fact]
     public void NeverCleansUpBehindALink()
     {
         var workspace = folders.Create();
@@ -172,22 +146,6 @@ public sealed class CarrierWorkspaceTests : IDisposable
         Assert.False(workspace.CleanUp());
         Assert.Equal(kept, Directory.GetFileSystemEntries(workspace.Folder));
         Assert.All(kept, path => Assert.Equal(Content, File.ReadAllBytes(path)));
-    }
-
-    [Fact]
-    public void AFileInUseStaysButDoesNotKeepTheOthers()
-    {
-        if (!OperatingSystem.IsWindows())
-            return; // Only Windows refuses to delete an open file.
-        var workspace = folders.Create();
-        Assert.Null(workspace.WriteCarrier(Content));
-        Assert.Null(workspace.WriteScript(Content));
-        using (File.OpenRead(workspace.CarrierFile))
-        {
-            Assert.False(workspace.CleanUp());
-            Assert.Equal([workspace.CarrierFile], Directory.GetFileSystemEntries(workspace.Folder));
-        }
-        Assert.True(workspace.CleanUp());
     }
 
     [Fact]

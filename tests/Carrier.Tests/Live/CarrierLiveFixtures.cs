@@ -36,11 +36,12 @@ internal sealed class LiveFolders : IDisposable
         return Identity;
     }
 
-    private bool RemoveFolder(string path, string identity, Action removeContent)
+    private bool RemoveFolder(string path, string identity, Func<string, bool> isOwn)
     {
         if (identity != Identity)
             return false;
-        removeContent();
+        foreach (string file in Directory.GetFiles(path).Where(file => isOwn(Path.GetFileName(file))))
+            File.Delete(file);
         Directory.Delete(path);
         return true;
     }

@@ -5,13 +5,13 @@ namespace WaveLab.Mcp.Carrier.Live;
 /// <summary>The two steps that need the system: only it can create a folder exclusively and tell it from a later one.</summary>
 /// <param name="Create">
 /// Creates the folder with access for the current user only and returns its identity. Null if the name is taken, even by an empty
-/// folder. Missing parents are created as well.
+/// folder, or if a parent is a link. Missing parents are created as well, but nothing behind a link.
 /// </param>
 /// <param name="Remove">
-/// Runs the action and deletes the folder, if the path still leads to the folder with this identity. Nobody can replace it
-/// meanwhile. False if another folder is there, then the action does not run, or if something is left.
+/// Deletes the files with an own name and then the folder, if the path still leads to the folder with this identity. Links and
+/// folders inside stay. False if another folder is there, then nothing is deleted, or if something is left.
 /// </param>
-public sealed record FolderCalls(Func<string, string?> Create, Func<string, string, Action, bool> Remove);
+public sealed record FolderCalls(Func<string, string?> Create, Func<string, string, Func<string, bool>, bool> Remove);
 
 /// <summary>
 /// The private folder of one order, below a root that only the bridge uses. All names come from the bridge. Every folder that is
@@ -101,8 +101,8 @@ public sealed class CarrierWorkspace
             return ErrorCode.Conflict;
         if (IsBlocked(Path.GetDirectoryName(folder)!))
             return ErrorCode.NotDispatched;
-        // The name or a parent can have changed since the checks above.
-        if (calls.Create(folder) is not { } identity || IsRedirected(folder))
+        // The name or a parent can have changed since the checks above, so the system checks both again while it creates.
+        if (calls.Create(folder) is not { } identity)
             return ErrorCode.Conflict;
         workspace = new CarrierWorkspace(folder, calls, identity);
         return null;
@@ -146,28 +146,11 @@ public sealed class CarrierWorkspace
         if (IsRedirected(Folder))
             return ErrorCode.Conflict;
         // Fails as long as anything is left.
-        return calls.Remove(Folder, identity, DeleteOwnFiles) ? null : ErrorCode.Conflict;
+        return calls.Remove(Folder, identity, IsOwn) ? null : ErrorCode.Conflict;
     }
 
-    private void DeleteOwnFiles()
-    {
-        // A file that is still in use must not keep the others.
-        foreach (string path in Directory.GetFiles(Folder).Where(IsOwn))
-            Attempt(() => Delete(path));
-    }
-
-    private static ErrorCode? Delete(string path)
-    {
-        File.Delete(path);
-        return null;
-    }
-
-    private bool IsOwn(string path)
-    {
-        string name = Path.GetFileName(path);
-        bool known = recorded.Contains(name) || name == ViewFileName || name.EndsWith(TemporaryEnding, StringComparison.Ordinal);
-        return known && IsPlainFile(path);
-    }
+    private bool IsOwn(string name) =>
+        recorded.Contains(name) || name == ViewFileName || name.EndsWith(TemporaryEnding, StringComparison.Ordinal);
 
     private static bool IsRedirected(string path)
     {

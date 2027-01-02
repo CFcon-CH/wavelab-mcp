@@ -34,26 +34,98 @@ public sealed class PrivateFolderTests : IDisposable
         Assert.Empty(Directory.GetFileSystemEntries(root));
     }
 
-    [Fact]
-    public void RemovesItsOwnFolderOnceItIsEmpty()
+    [Theory]
+    [InlineData("link")]
+    [InlineData("link/orders")]
+    [InlineData("link/missing/orders")]
+    public void CreatesNothingBehindALink(string parent)
     {
-        string folder = Path.Combine(root, "one");
-        string file = Path.Combine(folder, "file");
-        string identity = PrivateFolder.Create(folder)!;
-        File.WriteAllBytes(file, [1]);
-        int calls = 0;
-        Assert.False(PrivateFolder.Remove(folder, identity, () => calls++));
-        Assert.True(File.Exists(file));
+        string foreign = Directory.CreateDirectory(Path.Combine(root, "foreign")).FullName;
+        string kept = Path.Combine(Directory.CreateDirectory(Path.Combine(foreign, "orders")).FullName, "kept");
+        File.WriteAllBytes(kept, [1]);
+        string[] before = Tree(foreign);
+        Directory.CreateSymbolicLink(Path.Combine(root, "link"), foreign);
 
-        Assert.True(PrivateFolder.Remove(folder, identity, () =>
+        Assert.Null(PrivateFolder.Create(Path.GetFullPath(Path.Combine(root, parent, "one"))));
+        Assert.Equal(before, Tree(foreign));
+    }
+
+    [Fact]
+    public void CreatesNothingBelowAFile()
+    {
+        string file = Path.Combine(root, "file");
+        File.WriteAllBytes(file, [1]);
+        Assert.Throws<IOException>(() => PrivateFolder.Create(Path.Combine(file, "one")));
+        Assert.Equal([1], File.ReadAllBytes(file));
+    }
+
+    [Fact]
+    public void RemovesItsOwnFilesAndTheFolderOnceItIsEmpty()
+    {
+        string folder = Path.Combine(root, "orders", "one");
+        string identity = PrivateFolder.Create(folder)!;
+        string own = Path.Combine(folder, "own");
+        string unknown = Path.Combine(folder, "unknown");
+        File.WriteAllBytes(own, [1]);
+        File.WriteAllBytes(unknown, [1]);
+        Assert.False(PrivateFolder.Remove(folder, identity, name => name == "own"));
+        Assert.Equal([unknown], Directory.GetFileSystemEntries(folder));
+
+        Assert.True(PrivateFolder.Remove(folder, identity, _ =>
         {
             Assert.Throws<IOException>(() => Directory.Move(folder, folder + "-moved"));
-            foreach (string path in Directory.GetFiles(folder))
-                File.Delete(path);
+            return true;
         }));
-        Assert.False(Directory.Exists(folder));
-        Assert.Throws<IOException>(() => PrivateFolder.Remove(folder, identity, () => calls++));
-        Assert.Equal(1, calls);
+        Assert.Empty(Directory.GetFileSystemEntries(Path.Combine(root, "orders")));
+        Assert.Throws<IOException>(() => PrivateFolder.Remove(folder, identity, _ => true));
+    }
+
+    [Fact]
+    public void AFileInUseStaysButDoesNotKeepTheOthers()
+    {
+        string folder = Path.Combine(root, "one");
+        string identity = PrivateFolder.Create(folder)!;
+        string used = Path.Combine(folder, "a");
+        File.WriteAllBytes(used, [1]);
+        File.WriteAllBytes(Path.Combine(folder, "b"), [1]);
+        using (File.OpenRead(used))
+        {
+            Assert.False(PrivateFolder.Remove(folder, identity, _ => true));
+            Assert.Equal([used], Directory.GetFileSystemEntries(folder));
+        }
+        Assert.True(PrivateFolder.Remove(folder, identity, _ => true));
+    }
+
+    [Fact]
+    public void KeepsLinksAndFoldersInside()
+    {
+        string folder = Path.Combine(root, "one");
+        string identity = PrivateFolder.Create(folder)!;
+        string outside = Path.Combine(root, "outside");
+        File.WriteAllBytes(outside, [1]);
+        File.CreateSymbolicLink(Path.Combine(folder, "link"), outside);
+        Directory.CreateDirectory(Path.Combine(folder, "folder"));
+        string[] before = Tree(folder);
+        Assert.False(PrivateFolder.Remove(folder, identity, _ => true));
+        Assert.Equal(before, Tree(folder));
+        Assert.Equal([1], File.ReadAllBytes(outside));
+    }
+
+    /// <summary>The identity alone does not help here: behind the link is the very folder that was created.</summary>
+    [Fact]
+    public void RemovesNothingBehindALink()
+    {
+        string orders = Path.Combine(root, "orders");
+        string folder = Path.Combine(orders, "one");
+        string identity = PrivateFolder.Create(folder)!;
+        File.WriteAllBytes(Path.Combine(folder, "own"), [1]);
+        string moved = Path.Combine(root, "moved");
+        Directory.Move(orders, moved);
+        string[] before = Tree(moved);
+        Directory.CreateSymbolicLink(orders, moved);
+
+        Assert.False(PrivateFolder.Remove(folder, identity, _ => true));
+        Assert.Equal(before, Tree(moved));
     }
 
     [Theory]
@@ -70,12 +142,15 @@ public sealed class PrivateFolderTests : IDisposable
             File.WriteAllBytes(path, [1]);
 
         bool called = false;
-        Assert.False(PrivateFolder.Remove(folder, identity, () => called = true));
+        Assert.False(PrivateFolder.Remove(folder, identity, _ => called = true));
         Assert.False(called);
         Assert.Equal(kept, Directory.GetFileSystemEntries(folder));
     }
 
     public void Dispose() => Directory.Delete(root, recursive: true);
+
+    private static string[] Tree(string folder) =>
+        [.. Directory.GetFileSystemEntries(folder, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal)];
 
     private static IEnumerable<string> Accounts(FileSystemSecurity security) =>
         security.GetAccessRules(includeExplicit: true, includeInherited: true, typeof(SecurityIdentifier))
