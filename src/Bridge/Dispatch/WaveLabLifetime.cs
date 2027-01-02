@@ -39,14 +39,13 @@ internal sealed partial class WaveLabLifetime
     {
         Epoch++;
         starting = true;
-        retiring = binding is not null;
         quitOffer = null;
         settled = null;
     }
 
     public void Settle(SessionState state)
     {
-        starting = retiring = false;
+        starting = false;
         ready = state == SessionState.Ready;
         settled = new(state, clock.GetUtcNow(), ready ? binding!.Version : null);
     }
@@ -68,7 +67,7 @@ internal sealed partial class WaveLabLifetime
     public bool CanReportStarting()
     {
         Refresh();
-        return starting && !stopping && (retiring || !lost);
+        return starting && !stopping && !lost;
     }
 
     public WaveLabOpening Opening(bool closed, bool blocked)
@@ -83,15 +82,15 @@ internal sealed partial class WaveLabLifetime
             return WaveLabOpening.RestartRequired;
         if (IsUsable)
             return WaveLabOpening.Connected;
-        if (blocked || binding is { Exited: false })
+        if (blocked || binding is not null)
             return WaveLabOpening.RestartRequired;
-        return binding is null && !closedOnce ? WaveLabOpening.CanOpen : WaveLabOpening.Closed;
+        return closedOnce ? WaveLabOpening.Closed : WaveLabOpening.CanOpen;
     }
 
     public WaveLabQuit Quit(bool force)
     {
         var state = Refresh();
-        // An exited process cannot need protection. If this is retirement in a pending reopen, the queue fences the replacement now.
+        // An exited process cannot need protection, even if retirement is still pending.
         if (state == WaveLabProcessState.Exited)
             return WaveLabQuit.Allowed;
         if (starting)
@@ -117,6 +116,7 @@ internal sealed partial class WaveLabLifetime
             (state is WaveLabProcessState.Unknown or WaveLabProcessState.Exited || current.Host.Completion.IsCompleted))
         {
             lost = true;
+            ready = false;
             lostAt = clock.GetUtcNow();
         }
         return state;

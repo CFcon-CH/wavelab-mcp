@@ -53,6 +53,7 @@ public sealed class WaveLabOrderTests
         Assert.IsType<OrderCompleted>(await test.SendAsync(request));
         first.Process.State = WaveLabProcessState.Exited;
         Assert.Equal(ErrorCode.ResultNotAvailable, HostFixture.CodeOf(await test.SendAsync(request)));
+        await HostFixture.UntilAsync(() => test.Bridge.Read().WaveLabOpening == WaveLabOpening.Closed);
         await test.Bridge.OpenWaveLabAsync();
         Assert.Equal(WaveLabOpening.Connected, test.Bridge.Read().WaveLabOpening);
         Assert.Equal(ErrorCode.ResultNotAvailable, HostFixture.CodeOf(await test.SendAsync(request)));

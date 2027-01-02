@@ -8,20 +8,12 @@ internal sealed partial class WaveLabLifetime
     private static readonly TimeSpan ReleaseLimit = DeadlineTable.Get(DeadlineKind.Verification).Limit;
 
     /// <summary>Only a retained exit proof permits retiring an activated binding for a new attempt.</summary>
-    public async Task<bool> RetireAsync()
+    public void RetireExited()
     {
-        WaveLabBinding old;
-        lock (Gate)
-        {
-            if (stopping || cleanupFailed)
-                return false;
-            if (binding is null)
-                return true;
-            if (Refresh() != WaveLabProcessState.Exited)
-                return false;
-            old = binding;
-        }
-        return await ReleaseForReplacementAsync(old).ConfigureAwait(false);
+        if (stopping || retiring || cleanupFailed || binding is not { Exited: true } old)
+            return;
+        retiring = true;
+        _ = ReleaseForReplacementAsync(old);
     }
 
     public Task<bool> DiscardUnusedAsync(WaveLabBinding unused) => ReleaseForReplacementAsync(unused);
@@ -35,6 +27,7 @@ internal sealed partial class WaveLabLifetime
         bool ended = await ConfirmReleaseAsync(release, limit.Token).ConfigureAwait(false);
         lock (Gate)
         {
+            retiring = false;
             cleanupFailed |= !ended;
             if (!ended || stopping)
                 return false;
@@ -42,8 +35,6 @@ internal sealed partial class WaveLabLifetime
             old.DropProof();
             binding = null;
             lost = false;
-            // Keep the reservation starting while the new guard checks the surroundings.
-            retiring = false;
             return true;
         }
     }

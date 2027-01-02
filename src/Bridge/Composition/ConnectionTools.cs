@@ -70,9 +70,7 @@ public static class ConnectionTools
         public async Task<OrderAnswer> ExecuteAsync(Order order)
         {
             Publish(SessionState.Connecting, null, null);
-            if (lifetime is not null && !await lifetime.RetireAsync().ConfigureAwait(false))
-                return RefuseBeforeStart(order, ErrorCode.NotDispatched);
-            // Run the census after confirmed retirement, not when the old process is first seen to exit.
+            // Only the queue can reserve this start, after any prior host was retired.
             if (StartRefusal() is { } reason)
                 return RefuseBeforeStart(order, reason);
             Version? version;

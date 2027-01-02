@@ -60,6 +60,7 @@ public sealed class WaveLabQuitTests
         first.Process.State = WaveLabProcessState.Hidden;
         Assert.Equal(WaveLabQuit.OfferEmergencyExit, test.Bridge.RequestQuit(false));
         first.Process.State = WaveLabProcessState.Exited;
+        await HostFixture.UntilAsync(() => test.Bridge.Read().WaveLabOpening == WaveLabOpening.Closed);
         var reopen = test.Bridge.OpenWaveLabAsync();
         await second.Entered.Task.WaitAsync(HostFixture.Limit);
         Assert.Equal(WaveLabQuit.KeepRunning, test.Bridge.RequestQuit(true));

@@ -81,6 +81,8 @@ public sealed partial class OrderQueue : IOrderQueue, IStatusSource
         if (waveLab is null)
             return;
         waveLab.Refresh();
+        if (!closed && active is null)
+            waveLab.RetireExited();
         if (snapshot.State is not (SessionState.Ready or SessionState.Busy) || waveLab.IsUsable)
             return;
         Drain();
