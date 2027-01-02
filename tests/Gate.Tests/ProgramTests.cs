@@ -146,6 +146,32 @@ public sealed class ProgramTests
         }
     }
 
+    [Fact]
+    public void VerifyRefusesAnEmptyConditionDenominatorEvenWithEveryLineCovered()
+    {
+        using var checkout = new Checkout();
+        Checkout.AddProjects();
+        Directory.CreateDirectory("src/Empty");
+        File.WriteAllText(Empty, "<Project />\n");
+        AddReports(Checkout.Commit(), "");
+        foreach (string runner in Runners)
+        {
+            string path = $"input/gate-raw-{runner}/Contracts.Tests/coverage.opencover.xml";
+            var report = XDocument.Load(path);
+            report.Descendants("BranchPoints").Single().RemoveNodes();
+            var summary = report.Descendants("Summary").Single();
+            summary.SetAttributeValue("numBranchPoints", 0);
+            summary.SetAttributeValue("visitedBranchPoints", 0);
+            report.Save(path);
+        }
+
+        using var output = new StringWriter();
+        Assert.Equal(1, Entry.Run(["verify", "input", "evidence"], output));
+        Assert.Contains("coverage threshold: 0/1 missed lines; 0/0 missed conditions", output.ToString());
+        using var evidence = JsonDocument.Parse(File.ReadAllText("evidence/raw-counters.json"));
+        Assert.Equal(new Counts(1, 0, 0, 0), evidence.RootElement.GetProperty("counts").Deserialize<Counts>());
+    }
+
     [Theory]
     [MemberData(nameof(SourcePolicyTests.UnprovenSources), MemberType = typeof(SourcePolicyTests))]
     public void MissingSourceNeedsAProof(string source) => VerifySource("Extra.cs", source,

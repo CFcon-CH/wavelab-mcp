@@ -148,8 +148,8 @@ public static class Entry
     {
         // ReadRunner already refuses files outside the report's permitted project inventory.
         var unproven = new List<string>();
-        foreach (string path in product.Where(project => project.RunsOn(runner)).SelectMany(project => project.Sources)
-            .Where(path => !measured.Contains(path)).Order(StringComparer.Ordinal))
+        foreach (string path in product.Where(RunsOnRunner).SelectMany(project => project.Sources)
+            .Where(IsUnmeasured).Order(StringComparer.Ordinal))
         {
             if (SourcePolicy.Proof(sources[path]) is { } reason)
                 proofs.Add(new SourceProof(path, runner, reason));
@@ -158,6 +158,9 @@ public static class Entry
         }
         if (unproven.Count != 0)
             throw new InvalidDataException($"coverage report incomplete: source inventory differs for {runner}; unproven: {string.Join(", ", unproven)}");
+
+        bool RunsOnRunner(GateProject project) => project.RunsOn(runner);
+        bool IsUnmeasured(string path) => !measured.Contains(path);
     }
 
     private static CoverageData ReadRunner(string raw, GateProject[] inventory, string revision, string runner, string control)
