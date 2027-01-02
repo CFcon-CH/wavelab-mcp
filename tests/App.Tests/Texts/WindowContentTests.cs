@@ -81,6 +81,42 @@ public sealed class WindowContentTests
     }
 
     [Theory]
+    [InlineData(ErrorCode.VerificationFailed, "outcome_unknown, Befund: verification_failed")]
+    [InlineData(ErrorCode.OutcomeUnknown, "outcome_unknown")]
+    [InlineData(null, "outcome_unknown")]
+    public void TheFindingOfAnUnresolvedOrderIsShownNextToItsOutcome(ErrorCode? finding, string code)
+    {
+        var content = Show(FakeBridgeHost.CreateUnresolved() with { OpenFinding = finding });
+
+        Assert.Equal(new ContentError("", ErrorCatalog.Get(ErrorCode.OutcomeUnknown).Answer, code), content.OpenOrderError);
+        Assert.Contains($"    {code}", TrayLines.From(content));
+    }
+
+    [Theory]
+    [InlineData(BlockCheck.BridgeEndNotProven, "Bitte WaveLab schliessen, die Bridge beenden und neu starten, dann erneut prüfen.")]
+    [InlineData(BlockCheck.WaveLabRunning, "Bitte WaveLab schliessen und dann erneut prüfen.")]
+    [InlineData(BlockCheck.BridgeEndNotProven, "Fehlt der Nachweis danach noch, bitte später erneut prüfen.")]
+    [InlineData(BlockCheck.WaveLabEndNotProven, "Bitte später erneut prüfen, notfalls nach einem Neustart des Computers.")]
+    [InlineData(BlockCheck.ProcessesUnreadable, "Bitte später erneut prüfen.")]
+    public void AnUnmetConditionSaysWhatToDo(BlockCheck result, string advice)
+    {
+        Assert.Contains(advice, AppTexts.Describe(result), StringComparison.Ordinal);
+        Assert.EndsWith("Die Sperre bleibt bestehen.", AppTexts.Describe(result), StringComparison.Ordinal);
+    }
+
+    /// <summary>A missing proof of the end does not say that the process runs or that its number is in use.</summary>
+    [Theory]
+    [InlineData(BlockCheck.BridgeEndNotProven)]
+    [InlineData(BlockCheck.WaveLabEndNotProven)]
+    public void AMissingProofIsNotShownAsARunningProcess(BlockCheck result)
+    {
+        string text = AppTexts.Describe(result);
+        Assert.StartsWith("Es ist nicht belegt, dass ", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("läuft", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Prozessnummer", text, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData(ErrorCode.SessionInUse)]
     [InlineData(ErrorCode.PortInUse)]
     public void RefusedStartUsesTheCatalogAndDoesNotStayOpen(ErrorCode refusal)

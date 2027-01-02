@@ -37,10 +37,10 @@ public sealed record HostParts(IHostPlatform Platform, ISessionOwnership Ownersh
     /// <summary>Off until the user can choose a folder in the bridge app.</summary>
     public IMeasurementSwitch Measuring { get; init; } = new NoChosenFolder();
 
-    /// <summary>Null: the end of an unclear order cannot be proven.</summary>
+    /// <summary>Null: the end of an unclear order with an effect cannot be proven. An order without one does not need it.</summary>
     public IActivationEvidence? Activations { get; init; }
 
-    /// <summary>Process numbers and names for setup confirmation and for checking WaveLab activation.</summary>
+    /// <summary>Process numbers and names for setup confirmation and for checking activation and end of WaveLab.</summary>
     public Func<IReadOnlyDictionary<int, string>> ReadProcesses { get; init; } = SurroundingsCheck.ReadProcesses;
 
     /// <summary>Off by default. The program turns it on for Windows only.</summary>

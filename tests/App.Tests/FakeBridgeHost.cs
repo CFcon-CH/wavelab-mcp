@@ -17,6 +17,8 @@ internal sealed class FakeBridgeHost : IBridgeHost
 
     public BlockCheck Check { get; set; } = BlockCheck.ComparisonNotAvailable;
 
+    public Task CheckRequest { get; set; } = Task.CompletedTask;
+
     public int Checks { get; private set; }
 
     public int Stops { get; private set; }
@@ -56,10 +58,11 @@ internal sealed class FakeBridgeHost : IBridgeHost
         return force ? ForcedQuitDecision : QuitDecision;
     }
 
-    public Task<BlockCheck> CheckBlockAsync()
+    public async Task<BlockCheck> CheckBlockAsync()
     {
         Checks++;
-        return Task.FromResult(Check);
+        await CheckRequest;
+        return Check;
     }
 
     public async Task<ReadSetup> AllowReadingAsync(IReadConfirmation confirmation)

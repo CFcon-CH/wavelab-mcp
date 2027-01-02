@@ -31,6 +31,8 @@ public sealed class BridgeHost : IBridgeHost
     public BridgeHost(HostParts parts)
     {
         this.parts = parts;
+        if (parts.WaveLab is { } waveLab)
+            waveLab.CountWaveLab = CountWaveLab;
         var refusal = parts.Ownership.Acquire();
         ownsWaveLabLifetime = refusal is null && parts.WaveLab is not null;
         journal = new SessionJournal(parts.Ownership, parts.Folders, parts.Platform, parts.Clock, parts.Process);
@@ -38,7 +40,8 @@ public sealed class BridgeHost : IBridgeHost
         queue = new OrderQueue(journal, parts.Capabilities, parts.Permission, parts.Clock, state, journal.Generation, parts.WaveLab);
         dispatch = new MessageDispatch(queue, new BridgeDiagnostics(queue, journal, parts.Capabilities, parts.Permits, parts.ReadReadiness),
             new MeasurementService(parts.AudioFiles, parts.Measuring, parts.Clock), parts.Clock);
-        release = new SessionRelease(journal, new CompletionCheck(journal, parts.Platform, parts.Activations), parts.Reconciliation);
+        release = new SessionRelease(journal, new CompletionCheck(journal, parts.Platform, parts.Activations, ConfirmWaveLabCountAsync),
+            parts.Reconciliation);
         serving = ServeAsync(refusal);
     }
 
@@ -51,7 +54,7 @@ public sealed class BridgeHost : IBridgeHost
         return new BridgeSnapshot(parts.Clock.GetUtcNow(), Listening, serving.IsCompletedSuccessfully ? serving.Result : null, status,
             status.Block == BlockScope.Session ? journal.FindBlock() : null, dispatch.Connections, parts.Folders.TargetVersion,
             BridgeListener.Port, view, status.State == SessionState.ReconciliationRequired ? journal.ReadOpen() : [],
-            ReadLastFailure(), OffersReading()) { WaveLabOpening = opening };
+            ReadLastFailure(), OffersReading()) { WaveLabOpening = opening, OpenFinding = journal.ReadFinding()?.Error };
     }
 
     public Task OpenWaveLabAsync() => queue.OpenWaveLabAsync();
@@ -144,9 +147,23 @@ public sealed class BridgeHost : IBridgeHost
             ReleaseOutcome.ProvenNotStored => BlockCheck.NotStored,
             ReleaseOutcome.NotAvailable => BlockCheck.ComparisonNotAvailable,
             ReleaseOutcome.NotProven => BlockCheck.EffectNotProven,
-            _ => ended == ReleaseOutcome.NotProven ? BlockCheck.EndNotProven : BlockCheck.NotPossible,
+            _ => DescribeObstacle(ended),
         };
     }
+
+    private static BlockCheck DescribeObstacle(ReleaseOutcome ended) => ended switch
+    {
+        ReleaseOutcome.NotProven => BlockCheck.EndNotProven,
+        ReleaseOutcome.BridgeEndNotProven => BlockCheck.BridgeEndNotProven,
+        ReleaseOutcome.WaveLabRunning => BlockCheck.WaveLabRunning,
+        ReleaseOutcome.WaveLabEndNotProven => BlockCheck.WaveLabEndNotProven,
+        ReleaseOutcome.ProcessesUnreadable => BlockCheck.ProcessesUnreadable,
+        _ => BlockCheck.NotPossible,
+    };
+
+    private int? CountWaveLab() => new SurroundingsCheck(parts.ReadProcesses).Observe().WaveLabCount;
+
+    private Task<int?> ConfirmWaveLabCountAsync() => new WaveLabAbsence(CountWaveLab, parts.Clock).CountAsync();
 
     /// <summary>The listener ends its ownership before the journal is closed. The host keeps the real one until then.</summary>
     private sealed class LentOwnership(ISessionOwnership held) : ISessionOwnership

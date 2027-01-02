@@ -110,11 +110,23 @@ public sealed class JournalStateTests : IDisposable
     }
 
     [Fact]
-    public async Task AProofNeedsExactlyOneProcessAndNeverProvesTheEffect()
+    public async Task AProofNeedsExactlyOneProcessUnlessTheOrderHasNoEffect()
+    {
+        foreach (var effect in new[] { EffectClass.HelperDocument, EffectClass.Montage, EffectClass.File })
+        {
+            await AssertUnreadableAsync(Setup(), Intent(A, effect: effect), Proof(A));
+            await AssertReadAsync(ErrorCode.PredecessorUnresolved, Setup(), Intent(A, effect: effect), Process(A), Proof(A));
+            await AssertUnreadableAsync(Setup(), Intent(A, effect: effect), Process(A), Process(A, 8), Proof(A));
+        }
+        await AssertReadAsync(ErrorCode.PredecessorUnresolved, Setup(), Intent(A), Proof(A));
+        await AssertReadAsync(ErrorCode.PredecessorUnresolved, Setup(), Intent(A), Process(A), Proof(A));
+        await AssertReadAsync(null, Setup(), Intent(A), Process(A), Process(A, 8), Proof(A), Effect(A));
+    }
+
+    [Fact]
+    public async Task AProofNeverProvesTheEffect()
     {
         await AssertUnreadableAsync(Setup(), Proof(A));
-        await AssertUnreadableAsync(Setup(), Intent(A), Proof(A));
-        await AssertUnreadableAsync(Setup(), Intent(A), Process(A), Process(A, 8), Proof(A));
         await AssertUnreadableAsync(Setup(), Intent(A), Process(A), Proof(B));
         await AssertUnreadableAsync(Setup(), Intent(A), Process(A), Proof(A) with { EffectProven = true });
         await AssertUnreadableAsync(Setup(), Intent(A), Process(A), Proof(A) with { Error = null });

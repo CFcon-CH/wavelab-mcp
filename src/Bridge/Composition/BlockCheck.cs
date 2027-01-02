@@ -9,6 +9,14 @@ public enum BlockCheck
 
     /// <summary>The earlier order may still act, so nothing is compared.</summary>
     EndNotProven,
+
+    /// <summary>The bridge that placed the order may still run. Often it is this one.</summary>
+    BridgeEndNotProven,
+
+    /// <summary>WaveLab or its helper program.</summary>
+    WaveLabRunning,
+    WaveLabEndNotProven,
+    ProcessesUnreadable,
     ComparisonNotAvailable,
     EffectNotProven,
 
