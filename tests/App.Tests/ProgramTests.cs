@@ -30,6 +30,31 @@ public sealed class ProgramTests(ITestOutputHelper report)
         Assert.Null(readiness.WaveLabVersion);
     }
 
+    [Theory]
+    [InlineData("carrier_selftest", CapabilityName.CarrierSelftest)]
+    [InlineData("montage_overview", CapabilityName.MontageOverview)]
+    [InlineData("list_clips", CapabilityName.ListClips)]
+    [InlineData("inspect_clip", CapabilityName.InspectClip)]
+    public async Task ProductRegistersOnlyAPermanentRefusalForEachRead(string name, CapabilityName capability)
+    {
+        int processReads = 0;
+        var parts = Program.WithConnection(new HostParts(null!, null!, null!, new ProcessIdentity(1, DateTimeOffset.UnixEpoch))
+        {
+            ReadProcesses = () => { processReads++; return new Dictionary<int, string>(); },
+        });
+        var read = parts.Capabilities.Find(name);
+        Assert.NotNull(read);
+        Assert.Equal(name, read.Name);
+        Assert.Equal(EffectClass.HelperDocument, read.Effect);
+        Assert.Equal(ErrorCode.NotDispatched, read.Block);
+        Assert.False(parts.Permits!(capability));
+        var order = new Order(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 1, name, read.Effect,
+            JsonSerializer.SerializeToElement(new { script = "client-supplied text" }));
+        Assert.Equal(ErrorCode.NotDispatched, parts.Permission.Check(order));
+        Assert.Equal(ErrorCode.NotDispatched, Assert.IsType<OrderFailed>(await read.ExecuteAsync(order)).Code);
+        Assert.Equal(0, processReads);
+    }
+
     [Fact]
     public async Task ClosingHidesTheWindowAndOnlyQuitEndsTheProgramAndTheBridge()
     {
