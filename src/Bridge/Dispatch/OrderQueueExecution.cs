@@ -43,7 +43,7 @@ public sealed partial class OrderQueue
     private async Task ExecuteAsync(QueuedOrder item, JournalEntry intent, bool connect)
     {
         var result = await dispatch.RunAsync(item, intent, StopAdmission,
-            waveLab is null ? null : () => MayEnter(connect),
+            waveLab is null || connect ? null : MayEnter,
             waveLab is null ? null : () => MayPublishSuccess(connect)).ConfigureAwait(false);
         lock (gate)
         {
@@ -74,10 +74,10 @@ public sealed partial class OrderQueue
         }
     }
 
-    private bool MayEnter(bool connect)
+    private bool MayEnter()
     {
         lock (gate)
-            return !closed && (connect || waveLab!.Usable());
+            return waveLab!.Usable();
     }
 
     private bool MayPublishSuccess(bool connect)

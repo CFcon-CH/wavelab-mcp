@@ -39,6 +39,7 @@ public sealed class WaveLabOpeningTests
         await Task.WhenAll(open, secondClick).WaitAsync(HostFixture.Limit);
         await HostFixture.UntilAsync(() => test.Bridge.Read().WaveLabOpening == WaveLabOpening.Connected);
         Assert.Equal("ready", LifetimeFixture.State(await test.SendAsync(LifetimeFixture.Connect())));
+        await test.Bridge.OpenWaveLabAsync();
         Assert.Equal(1, test.Factories);
         Assert.Equal(1, instance.Activations);
         Assert.Equal(1, instance.Verifies);

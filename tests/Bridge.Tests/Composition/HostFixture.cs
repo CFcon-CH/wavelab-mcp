@@ -35,6 +35,8 @@ internal sealed class HostFixture : IHostPlatform, IDispatchPermission, IActivat
     public bool ActivationsEnded { get; set; }
     public bool RenameFails { get; set; }
     public Action? BeforeFlush { get; set; }
+    public Func<string, string, RenameOutcome>? RenameOverride { get; set; }
+    public long AvailableBytes { get; set; } = long.MaxValue;
 
     /// <summary>What the listener does instead of waiting for the stop.</summary>
     public Func<Task<ErrorCode?>>? Listener { get; set; }
@@ -117,7 +119,7 @@ internal sealed class HostFixture : IHostPlatform, IDispatchPermission, IActivat
 
     public bool IsTrusted(string folder) => true;
 
-    public long FreeBytes(string folder) => long.MaxValue;
+    public long FreeBytes(string folder) => AvailableBytes;
 
     public FileStream Open(string path, FileMode mode) => new(path, mode, FileAccess.ReadWrite, FileShare.None);
 
@@ -129,6 +131,8 @@ internal sealed class HostFixture : IHostPlatform, IDispatchPermission, IActivat
 
     public RenameOutcome Rename(string source, string target)
     {
+        if (RenameOverride is { } rename)
+            return rename(source, target);
         if (RenameFails)
             return RenameOutcome.Failed;
         File.Move(source, target);

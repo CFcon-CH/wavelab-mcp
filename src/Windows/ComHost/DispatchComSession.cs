@@ -55,7 +55,7 @@ internal sealed class DispatchComSession : IComSession
         }
     }
 
-    private void ClearEvidence() => Interlocked.Exchange(ref reached, null)?.Process?.Dispose();
+    private void ClearEvidence() => Interlocked.Exchange(ref reached, null)?.Process!.Dispose();
 
     public void Dispose()
     {

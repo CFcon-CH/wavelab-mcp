@@ -41,7 +41,10 @@ public sealed class VerifiedProcessTests
 
                 using var pinned = new WindowsWaveLabProcess(ProcessNative.OpenForObservation(child.Id), child.Id);
                 Assert.True(pinned.Matches(stamp));
+                Assert.False(pinned.Matches(stamp with { Id = Environment.ProcessId }));
                 Assert.False(pinned.Matches(stamp with { Path = image + ".different" }));
+                var noVersion = new ProcessEvidence(image, _ => stamp, _ => child.Id, int.MaxValue, _ => null);
+                Assert.Null(noVersion.Confirm(0, pinned, (_, _) => false));
 
                 host.Dispose();
                 await host.Completion.WaitAsync(Watchdog);
@@ -52,18 +55,25 @@ public sealed class VerifiedProcessTests
                 try
                 {
                     await ConfirmRegistrationAsync(other);
-                    child.Kill();
-                    await child.WaitForExitAsync().WaitAsync(Watchdog);
-                    // Exit-code observation may precede the retained object's signalled state.
-                    using var deadline = new CancellationTokenSource(Watchdog);
-                    while (proof.Process.Read() != WaveLabProcessState.Exited)
-                        await Task.Delay(10, deadline.Token);
+                    bool signalledDuringVersion = false;
+                    var exitsDuringVersion = new ProcessEvidence(image, _ => stamp, _ => child.Id, int.MaxValue, _ =>
+                    {
+                        child.Kill();
+                        // Exit-code observation may precede the retained object's signalled state.
+                        signalledDuringVersion = SpinWait.SpinUntil(() => proof.Process.Read() == WaveLabProcessState.Exited, Watchdog);
+                        return contract.FileVersion;
+                    });
+                    Assert.Null(exitsDuringVersion.Confirm(0, pinned, (_, _) => false));
+                    Assert.True(signalledDuringVersion);
+                    Assert.Equal(WaveLabProcessState.Exited, proof.Process.Read());
                     Assert.False(other.HasExited);
                 }
                 finally { await EndAsync(other); }
 
                 lease.Dispose();
                 Assert.Equal(WaveLabProcessState.Unknown, proof.Process.Read());
+                pinned.Dispose();
+                Assert.Null(pinned.Duplicate());
             }
             finally
             {
@@ -118,6 +128,23 @@ public sealed class VerifiedProcessTests
         using var process = new WindowsWaveLabProcess(new SafeProcessHandle(0, ownsHandle: false), Environment.ProcessId);
         Assert.Equal(WaveLabProcessState.Unknown, process.Read());
         Assert.Null(process.Duplicate());
+        Assert.False(process.Matches(new ProcessStamp(Environment.ProcessId, DateTime.UtcNow, "fixture.exe")));
+        Assert.Equal(WaveLabProcessState.Unknown, ProcessNative.ReadWindowState(int.MaxValue));
+    }
+
+    [Fact]
+    public void FailedCreationTimeReadCannotConfirmIdentity()
+    {
+        using var handle = new SafeProcessHandle(0, ownsHandle: false);
+        var stamp = new ProcessStamp(81, DateTime.UtcNow, "fixture.exe");
+        static int Missing(SafeProcessHandle _, out long created, out long exited, out long kernel, out long user)
+        {
+            created = exited = kernel = user = 0;
+            return 0;
+        }
+        static int UnexpectedPath(SafeProcessHandle _, uint flags, char[] path, ref uint length) =>
+            throw new InvalidOperationException("Path lookup must not follow a failed creation-time read.");
+        Assert.False(ProcessNative.Matches(handle, stamp, _ => 81, Missing, UnexpectedPath));
     }
 
     [Fact]

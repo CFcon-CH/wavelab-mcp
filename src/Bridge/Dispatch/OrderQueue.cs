@@ -74,7 +74,8 @@ public sealed partial class OrderQueue : IOrderQueue, IStatusSource
     }
 
     private WaveLabOpening Opening() => waveLab!.Opening(closed,
-        active is not null || snapshot.Block == BlockScope.Session || snapshot.State == SessionState.ReconciliationRequired);
+        active is not null || snapshot.State == SessionState.ReconciliationRequired ||
+        (snapshot.Block == BlockScope.Session && dispatch.FindBlock() is not null));
 
     private void RefreshBinding()
     {

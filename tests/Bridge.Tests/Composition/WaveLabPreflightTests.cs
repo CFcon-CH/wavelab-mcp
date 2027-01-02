@@ -2,6 +2,7 @@ using WaveLab.Mcp.Bridge.Composition;
 using WaveLab.Mcp.Contracts.Deadlines;
 using WaveLab.Mcp.Contracts.Errors;
 using WaveLab.Mcp.Contracts.Ports;
+using WaveLab.Mcp.Session.Ownership;
 
 namespace WaveLab.Mcp.Bridge.Tests.Composition;
 
@@ -30,6 +31,25 @@ public sealed class WaveLabPreflightTests
     }
 
     [Fact]
+    public async Task UninitializedJournalRefusesBothOpenRoutesBeforeAnyFactoryCall()
+    {
+        using var test = new HostFixture();
+        var parts = test.Parts() with { Capabilities = new CapabilityRegistry() };
+        var bridge = new BridgeHost(ConnectionTools.RegisterLifecycle(parts, null, () => throw new InvalidOperationException()));
+        try
+        {
+            Assert.Equal(WaveLabOpening.Blocked, bridge.Read().WaveLabOpening);
+            await bridge.OpenWaveLabAsync();
+            Guid client = Guid.NewGuid();
+            test.Reports.Began(client);
+            Assert.Equal(ErrorCode.InstallationUnproven, HostFixture.CodeOf(await test.SendAsync(client, LifetimeFixture.Connect())));
+            test.Reports.Ended(client);
+            Assert.Equal(WaveLabQuit.Allowed, bridge.RequestQuit(false));
+        }
+        finally { await bridge.StopAsync(); }
+    }
+
+    [Fact]
     public async Task WithoutABindingFactoryAnOtherwiseQualifiedProfileCannotStart()
     {
         using var test = new HostFixture();
@@ -44,8 +64,23 @@ public sealed class WaveLabPreflightTests
             test.Reports.Began(client);
             Assert.Equal(ErrorCode.ProfileMismatch, HostFixture.CodeOf(await test.SendAsync(client, LifetimeFixture.Connect())));
             test.Reports.Ended(client);
+            Assert.Equal(WaveLabQuit.Allowed, bridge.RequestQuit(false));
         }
         finally { await bridge.StopAsync(); }
+    }
+
+    [Fact]
+    public async Task PreIntentDiskRefusalDoesNotLatchASecondStart()
+    {
+        var instance = new LifetimeHost();
+        await using var test = await LifetimeFixture.StartAsync([instance]);
+        test.Host.AvailableBytes = 0;
+        await test.Bridge.OpenWaveLabAsync();
+        Assert.Equal(0, test.Factories);
+        test.Host.AvailableBytes = long.MaxValue;
+        Assert.Equal(WaveLabOpening.CanOpen, test.Bridge.Read().WaveLabOpening);
+        await test.Bridge.OpenWaveLabAsync();
+        Assert.Equal(1, instance.Activations);
     }
 
     [Fact]
@@ -69,9 +104,20 @@ public sealed class WaveLabPreflightTests
         await using var test = await LifetimeFixture.StartAsync([instance]);
         Task attempt = test.Bridge.OpenWaveLabAsync();
         await instance.Entered.Task.WaitAsync(HostFixture.Limit);
-        test.Host.BeforeFlush = () => throw new IOException();
+        int renames = 0;
+        test.Host.RenameOverride = (temp, final) =>
+        {
+            if (Interlocked.Increment(ref renames) == 1)
+            {
+                File.Move(temp, final);
+                return RenameOutcome.Done;
+            }
+            File.Delete(temp);
+            return RenameOutcome.Failed;
+        };
         instance.ReleaseActivation();
         await attempt.WaitAsync(HostFixture.Limit);
+        Assert.Equal(2, renames);
         Assert.Equal(ErrorCode.JournalUnwritable, test.Bridge.Read().BlockReason);
         Assert.Equal(WaveLabOpening.Unknown, test.Bridge.Read().WaveLabOpening);
         Assert.Equal(WaveLabQuit.KeepRunning, test.Bridge.RequestQuit(false));

@@ -41,6 +41,20 @@ public sealed class WaveLabOrderTests
     }
 
     [Fact]
+    public async Task ExitBeforeIntentDoesNotDispatchARead()
+    {
+        var instance = new LifetimeHost();
+        var capability = new ReadCapability(pause: false);
+        await using var test = await LifetimeFixture.StartAsync([instance], configure: capability.Register);
+        await test.Bridge.OpenWaveLabAsync();
+        int samples = 0;
+        instance.Process.Sample = () => Interlocked.Increment(ref samples) == 1
+            ? WaveLabProcessState.Visible : WaveLabProcessState.Exited;
+        Assert.Equal(ErrorCode.NotDispatched, HostFixture.CodeOf(await test.SendAsync(HostFixture.Order("read"))));
+        Assert.Equal(0, capability.Calls);
+    }
+
+    [Fact]
     public async Task ExitAfterAdmissionButBeforeCapabilityEntryDoesNotDispatch()
     {
         var instance = new LifetimeHost();
@@ -68,6 +82,33 @@ public sealed class WaveLabOrderTests
         finally { capability.Release.TrySetResult(); }
         Assert.Equal(ErrorCode.ResultNotAvailable, HostFixture.CodeOf(await pending));
         Assert.Empty(test.Bridge.Read().Open);
+    }
+
+    [Fact]
+    public async Task PendingConnectIsNotAcknowledgedAfterItsProvenProcessExits()
+    {
+        var instance = new LifetimeHost(pauseActivation: true);
+        await using var test = await LifetimeFixture.StartAsync([instance]);
+        var request = LifetimeFixture.Connect();
+        Assert.Equal("connecting", LifetimeFixture.State(await test.SendAsync(request)));
+        var publishing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var finishPublication = new ManualResetEventSlim();
+        try
+        {
+            await instance.Entered.Task.WaitAsync(HostFixture.Limit);
+            test.Host.BeforeFlush = () =>
+            {
+                publishing.TrySetResult();
+                Assert.True(finishPublication.Wait(HostFixture.Limit));
+            };
+            instance.ReleaseActivation();
+            await publishing.Task.WaitAsync(HostFixture.Limit);
+            instance.Process.State = WaveLabProcessState.Exited;
+            Assert.Equal(ErrorCode.ResultNotAvailable, HostFixture.CodeOf(await test.SendAsync(request)));
+        }
+        finally { finishPublication.Set(); }
+        await HostFixture.UntilAsync(() => test.Bridge.Read().Queue.Running is null);
+        Assert.Equal(1, instance.Activations);
     }
 
     [Fact]

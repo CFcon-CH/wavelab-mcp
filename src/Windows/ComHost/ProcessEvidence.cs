@@ -8,7 +8,7 @@ internal sealed record ProcessStamp(int Id, DateTime Started, string Path);
 
 [SupportedOSPlatform("windows")]
 internal sealed class ProcessEvidence(string expectedPath, Func<string, ProcessStamp?> sample, Func<nint, int?> proxyPid,
-    int directPidLimit = ushort.MaxValue)
+    int directPidLimit = ushort.MaxValue, Func<string, Version?>? readVersion = null)
 {
     public WindowsWaveLabProcess? Capture(nint proxy, Func<nint, int, bool> proveCallback)
     {
@@ -46,7 +46,7 @@ internal sealed class ProcessEvidence(string expectedPath, Func<string, ProcessS
             var after = SampleExpected();
             if (after is null || !before.Matches(after) || !ProvePeer(proxy, after.Id, proveCallback))
                 return null;
-            if (ReadVersion(after.Path) is not { } version || !before.IsRunning)
+            if ((readVersion ?? ReadVersion)(after.Path) is not { } version || !before.IsRunning)
                 return null;
             return new(after.Path, version) { Process = before };
         }

@@ -24,7 +24,7 @@ public sealed class ConnectionProfile
     public Version? VerifyProcess() => verifyProcess();
 
     /// <summary>The caller owns the returned process proof independently of the COM host.</summary>
-    /// <remarks>Dispose the process if it implements IDisposable when the proof is no longer needed.</remarks>
+    /// <remarks>Dispose the process proof when it is no longer needed.</remarks>
     public VerifiedWaveLab? VerifyInstance() => verifyInstance();
 
     /// <param name="reached">Cached evidence from this COM binding, not an independently selected process.</param>
@@ -36,6 +36,6 @@ public sealed class ConnectionProfile
                 var image = reached();
                 if (VersionProfile.CheckProcess(contract, image, approved).VerifiedVersion is not { } version)
                     return null;
-                return image?.Process?.Duplicate() is { } process ? new(version, process) : null;
+                return image!.Process?.Duplicate() is { } process ? new(version, process) : null;
             });
 }

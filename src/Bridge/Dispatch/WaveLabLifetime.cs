@@ -27,7 +27,7 @@ internal sealed partial class WaveLabLifetime
 
     public Lock Gate { get; } = new();
     public long Epoch { get; private set; }
-    public bool IsUsable => ready && !lost && !stopping;
+    public bool IsUsable => ready;
 
     public WaveLabLifetime(TimeProvider clock, Func<(IWaveLabHost Host, Func<VerifiedWaveLab?> Verify)> factory)
     {
@@ -51,7 +51,12 @@ internal sealed partial class WaveLabLifetime
         settled = new(state, clock.GetUtcNow(), ready ? binding!.Version : null);
     }
 
-    public void Fence() => stopping = true;
+    public void Fence()
+    {
+        stopping = true;
+        if (ready)
+            RevokeReady();
+    }
 
     public bool Usable()
     {
@@ -113,10 +118,15 @@ internal sealed partial class WaveLabLifetime
             (state is WaveLabProcessState.Unknown or WaveLabProcessState.Exited || current.Host.Completion.IsCompleted))
         {
             lost = true;
-            ready = false;
-            lostAt = clock.GetUtcNow();
+            RevokeReady();
         }
         return state;
+    }
+
+    private void RevokeReady()
+    {
+        ready = false;
+        lostAt = clock.GetUtcNow();
     }
 
     public ReadinessFinding Read(ReadinessFinding finding)
@@ -125,7 +135,7 @@ internal sealed partial class WaveLabLifetime
         {
             Refresh();
             if (settled is { State: SessionState.Ready } && !IsUsable)
-                return new(SessionState.Disconnected, lost ? lostAt : clock.GetUtcNow(), null);
+                return new(SessionState.Disconnected, lostAt, null);
             if (settled is { } current && finding.RefusalReason is null)
                 return current;
             if (starting && finding.State != SessionState.ReconciliationRequired)
