@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using WaveLab.Mcp.Bridge.Composition;
+using WaveLab.Mcp.Contracts.Deadlines;
 using WaveLab.Mcp.Contracts.Errors;
 using WaveLab.Mcp.Contracts.Messages;
 using WaveLab.Mcp.Contracts.Ports;
@@ -10,6 +11,7 @@ using WaveLab.Mcp.Contracts.States;
 using WaveLab.Mcp.Session.Ownership;
 using WaveLab.Mcp.Windows.ComHost;
 using WaveLab.Mcp.Windows.Profile;
+using WaveLab.Mcp.Windows.Tests.ComHost;
 
 namespace WaveLab.Mcp.Windows.Tests.ComTestObject;
 
@@ -94,9 +96,12 @@ public sealed partial class DispatchProcessTests
             DispatchComSession? session = null;
             int snapshots = 0;
             int probes = 0;
+            var connectionClock = new ManualTimeProvider();
             ProcessStamp? Sample(string path)
             {
                 int attempt = ++snapshots;
+                if (scenario == "false")
+                    connectionClock.Advance(DeadlineTable.Get(DeadlineKind.TotalStart).Limit);
                 if (scenario == "before-denied" && attempt == 1 || scenario == "after-denied" && attempt == 2)
                     throw new Win32Exception(5);
                 if (scenario == "exited" && attempt == 2)
@@ -138,7 +143,7 @@ public sealed partial class DispatchProcessTests
             }, TimeProvider.System, Watchdog);
             Assert.Null(profile.Block);
             Assert.Null(profile.VerifyProcess());
-            var parts = HostParts.ForThisComputer();
+            var parts = HostParts.ForThisComputer() with { Clock = connectionClock };
             using var ownership = parts.Ownership;
             parts = ConnectionTools.Register(parts, profile.Block, host, profile.VerifyProcess);
             var capability = Assert.IsType<ICapability>(parts.Capabilities.Find("connect"), exactMatch: false);

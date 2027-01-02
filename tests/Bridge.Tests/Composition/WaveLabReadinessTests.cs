@@ -71,6 +71,12 @@ public sealed class WaveLabReadinessTests
         {
             Assert.Equal(SessionState.ReconciliationRequired, test.Bridge.Read().Status.State);
             Assert.Equal(ErrorCode.OutcomeUnknown, Assert.Single(test.Bridge.Read().Open).Error);
+            Assert.Equal(WaveLabOpening.Unknown, test.Bridge.Read().WaveLabOpening);
+            Assert.Equal(WaveLabQuit.OfferEmergencyExit, test.Bridge.RequestQuit(false));
+            Assert.Equal(0, instance.Disposals);
+            await test.Bridge.OpenWaveLabAsync().WaitAsync(HostFixture.Limit);
+            Assert.Equal(1, test.Factories);
+            Assert.Equal(1, instance.Activations);
         }
     }
 

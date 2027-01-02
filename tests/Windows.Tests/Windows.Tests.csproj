@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <GenerateProgramFile>false</GenerateProgramFile>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- The COM fixture needs a distinct executable name for the real Windows process census. -->
     <OutputType>Exe</OutputType>
     <UseAppHost>true</UseAppHost>

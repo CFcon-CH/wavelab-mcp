@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Runtime.Versioning;
+using WaveLab.Mcp.Contracts.Errors;
 
 namespace WaveLab.Mcp.Windows.ComHost;
 
@@ -37,7 +38,11 @@ internal static class DispatchNative
         var invoke = Marshal.GetDelegateForFunctionPointer<Invoke>(Marshal.ReadIntPtr(Marshal.ReadIntPtr(proxy), InvokeSlot * IntPtr.Size));
         try
         {
-            RequireSuccess(invoke(proxy, IsReadyMember, Guid.Empty, 0, DispatchMethod, ref args, ref result, 0, 0));
+            int hr = invoke(proxy, IsReadyMember, Guid.Empty, 0, DispatchMethod, ref args, ref result, 0, 0);
+            // COM rejection of this synchronous read means readiness is still unobserved.
+            if (hr is PlatformErrors.CallRejected or PlatformErrors.RetryLater)
+                return false;
+            RequireSuccess(hr);
             return DecodeBoolean(result.Type, result.Boolean);
         }
         finally
@@ -172,11 +177,14 @@ internal static class DispatchNative
         int result;
         uint cookie;
         bool observed;
+        bool accepted;
         try { result = advise(point, unknown, out cookie); }
-        finally { observed = sink.End(); }
+        finally { accepted = sink.End(out observed); }
+        if (ProcessEvidence.IsBusy(result) && !observed)
+            throw new COMException("Advise was rejected before a callback was observed.", result);
         if (result >= 0)
             _ = Method<CookieCall>(point, 6)(point, cookie);
-        return result == CannotConnect && observed;
+        return result == CannotConnect && accepted;
     }
 
     private static nint OpenGit()

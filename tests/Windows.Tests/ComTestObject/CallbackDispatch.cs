@@ -29,6 +29,7 @@ public interface ICallbackPoint
 public sealed class CallbackDispatch : IProbeDispatch, ICallbackContainer
 {
     private readonly ProbeMode mode;
+    private int readinessChecks;
 
     internal CallbackDispatch(ProbeMode mode) => this.mode = mode;
 
@@ -37,7 +38,7 @@ public sealed class CallbackDispatch : IProbeDispatch, ICallbackContainer
     {
         Console.WriteLine($"ready-called={Environment.ProcessId}");
         Console.Out.Flush();
-        return true;
+        return mode != ProbeMode.CallbackReadyOnSecondCheck || Interlocked.Increment(ref readinessChecks) > 1;
     }
 
     public void Quit()
@@ -90,11 +91,11 @@ public sealed class CallbackPoint : ICallbackPoint
     public int Advise(nint unknown, out uint cookie)
     {
         cookie = 0;
-        if (mode == ProbeMode.CallbackSilent)
+        if (mode is ProbeMode.CallbackSilent or ProbeMode.CallbackRetryLater)
         {
             Console.WriteLine("advise-without-query");
             Console.Out.Flush();
-            return CannotConnect;
+            return mode == ProbeMode.CallbackSilent ? CannotConnect : unchecked((int)0x8001010A);
         }
         int query = Marshal.QueryInterface(unknown, SinkId, out nint sink);
         Console.WriteLine($"server-pid={Environment.ProcessId} qi=0x{query:X8}");
@@ -106,7 +107,7 @@ public sealed class CallbackPoint : ICallbackPoint
                 cookie = TestCookie;
                 return 0;
             }
-            return CannotConnect;
+            return mode == ProbeMode.CallbackRejectedAfterQuery ? unchecked((int)0x80010001) : CannotConnect;
         }
         if (query >= 0)
             Marshal.Release(sink);

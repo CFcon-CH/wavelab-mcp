@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using Microsoft.Win32.SafeHandles;
 using WaveLab.Mcp.Windows.Profile;
 
 namespace WaveLab.Mcp.Windows.ComHost;
@@ -30,15 +31,22 @@ internal sealed class DispatchComSession : IComSession
         Open(contract, ProcessEvidence.Sample, DispatchNative.ProxyPid, DispatchNative.ProveCallbackPid);
 
     internal static DispatchComSession Open(RegisteredContract contract, Func<string, ProcessStamp?> sample,
-        Func<nint, int?> proxyPid, Func<nint, int, bool> proveCallback, int directPidLimit = ushort.MaxValue)
+        Func<nint, int?> proxyPid, Func<nint, int, bool> proveCallback, int directPidLimit = ushort.MaxValue,
+        Func<int, SafeProcessHandle>? openProcess = null)
     {
-        var evidence = new ProcessEvidence(contract.ExecutablePath, sample, proxyPid, directPidLimit);
+        var evidence = new ProcessEvidence(contract.ExecutablePath, sample, proxyPid, directPidLimit, openProcess: openProcess);
         return new(DispatchNative.Activate(contract.ClassId), evidence, proveCallback);
     }
 
     public bool CheckReady()
     {
         ClearEvidence();
+        try { return CheckWithEvidence(); }
+        catch (COMException failure) when (ProcessEvidence.IsBusy(failure)) { return false; }
+    }
+
+    private bool CheckWithEvidence()
+    {
         var before = evidence.Capture(proxy, proveCallback);
         try
         {
@@ -49,7 +57,8 @@ internal sealed class DispatchComSession : IComSession
                 before = null; // The cached image now owns the handle.
             }
 
-            // This is the raw COM result. ConnectionTools never reports ready without verification.
+            // A definitive proof failure leaves Reached empty. Once IsReady is true,
+            // verification rejects that attempt; until then, keep the normal poll.
             return ready;
         }
         finally
