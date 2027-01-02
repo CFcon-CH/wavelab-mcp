@@ -14,7 +14,7 @@ internal sealed class DispatchComSession : IComSession
     private readonly Func<nint, int, bool> proveCallback;
     private ProcessImage? reached;
 
-    private DispatchComSession(nint proxy, ProcessEvidence evidence, Func<nint, int, bool> proveCallback)
+    internal DispatchComSession(nint proxy, ProcessEvidence evidence, Func<nint, int, bool> proveCallback)
     {
         this.proxy = proxy;
         this.evidence = evidence;
@@ -23,6 +23,12 @@ internal sealed class DispatchComSession : IComSession
 
     // Supply this cached, immutable value to ConnectionProfile.Check; it does not call COM.
     public ProcessImage? Reached => Volatile.Read(ref reached);
+
+    // Read work borrows this handle on the STA; neither readiness nor disposal can replace it mid-order.
+    internal WindowsWaveLabProcess? CarrierProcess => Reached?.Process;
+    internal bool IsReadyForCarrier() => DispatchNative.IsReady(proxy);
+    internal bool ProveCarrierReference(nint reference, WindowsWaveLabProcess process) =>
+        evidence.ProvePeer(reference, process.Id, proveCallback);
 
     public static DispatchComSession Open(RegisteredContract contract) =>
         Open(contract, ProcessEvidence.Sample, DispatchNative.ProxyPid, DispatchNative.ProveCallbackPid);

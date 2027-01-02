@@ -8,6 +8,8 @@ internal sealed class WindowsWaveLabProcess(SafeProcessHandle handle, int id) : 
 {
     private readonly Lock sync = new();
 
+    internal int Id => id;
+
     public bool Matches(ProcessStamp stamp) => !handle.IsInvalid && ProcessNative.Matches(handle, stamp);
 
     public bool IsRunning => ProcessNative.Poll(handle) == ProcessWait.Running;
