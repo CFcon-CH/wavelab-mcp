@@ -263,6 +263,39 @@ public sealed class ConnectionToolsTests
         }
     }
 
+    [Theory]
+    [InlineData(true, ErrorCode.OutcomeUnknown)]
+    [InlineData(false, ErrorCode.VerificationFailed)]
+    public async Task AReadinessExceptionOrMissingTargetProofCannotSettleAnActivation(bool readinessThrows, ErrorCode reason)
+    {
+        using var fixture = new HostFixture();
+        await fixture.SetUpAsync();
+        var platform = new Platform(new(PlatformErrors.Success, true, default), () => readinessThrows
+            ? throw new InvalidOperationException("Synthetic readiness failure")
+            : new PlatformReply(PlatformErrors.Success, true, default));
+        var parts = ConnectionTools.Register(fixture.Parts() with { Capabilities = new CapabilityRegistry() }, null, platform, () => null);
+        var host = new BridgeHost(parts);
+        var connection = Guid.NewGuid();
+        fixture.Reports.Began(connection);
+        try
+        {
+            Assert.Equal("connecting", State(await fixture.SendAsync(connection, Request(true))));
+            await HostFixture.UntilAsync(() => host.Read().Queue.Running is null);
+            Assert.Equal(SessionState.ReconciliationRequired, host.Read().Status.State);
+            Assert.Equal(ErrorCode.OutcomeUnknown, Assert.Single(host.Read().Open).Error);
+            var report = Assert.IsType<DiagnosticsReport>(await fixture.SendAsync(connection, new DiagnosticsRequest(Guid.NewGuid())));
+            var connect = Assert.Single(report.Capabilities, item => item.Name == CapabilityName.Connect);
+            Assert.Equal(reason, Assert.IsType<BlockFinding>(connect.Block).Reason);
+            Assert.Equal(1, platform.Activations);
+            Assert.Equal(1, platform.Checks);
+        }
+        finally
+        {
+            fixture.Reports.Ended(connection);
+            await host.StopAsync();
+        }
+    }
+
     private static string? State(BridgeMessage message) => Assert.IsType<OrderCompleted>(message).Data.GetProperty("state").GetString();
 
     private static OrderRequest Request(bool allowed) =>
