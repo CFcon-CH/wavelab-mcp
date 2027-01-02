@@ -105,7 +105,8 @@ public sealed class ProbeFactory : IProbeFactory
         {
             ProbeMode.IntegerReady => new IntegerDispatch(),
             ProbeMode.CallbackMeasurement or ProbeMode.CallbackSta or ProbeMode.CallbackMissingPoint or ProbeMode.CallbackSilent
-                or ProbeMode.CallbackUnexpectedSuccess => new CallbackDispatch(mode),
+                or ProbeMode.CallbackUnexpectedSuccess or ProbeMode.CallbackRetryLater or ProbeMode.CallbackRejectedAfterQuery
+                => new CallbackDispatch(mode),
             _ => new ProbeDispatch(mode),
         };
         nint unknown = Marshal.GetIUnknownForObject(dispatch);
@@ -189,6 +190,8 @@ public enum ProbeMode
     CallbackMissingPoint,
     CallbackSilent,
     CallbackUnexpectedSuccess,
+    CallbackRetryLater,
+    CallbackRejectedAfterQuery,
 }
 
 internal sealed class ProbeSession(nint instance, Action<string> report) : IComSession
