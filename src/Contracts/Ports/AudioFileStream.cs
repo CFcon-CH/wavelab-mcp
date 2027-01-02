@@ -53,11 +53,10 @@ public sealed class AudioFileStream(Stream inner) : Stream
 
     public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 
-    protected override void Dispose(bool disposing)
+    public override void Close()
     {
-        if (disposing)
-            inner.Dispose();
-        base.Dispose(disposing);
+        inner.Dispose();
+        base.Close();
     }
 
     private static T Access<T>(Func<T> access)

@@ -273,6 +273,14 @@ public sealed class SonarAnalysisTests
     }
 
     [Fact]
+    public void OverallSonarCountersMustIncludeExecutableLinesEvenWhenConditionCountsMatch()
+    {
+        var counts = new Counts(0, 0, 2, 0);
+        Assert.Contains("zero denominator", Assert.Throws<InvalidDataException>(() =>
+            SonarAnalysis.RequireCoverage(counts, counts, "")).Message);
+    }
+
+    [Fact]
     public void RefusesNonzeroRawMeasureMissingInNewCode()
     {
         var raw = new Counts(3, 0, 2, 0);
