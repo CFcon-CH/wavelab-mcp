@@ -55,7 +55,7 @@ public sealed class AudioFileStream(Stream inner) : Stream
 
     public override void Close()
     {
-        inner.Dispose();
+        inner.Close();
         base.Close();
     }
 
