@@ -42,7 +42,7 @@ public sealed record HostParts(IHostPlatform Platform, ISessionOwnership Ownersh
     /// <summary>Process numbers and names for the check before and after the confirmation.</summary>
     public Func<IReadOnlyDictionary<int, string>> ReadProcesses { get; init; } = SurroundingsCheck.ReadProcesses;
 
-    /// <summary>Off until the client has decided the case "proof and journal both lost without a trace".</summary>
+    /// <summary>Off by default. The program turns it on for Windows only.</summary>
     public bool ReadingUnlocked { get; init; }
 
     /// <summary>The permission to read is decided for Windows only.</summary>

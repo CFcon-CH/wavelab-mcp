@@ -16,6 +16,10 @@ internal static class DispatchNative
     private const int StandardHeaderSize = 68; // OBJREF, STDOBJREF and DUALSTRINGARRAY header.
     private const uint MarshalContextLocal = 0;
     private const uint MarshalFlagsNormal = 0;
+    private const int CannotConnect = unchecked((int)0x80040202);
+    private static readonly Guid ContainerId = new("B196B284-BAB4-101A-B69C-00AA00341D07");
+    private static readonly Guid GitClass = new("00000323-0000-0000-C000-000000000046");
+    private static readonly Guid GitInterface = new("00000146-0000-0000-C000-000000000046");
     private static readonly Guid DispatchId = new("00020400-0000-0000-C000-000000000046");
     private static readonly nint Ole = NativeLibrary.Load("ole32.dll", typeof(DispatchNative).Assembly, DllImportSearchPath.System32);
     private static readonly nint Automation = NativeLibrary.Load("oleaut32.dll", typeof(DispatchNative).Assembly, DllImportSearchPath.System32);
@@ -95,6 +99,95 @@ internal static class DispatchNative
         return BinaryPrimitives.ReadUInt16LittleEndian(header[52..]);
     }
 
+    // This identifies the caller, not the object behind proxy. A process running as
+    // the same user could forward the sink to WaveLab and produce the expected PID.
+    // This proof is weaker than the direct IPID match for PIDs up to 65535.
+    internal static bool ProveCallbackPid(nint proxy, int expectedPid)
+    {
+        RequireSuccess(Marshal.QueryInterface(proxy, ContainerId, out nint container));
+        try
+        {
+            RequireSuccess(Method<FindPoint>(container, 4)(container, CallbackPidSink.PropertySinkId, out nint point));
+            try { return ProbePoint(point, expectedPid); }
+            finally { Marshal.Release(point); }
+        }
+        finally { Marshal.Release(container); }
+    }
+
+    private static bool ProbePoint(nint point, int expectedPid)
+    {
+        var registered = new TaskCompletionSource<(CallbackPidSink Sink, uint Cookie)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Register the raw object on a COM-initialized MTA thread and keep it alive
+        // throughout Advise, even if StaComHost has already returned a timeout.
+        Task mta = Task.Run(() => HoldCallback(expectedPid, registered, finished.Task));
+        try
+        {
+            // Setup can fail before the cookie is published. Observe that failure rather than waiting for a cookie forever.
+            Task setup = Task.WhenAny(registered.Task, mta).GetAwaiter().GetResult();
+            setup.GetAwaiter().GetResult();
+            var (sink, cookie) = registered.Task.GetAwaiter().GetResult();
+            nint git = OpenGit();
+            try
+            {
+                RequireSuccess(Method<GetGlobal>(git, 5)(git, cookie, CallbackPidSink.UnknownId, out nint unknown));
+                try { return Advise(point, sink, unknown); }
+                finally { Marshal.Release(unknown); }
+            }
+            finally { Marshal.Release(git); }
+        }
+        finally
+        {
+            finished.SetResult();
+            mta.GetAwaiter().GetResult();
+        }
+    }
+
+    private static void HoldCallback(int pid, TaskCompletionSource<(CallbackPidSink, uint)> registered, Task finished)
+    {
+        Marshal.ThrowExceptionForHR(Export<Initialize>(Ole, "CoInitializeEx")(0, 0), new IntPtr(-1));
+        try
+        {
+            using var sink = new CallbackPidSink(pid);
+            nint git = OpenGit();
+            try
+            {
+                RequireSuccess(Method<RegisterGlobal>(git, 3)(git, sink.Pointer, CallbackPidSink.UnknownId, out uint cookie));
+                try
+                {
+                    registered.SetResult((sink, cookie));
+                    finished.GetAwaiter().GetResult();
+                }
+                finally { RequireSuccess(Method<CookieCall>(git, 4)(git, cookie)); }
+            }
+            finally { Marshal.Release(git); }
+        }
+        finally { Export<Uninitialize>(Ole, "CoUninitialize")(); }
+    }
+
+    private static bool Advise(nint point, CallbackPidSink sink, nint unknown)
+    {
+        var advise = Method<Subscribe>(point, 5);
+        sink.Begin();
+        int result;
+        uint cookie;
+        bool observed;
+        try { result = advise(point, unknown, out cookie); }
+        finally { observed = sink.End(); }
+        if (result >= 0)
+            _ = Method<CookieCall>(point, 6)(point, cookie);
+        return result == CannotConnect && observed;
+    }
+
+    private static nint OpenGit()
+    {
+        RequireSuccess(Export<CreateInstance>(Ole, "CoCreateInstance")(GitClass, 0, 1, GitInterface, out nint git));
+        return git;
+    }
+
+    private static T Method<T>(nint instance, int slot) where T : Delegate =>
+        Marshal.GetDelegateForFunctionPointer<T>(Marshal.ReadIntPtr(Marshal.ReadIntPtr(instance), slot * IntPtr.Size));
+
     private static T Export<T>(nint library, string name) where T : Delegate =>
         Marshal.GetDelegateForFunctionPointer<T>(NativeLibrary.GetExport(library, name));
 
@@ -125,4 +218,18 @@ internal static class DispatchNative
     private delegate int MarshalInterface(IStream stream, in Guid iid, nint proxy, uint context, nint reserved, uint flags);
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate int ReleaseData(IStream stream);
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate int Initialize(nint reserved, uint apartment);
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void Uninitialize();
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate int FindPoint(nint self, in Guid iid, out nint point);
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate int RegisterGlobal(nint self, nint instance, in Guid iid, out uint cookie);
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate int GetGlobal(nint self, uint cookie, in Guid iid, out nint instance);
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate int Subscribe(nint self, nint unknown, out uint cookie);
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate int CookieCall(nint self, uint cookie);
 }

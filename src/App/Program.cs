@@ -31,6 +31,14 @@ internal static class Program
         return Run(new BridgeHost(parts), AppBuilderDesktopExtensions.UsePlatformDetect, args);
     }
 
+    /// <summary>
+    /// The window offers the permission to read, because the client has accepted that a loss of proof and journal together stays
+    /// unnoticed. This was decided for Windows only. The permission alone reaches nothing, see <see cref="WithConnection"/>.
+    /// </summary>
+    [SupportedOSPlatform("windows")]
+    internal static HostParts ForWindows(HostParts parts, FolderChoice folders, ConnectionProfile profile, Func<IPlatformAccess>? platform) =>
+        WithConnection(WithMeasuring(parts, folders), profile, platform) with { ReadingUnlocked = true };
+
     /// <summary>File access and switch follow the same choice.</summary>
     [SupportedOSPlatform("windows")]
     internal static HostParts WithMeasuring(HostParts parts, FolderChoice folders) =>
@@ -44,9 +52,8 @@ internal static class Program
     {
         using var connection = WaveLabConnection.ForThisComputer(parts.Clock);
         var folders = new FolderChoice(FolderChoice.FileForThisUser, LoudnessFileAccess.Choose);
-        // S3 test stand only: do not carry this reading override into main.
-        parts = WithMeasuring(parts with { ReadingUnlocked = true }, folders);
-        parts = WithConnection(parts, connection.Profile, connection.Platform);
+        // Only the S3 test stand supplies the live WaveLab profile and binding.
+        parts = ForWindows(parts, folders, connection.Profile, connection.Platform);
         return Run(new BridgeHost(parts), AppBuilderDesktopExtensions.UsePlatformDetect, args, folders);
     }
 

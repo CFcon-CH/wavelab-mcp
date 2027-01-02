@@ -8,7 +8,7 @@ Für Windows mit x64-Prozessor. Administratorrechte sind nicht nötig, installie
 2. Die Datei starten. Das Paket hat keine Signatur, deshalb warnt Windows voraussichtlich. Stimmt die Prüfsumme, geht es über „Weitere Informationen“ und „Trotzdem ausführen“ weiter. Ist Smart App Control eingeschaltet, blockiert Windows das Paket ganz.
 3. Die Bridge starten. Sie muss laufen, solange ein Client sie braucht. Schliessen versteckt nur das Fenster, beendet wird sie mit „Bridge beenden“.
 
-Die Einrichtung startet WaveLab nicht und erlaubt kein Lesen aus WaveLab.
+Das Installieren startet WaveLab nicht und erlaubt kein Lesen aus WaveLab.
 
 ## Anbinden
 
@@ -53,6 +53,17 @@ Ein Client kann mit `measure_loudness` die Lautheit einer gespeicherten WAV-Date
 - Es geht nur ein Ordner auf einer lokalen Platte, kein ganzes Laufwerk. Ordner auf einem NAS oder Netzlaufwerk gehen nicht, egal wie das Laufwerk verbunden ist. Bitte die Datei auf eine lokale Platte kopieren. Auch Verknüpfungen zu anderen Ordnern, mit `subst` zugeordnete Laufwerke und Ordner aus einer Cloud lehnt die Bridge ab. Die bisherige Auswahl bleibt dann bestehen.
 - „Ausschalten“ und ein neuer Ordner gelten sofort. Das Ergebnis einer laufenden Messung wird verworfen.
 - Die Auswahl gilt auch nach einem Neustart, wenn es noch derselbe Ordner ist. Sonst ist das Messen aus, und das Fenster sagt es. Gespeichert ist sie in `%LOCALAPPDATA%\CFcon\WaveLabMcpMeasuring\folder.txt`. „Ausschalten“ löscht diese Datei, das Deinstallieren nicht. Gelingt das Löschen nicht, sagt es das Fenster. Dann bitte nochmals ausschalten, sonst kann die Auswahl nach einem Neustart wieder gelten.
+
+## Lesefreigabe
+
+**Das Lesen aus WaveLab geht in dieser Fassung noch nicht, auch nicht mit der Lesefreigabe.** Die Bridge startet WaveLab nicht und verbindet sich nicht damit. Die Freigabe ist nur die Vorbereitung dafür.
+
+Mit der Lesefreigabe darf die Bridge in diesem Windows-Konto verbinden und lesen, aber nichts ändern. Erteilt wird sie nur im Fenster der Bridge, ein Client kann das nicht.
+
+1. WaveLab und jede andere Bridge beenden, auch in anderen Anmeldesitzungen. Die Bridge prüft das vor und nach der Bestätigung und ändert nichts, wenn noch etwas läuft.
+2. Im Fenster der Bridge „Lesen einrichten“ wählen. Der Dialog nennt die Risiken, die bleiben.
+3. Nur bestätigen, wenn in diesem Konto kein alter Auftrag an WaveLab mehr läuft. Das kann die Bridge nicht selbst feststellen. Dann „Lesen erlauben“ wählen.
+4. Die Bridge beenden und neu starten. Erst danach gilt die Freigabe.
 
 ## Aktualisieren
 

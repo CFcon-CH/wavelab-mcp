@@ -24,7 +24,7 @@ public sealed class ProgramTests(ITestOutputHelper report)
         var parts = Program.WithConnection(new HostParts(null!, null!, null!, new ProcessIdentity(1, DateTimeOffset.UnixEpoch)),
             ConnectionProfile.Unqualified, null);
         Assert.False(parts.ReadingUnlocked);
-        Assert.Equal(ErrorCode.ProfileMismatch, parts.Capabilities.Find("connect")!.Block);
+        ReadingPermissionTests.AssertOutOfReach(parts);
         Assert.False(parts.Permits!(CapabilityName.Connect));
         Assert.False(parts.Permits!(CapabilityName.CheckReady));
         var readiness = parts.ReadReadiness!()!;
@@ -49,6 +49,7 @@ public sealed class ProgramTests(ITestOutputHelper report)
             return;
         }
         string[] observed = await RunAsync(ChildRoles.Real, AskThroughTheAdapterAsync);
+        // Offered only, nobody clicks it here.
         string[] options = OperatingSystem.IsWindows() ? ["measuring 1", "reading 1"] : ["measuring 0", "reading 0"];
         Assert.Equal(["start visible", .. options, .. Steps, "ended 0"], observed);
     }

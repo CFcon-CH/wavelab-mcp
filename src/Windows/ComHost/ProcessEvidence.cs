@@ -9,16 +9,19 @@ internal sealed record ProcessStamp(int Id, DateTime Started, string Path);
 [SupportedOSPlatform("windows")]
 internal sealed class ProcessEvidence(string expectedPath, Func<string, ProcessStamp?> sample, Func<nint, int?> proxyPid)
 {
-    public ProcessStamp? Capture(nint proxy)
+    public ProcessStamp? Capture(nint proxy, Func<nint, int, bool> proveCallback)
     {
         try
         {
             var process = sample(expectedPath);
-            if (process is null || process.Id is <= 0 or > ushort.MaxValue)
+            if (process is null || process.Id <= 0)
                 return null;
             if (!string.Equals(process.Path, expectedPath, StringComparison.OrdinalIgnoreCase))
                 return null;
-            return proxyPid(proxy) == process.Id ? process : null;
+            int? pid = proxyPid(proxy);
+            if (process.Id <= ushort.MaxValue)
+                return pid == process.Id ? process : null;
+            return pid == ushort.MaxValue && proveCallback(proxy, process.Id) ? process : null;
         }
         catch (Exception)
         {
@@ -27,11 +30,11 @@ internal sealed class ProcessEvidence(string expectedPath, Func<string, ProcessS
         }
     }
 
-    public ProcessImage? Confirm(nint proxy, ProcessStamp? before)
+    public ProcessImage? Confirm(nint proxy, ProcessStamp? before, Func<nint, int, bool> proveCallback)
     {
         if (before is null)
             return null;
-        var after = Capture(proxy);
+        var after = Capture(proxy, proveCallback);
         if (after is null || after.Id != before.Id || after.Started != before.Started)
             return null;
         try
