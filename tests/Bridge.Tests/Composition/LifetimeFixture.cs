@@ -44,12 +44,12 @@ internal sealed class LifetimeFixture : IAsyncDisposable
         return test;
     }
 
-    private (IWaveLabHost Host, Func<VerifiedWaveLab?> Verify) CreateHost()
+    private (IWaveLabHost Host, Func<VerifiedWaveLab?> Verify, Func<StartProofFailure?> ReadFailure) CreateHost()
     {
         int index = Interlocked.Increment(ref factories) - 1;
         beforeCreate?.Invoke();
         var host = instances[index];
-        return (host, host.Verify);
+        return (host, host.Verify, () => host.ProofFailure);
     }
 
     public Task<BridgeMessage> SendAsync(BridgeMessage message) => fixture.SendAsync(Connection, message);
@@ -112,6 +112,7 @@ internal sealed class LifetimeHost(bool pauseActivation = false, bool pauseTermi
     public Action? BeforeActivationReturn { get; set; }
     public Func<VerifiedWaveLab?>? ReadProof { get; set; }
     public Func<PlatformReply>? ReadReady { get; init; }
+    public StartProofFailure? ProofFailure { get; set; }
 
     public async Task<PlatformReply> ActivateAsync()
     {

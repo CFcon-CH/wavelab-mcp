@@ -24,7 +24,7 @@ public sealed class ConnectionTests
     [Theory]
     [InlineData("ready", "ready", null)]
     [InlineData("different-process", "reconciliation_required", "verification_failed")]
-    [InlineData("no-process-proof", "reconciliation_required", "verification_failed")]
+    [InlineData("no-process-proof", "reconciliation_required", "outcome_unknown")]
     [InlineData("denied", "reconciliation_required", "access_denied")]
     [InlineData("lost-com", "reconciliation_required", "outcome_unknown")]
     [InlineData("timeout", "reconciliation_required", "outcome_unknown")]
@@ -35,7 +35,7 @@ public sealed class ConnectionTests
         using var server = ChildRoles.StartServer(clsid, mode);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         string root = Directory.CreateTempSubdirectory("wavelab-s3c-").FullName;
-        var clock = new ManualTimeProvider();
+        var clock = new ReadinessResultTests.PollingClock();
         int opens = 0;
         using var com = new StaComHost(() =>
         {
@@ -80,10 +80,18 @@ public sealed class ConnectionTests
                     Assert.Equal("connecting", pending.GetProperty("state").GetString());
                     Assert.False(pending.GetProperty("version_verified").GetBoolean());
                     Assert.Equal(1, Volatile.Read(ref opens));
-                    clock.Advance(StartLimit);
+                    clock.ExpireStart();
                 }
                 else if (mode == ProbeMode.Normal && scenario != "lost-com")
                     Assert.Equal("server-ping", await LineAsync(server, token));
+
+                if (scenario == "no-process-proof")
+                {
+                    Assert.True(await clock.NextPollAsync().WaitAsync(token));
+                    var diagnostics = Data(await client.CallToolAsync("diagnostics", cancellationToken: token));
+                    Assert.Equal(JsonValueKind.Object, diagnostics.GetProperty("start_proof").GetProperty("value").ValueKind);
+                    clock.ExpireStart();
+                }
 
                 var final = await WaitForAsync(client, state, token);
                 Assert.Equal(error, final.GetProperty("block").GetString());
@@ -96,7 +104,8 @@ public sealed class ConnectionTests
                 else
                     Assert.Equal(BlockScope.Session, host.Read().Status.Block);
                 Assert.Equal(1, Volatile.Read(ref opens));
-            }, timeout.Token);
+            }, scenario == "different-process"
+                ? () => new StartProofFailure(StartProofStep.Version, StartProofStatus.Conflict) : null, timeout.Token);
         }
         finally
         {
@@ -121,7 +130,7 @@ public sealed class ConnectionTests
     }
 
     private static async Task ThroughAdapterAsync(string root, TimeProvider clock, ConnectionProfile profile, StaComHost com,
-        Func<BridgeHost, McpClient, CancellationToken, Task> run, CancellationToken token)
+        Func<BridgeHost, McpClient, CancellationToken, Task> run, Func<StartProofFailure?>? readFailure, CancellationToken token)
     {
         var platform = HostPlatforms.Detect();
         var folders = new SessionFolders(root, SessionFolders.PilotVersion);
@@ -136,7 +145,7 @@ public sealed class ConnectionTests
             Clock = clock,
             Listen = (ownership, dispatch, reports, _, stop) => BridgeListener.ServeAsync(ownership, dispatch, reports, TimeProvider.System, stop),
         };
-        var host = new BridgeHost(ConnectionTools.Register(parts, profile.Block, com, profile.VerifyProcess));
+        var host = new BridgeHost(ConnectionTools.Register(parts, profile.Block, com, profile.VerifyProcess, readFailure));
         try
         {
             Assert.True(host.Read().Listening);

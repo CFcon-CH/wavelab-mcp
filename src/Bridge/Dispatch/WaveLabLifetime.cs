@@ -9,7 +9,7 @@ namespace WaveLab.Mcp.Bridge.Dispatch;
 internal sealed partial class WaveLabLifetime
 {
     private readonly TimeProvider clock;
-    private readonly Func<(IWaveLabHost Host, Func<VerifiedWaveLab?> Verify)> factory;
+    private readonly Func<(IWaveLabHost Host, Func<VerifiedWaveLab?> Verify, Func<StartProofFailure?> ReadFailure)> factory;
     private WaveLabBinding? binding;
     private Task<WaveLabBinding>? creation;
     private bool starting;
@@ -34,7 +34,8 @@ internal sealed partial class WaveLabLifetime
     public long Epoch { get; private set; }
     public bool IsUsable => ready;
 
-    public WaveLabLifetime(TimeProvider clock, Func<(IWaveLabHost Host, Func<VerifiedWaveLab?> Verify)> factory)
+    public WaveLabLifetime(TimeProvider clock,
+        Func<(IWaveLabHost Host, Func<VerifiedWaveLab?> Verify, Func<StartProofFailure?> ReadFailure)> factory)
     {
         this.clock = clock;
         this.factory = factory;

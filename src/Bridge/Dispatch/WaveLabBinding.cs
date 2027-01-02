@@ -1,9 +1,10 @@
+using WaveLab.Mcp.Contracts.Messages;
 using WaveLab.Mcp.Contracts.Ports;
 
 namespace WaveLab.Mcp.Bridge.Dispatch;
 
 /// <summary>The host, its own verifier, and the independently retained process proof.</summary>
-internal sealed class WaveLabBinding(IWaveLabHost host, Func<VerifiedWaveLab?> verify)
+internal sealed class WaveLabBinding(IWaveLabHost host, Func<VerifiedWaveLab?> verify, Func<StartProofFailure?> readFailure)
 {
     private VerifiedWaveLab? proof;
     private Task? release;
@@ -11,6 +12,7 @@ internal sealed class WaveLabBinding(IWaveLabHost host, Func<VerifiedWaveLab?> v
 
     public IWaveLabHost Host { get; } = host;
     public Func<VerifiedWaveLab?> Verify { get; } = verify;
+    public Func<StartProofFailure?> ReadProofFailure { get; } = readFailure;
     public Version Version => proof!.Version;
     public bool HasProof => proof is not null;
     public bool ActivationCommitted { get; set; }

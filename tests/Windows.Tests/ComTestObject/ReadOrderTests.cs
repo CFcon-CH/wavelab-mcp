@@ -29,6 +29,7 @@ public sealed partial class ReadOrderTests
     [InlineData("create-null-audio", ErrorCode.NotDispatched, 2, 0)]
     [InlineData("foreign-script", ErrorCode.NotDispatched, 2, 0)]
     [InlineData("foreign-audio", ErrorCode.NotDispatched, 2, 0)]
+    [InlineData("high-foreign-script", ErrorCode.NotDispatched, 2, 0)]
     [InlineData("high-no-script-callback", ErrorCode.NotDispatched, 2, 0)]
     [InlineData("high-no-audio-callback", ErrorCode.NotDispatched, 2, 0)]
     [InlineData("lost-script", ErrorCode.OutcomeUnknown, 2, 1)]
@@ -54,6 +55,8 @@ public sealed partial class ReadOrderTests
                 "proof:audio", Complete[0], "proof:script", Complete[1], Complete[2], "proof:audio" }, fixture.Events);
         if (scenario == "high")
             Assert.Equal(ExpectedCallbacks, fixture.Callbacks);
+        if (scenario == "high-foreign-script")
+            Assert.Empty(fixture.Callbacks);
     }
 
     [Fact]
@@ -159,7 +162,7 @@ public sealed partial class ReadOrderTests
             bool high = scenario.StartsWith("high", StringComparison.Ordinal);
             var evidence = new ProcessEvidence(stamp.Path, _ => stamp, Hint, high ? 0 : int.MaxValue,
                 _ => new Version(1, 0));
-            return new DispatchComSession(app, evidence, Callback);
+            return new DispatchComSession(app, evidence, ProcessEvidence.LegacyCallback(Callback), new Version(1, 0));
         }
 
         private bool CheckReady()
@@ -187,6 +190,8 @@ public sealed partial class ReadOrderTests
             proofs[proxy] = count;
             if (scenario == $"foreign-{kind}" || (scenario == $"lost-{kind}" && count == 2))
                 return stamp.Id + 1;
+            if (kind == "script" && scenario == "high-foreign-script")
+                return ushort.MaxValue - 1;
             return scenario.StartsWith("high", StringComparison.Ordinal) ? ushort.MaxValue : stamp.Id;
         }
 

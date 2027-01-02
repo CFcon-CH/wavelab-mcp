@@ -1,4 +1,5 @@
 using Microsoft.Win32.SafeHandles;
+using WaveLab.Mcp.Contracts.Messages;
 using WaveLab.Mcp.Contracts.Ports;
 
 namespace WaveLab.Mcp.Windows.ComHost;
@@ -14,13 +15,21 @@ internal sealed class WindowsWaveLabProcess(SafeProcessHandle handle, int id) : 
 
     public bool IsRunning => ProcessNative.Poll(handle) == ProcessWait.Running;
 
-    public WindowsWaveLabProcess? Duplicate()
+    public StartProofFailure? CheckIdentity(ProcessStamp stamp) =>
+        CheckRunning() ?? ProcessNative.CheckIdentity(handle, stamp);
+
+    public StartProofFailure? CheckRunning() => ProcessNative.CheckRunning(handle);
+
+    public WindowsWaveLabProcess? Duplicate() => Duplicate(out _);
+
+    public WindowsWaveLabProcess? Duplicate(out int? hr)
     {
         lock (sync)
         {
+            hr = null;
             if (handle.IsClosed)
                 return null;
-            return ProcessNative.Copy(handle) is { } copy ? new(copy, id) : null;
+            return ProcessNative.Copy(handle, out hr) is { } copy ? new(copy, id) : null;
         }
     }
 

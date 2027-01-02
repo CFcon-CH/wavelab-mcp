@@ -1,4 +1,5 @@
 using WaveLab.Mcp.Contracts.Errors;
+using WaveLab.Mcp.Contracts.Messages;
 using WaveLab.Mcp.Contracts.Ports;
 
 namespace WaveLab.Mcp.Windows.Profile;
@@ -7,9 +8,10 @@ namespace WaveLab.Mcp.Windows.Profile;
 public sealed class ConnectionProfile
 {
     private readonly Func<Version?> verifyProcess;
-    private readonly Func<VerifiedWaveLab?> verifyInstance;
+    private readonly Func<(VerifiedWaveLab? Proof, StartProofFailure? Failure)> verifyInstance;
 
-    private ConnectionProfile(ErrorCode? block, Func<Version?> verifyProcess, Func<VerifiedWaveLab?> verifyInstance)
+    private ConnectionProfile(ErrorCode? block, Func<Version?> verifyProcess,
+        Func<(VerifiedWaveLab? Proof, StartProofFailure? Failure)> verifyInstance)
     {
         Block = block;
         this.verifyProcess = verifyProcess;
@@ -17,7 +19,8 @@ public sealed class ConnectionProfile
     }
 
     // No approved COM binding exists in the offline product. In particular, do not probe registration here.
-    public static ConnectionProfile Unqualified { get; } = new(ErrorCode.ProfileMismatch, () => null, () => null);
+    public static ConnectionProfile Unqualified { get; } = new(ErrorCode.ProfileMismatch, () => null,
+        () => (null, new(StartProofStep.Version, StartProofStatus.Conflict)));
 
     public ErrorCode? Block { get; }
 
@@ -25,7 +28,14 @@ public sealed class ConnectionProfile
 
     /// <summary>The caller owns the returned process proof independently of the COM host.</summary>
     /// <remarks>Dispose the process proof when it is no longer needed.</remarks>
-    public VerifiedWaveLab? VerifyInstance() => verifyInstance();
+    public VerifiedWaveLab? VerifyInstance() => verifyInstance().Proof;
+
+    /// <summary>Transfers proof to the start path or supplies a bounded failure for diagnostics.</summary>
+    public VerifiedWaveLab? VerifyStartInstance()
+    {
+        var (proof, failure) = verifyInstance();
+        return failure is null ? proof : throw new StartProofException(failure);
+    }
 
     /// <param name="reached">Cached evidence from this COM binding, not an independently selected process.</param>
     internal static ConnectionProfile Check(RegisteredContract contract, ApprovedBuild approved, Func<ProcessImage?> reached) =>
@@ -34,8 +44,14 @@ public sealed class ConnectionProfile
             () =>
             {
                 var image = reached();
-                if (VersionProfile.CheckProcess(contract, image, approved).VerifiedVersion is not { } version)
-                    return null;
-                return image!.Process?.Duplicate() is { } process ? new(version, process) : null;
+                var check = VersionProfile.CheckProcess(contract, image, approved);
+                if (check.Status == ProfileStatus.Unreadable)
+                    return (null, new(StartProofStep.Version, StartProofStatus.Unavailable));
+                if (check.VerifiedVersion is not { } version)
+                    return (null, new(StartProofStep.Version, StartProofStatus.Conflict));
+                if (image!.Process is not { } held)
+                    return (null, new(StartProofStep.Attach, StartProofStatus.Unavailable));
+                var process = held.Duplicate(out int? hr);
+                return process is null ? (null, new(StartProofStep.Attach, StartProofStatus.Unavailable, hr)) : (new(version, process), null);
             });
 }

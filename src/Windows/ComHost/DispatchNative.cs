@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Runtime.Versioning;
 using WaveLab.Mcp.Contracts.Errors;
+using WaveLab.Mcp.Contracts.Messages;
 
 namespace WaveLab.Mcp.Windows.ComHost;
 
@@ -107,7 +108,9 @@ internal static partial class DispatchNative
     // This identifies the caller, not the object behind proxy. A process running as
     // the same user could forward the sink to WaveLab and produce the expected PID.
     // This proof is weaker than the direct IPID match for PIDs up to 65535.
-    internal static bool ProveCallbackPid(nint proxy, int expectedPid)
+    internal static bool ProveCallbackPid(nint proxy, int expectedPid) => CheckCallbackPid(proxy, expectedPid) is null;
+
+    internal static StartProofFailure? CheckCallbackPid(nint proxy, int expectedPid)
     {
         RequireSuccess(Marshal.QueryInterface(proxy, ContainerId, out nint container));
         try
@@ -119,7 +122,7 @@ internal static partial class DispatchNative
         finally { Marshal.Release(container); }
     }
 
-    private static bool ProbePoint(nint point, int expectedPid)
+    private static StartProofFailure? ProbePoint(nint point, int expectedPid)
     {
         var registered = new TaskCompletionSource<(CallbackPidSink Sink, uint Cookie)>(TaskCreationOptions.RunContinuationsAsynchronously);
         var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -170,21 +173,23 @@ internal static partial class DispatchNative
         finally { Export<Uninitialize>(Ole, "CoUninitialize")(); }
     }
 
-    private static bool Advise(nint point, CallbackPidSink sink, nint unknown)
+    private static StartProofFailure? Advise(nint point, CallbackPidSink sink, nint unknown)
     {
         var advise = Method<Subscribe>(point, 5);
         sink.Begin();
         int result;
         uint cookie;
         bool observed;
-        bool accepted;
+        StartProofFailure? failure;
         try { result = advise(point, unknown, out cookie); }
-        finally { accepted = sink.End(out observed); }
+        finally { failure = sink.EndProof(out observed); }
         if (ProcessEvidence.IsBusy(result) && !observed)
             throw new COMException("Advise was rejected before a callback was observed.", result);
         if (result >= 0)
             _ = Method<CookieCall>(point, 6)(point, cookie);
-        return result == CannotConnect && accepted;
+        if (result == CannotConnect && failure is null)
+            return null;
+        return new(StartProofStep.Callback, failure?.Status ?? StartProofStatus.Unavailable, failure?.HResult ?? result);
     }
 
     private static nint OpenGit()
