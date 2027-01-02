@@ -11,14 +11,15 @@ internal sealed record Candidate(int Pid, DateTime? StartedUtc, bool? PathMatche
 
 internal sealed record ProbeReport(string Status, Candidate[]? Candidates = null, Candidate? Target = null,
     int? IpidPid = null, string? Version = null, bool? DcomParent = null, bool? Ready = null,
-    bool? ProcessEnded = null, int? HResult = null, bool? StartedAfterActivation = null)
+    bool? ProcessEnded = null, int? HResult = null, bool? StartedAfterActivation = null,
+    string CallbackPidProof = "not_required")
 {
     public int? MatchingCount => Candidates?.Count(candidate => candidate.PathMatches == true);
 }
 
 [SupportedOSPlatform("windows")]
 internal sealed record ProbeSystem(Func<Candidate[]> Census, Func<int, ProcessLease> Pin, Func<ProcessLease> Launch,
-    Func<DispatchComSession> Activate, Func<nint, int?> ProxyPid, Func<int, bool> UniquePidHint,
+    Func<DispatchComSession> Activate, Func<nint, int?> ProxyPid, Func<nint, int, bool> ProveCallbackPid, Func<int, bool> UniquePidHint,
     Func<int, bool?> HasDcomParent, Func<Version?> ReadVersion);
 
 [SupportedOSPlatform("windows")]
@@ -31,7 +32,7 @@ internal sealed class ProbeRun(ProbeSystem system, Version approvedVersion, Prob
         Action<ProbeReport> progress) => new(new(
             () => ProcessLease.Census(contract.ExecutablePath), pid => ProcessLease.Pin(pid, contract.ExecutablePath),
             () => ProcessLease.Launch(contract.ExecutablePath), () => DispatchComSession.Open(contract),
-            DispatchNative.ProxyPid, ProcessLease.UniquePidHint, LaunchParent.IsDcomLaunch,
+            DispatchNative.ProxyPid, DispatchNative.ProveCallbackPid, ProcessLease.UniquePidHint, LaunchParent.IsDcomLaunch,
             () => ProcessEvidence.ReadVersion(contract.ExecutablePath)), contract.FileVersion, deadline, input, progress);
 
     public ProbeReport Execute(string command)
@@ -87,7 +88,11 @@ internal sealed class ProbeRun(ProbeSystem system, Version approvedVersion, Prob
             return evidence with { Status = ReleaseStatus(line) };
 
         var current = Prove(session, process);
-        var report = evidence with { Candidates = current.Report.Candidates, IpidPid = current.Report.IpidPid, Version = current.Report.Version };
+        var report = evidence with
+        {
+            Candidates = current.Report.Candidates, IpidPid = current.Report.IpidPid, Version = current.Report.Version,
+            CallbackPidProof = current.Report.CallbackPidProof,
+        };
         return Quit(session, report, current.Matches && evidence.DcomParent == true
             && evidence.StartedAfterActivation == true && evidence.Ready == true);
     }
@@ -140,9 +145,29 @@ internal sealed class ProbeRun(ProbeSystem system, Version approvedVersion, Prob
         int? pid = system.ProxyPid(session.Proxy);
         var version = system.ReadVersion();
         var candidates = system.Census();
-        bool matches = process is not null && pid == process.Identity.Pid && !process.Identity.PidAbove65535
-            && version == approvedVersion && system.UniquePidHint(process.Identity.Pid) && Fits(process, candidates);
-        return new(matches, new("evidence", candidates, process?.Identity, pid, version?.ToString()));
+        var report = new ProbeReport("evidence", candidates, process?.Identity, pid, version?.ToString());
+        if (process is null)
+            return new(false, report);
+        var target = process.Identity;
+        bool eligible = version == approvedVersion && Fits(process, candidates);
+        bool proved = eligible && ProvePid(session, process, pid);
+        if (!target.PidAbove65535)
+            return new(proved && system.UniquePidHint(target.Pid) && process.IsAlive, report);
+        if (!proved)
+            return new(false, report with { CallbackPidProof = "failed" });
+
+        // The callback can take time. Do not rely on the process census taken before it.
+        var after = system.Census();
+        return new(Fits(process, after), report with { Candidates = after, CallbackPidProof = "succeeded" });
+    }
+
+    private bool ProvePid(DispatchComSession session, ProcessLease process, int? hint)
+    {
+        // Fits already confirmed the pinned process's path and start time; reuse the product's PID rule.
+        var target = process.Identity;
+        var evidence = new ProcessEvidence(process.ExpectedPath,
+            _ => new(target.Pid, target.StartedUtc!.Value, process.ExpectedPath), _ => hint);
+        return evidence.Capture(session.Proxy, system.ProveCallbackPid) is not null;
     }
 
     private ProbeReport Observe(ProbeReport report, ProcessLease process)

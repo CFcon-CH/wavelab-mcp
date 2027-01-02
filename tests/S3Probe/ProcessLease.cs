@@ -12,6 +12,7 @@ internal sealed class ProcessLease : IDisposable
     private ProcessLease(Process process, string expectedPath, int? fixturePid = null)
     {
         this.process = process;
+        ExpectedPath = expectedPath;
         try
         {
             // Materialize and hold the kernel process handle, not just the numeric PID.
@@ -27,6 +28,7 @@ internal sealed class ProcessLease : IDisposable
     }
 
     public Candidate Identity { get; }
+    public string ExpectedPath { get; }
     public bool IsAlive => !process.HasExited;
     public bool Wait(TimeSpan limit) => process.WaitForExit((int)limit.TotalMilliseconds);
     public void Dispose() => process.Dispose();

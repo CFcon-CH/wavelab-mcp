@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 using WaveLab.Mcp.S3Probe;
 using WaveLab.Mcp.Windows.ComHost;
 using WaveLab.Mcp.Windows.Profile;
@@ -24,6 +25,7 @@ public sealed class S3ProbeTests
         var run = new ProbeRun(NoEffects([candidate]), new Version(1, 0), deadline, TextReader.Null, _ => { });
         var result = run.Execute("look");
         Assert.Equal("look", result.Status);
+        Assert.Equal("not_required", CallbackStateInJson(result));
         Assert.Equal(1, result.MatchingCount);
         var found = Assert.Single(result.Candidates!);
         Assert.Equal(65536, found.Pid);
@@ -76,8 +78,7 @@ public sealed class S3ProbeTests
         var deadline = new ProbeDeadline(TimeSpan.FromSeconds(4));
         using var line = new StringReader(input);
         var observed = new List<ProbeReport>();
-        var result = ProbeDeadline.RunBounded(deadline, () => new ProbeRun(system, fixture.Version, deadline, line, observed.Add)
-            .Execute(startCom ? "start" : "start-normal"));
+        var result = RunProbe(system, fixture, deadline, line, observed.Add, startCom ? "start" : "start-normal");
         Assert.Equal(status, result.Status);
         Assert.False(result.ProcessEnded);
         Assert.Single(observed);
@@ -95,24 +96,101 @@ public sealed class S3ProbeTests
         }
     }
 
-    [Fact]
-    public async Task AHighPidWithACorroboratingCallbackAdmitsQuit()
+    [Theory]
+    [InlineData((int)ushort.MaxValue, false, false, "quit", "succeeded")]
+    [InlineData((int)ushort.MaxValue, true, false, "quit_refused", "failed")]
+    [InlineData(ushort.MaxValue - 1, false, false, "quit_refused", "failed")]
+    [InlineData((int)ushort.MaxValue, false, true, "unexpected_start", "succeeded")]
+    public async Task AHighPidRequiresTheSaturatedHintTheRightCallbackAndAnUnchangedCensus(int hint, bool foreign, bool second,
+        string status, string proof)
     {
         await using var fixture = new Fixture();
         const int highPid = ushort.MaxValue + 1;
         ProcessLease Launch() => ProcessLease.Pin(fixture.Start(mode: ProbeMode.CallbackMeasurement).Id, fixture.Path, highPid);
-        Candidate[] Census() => ProcessLease.Census(fixture.Path).Select(candidate => candidate with { Pid = highPid }).ToArray();
-        var system = fixture.Operations() with { Launch = Launch, Census = Census, ProxyPid = _ => ushort.MaxValue };
+        bool callbackProved = false;
+        Candidate[] Census()
+        {
+            var candidates = ProcessLease.Census(fixture.Path).Select(candidate => candidate with { Pid = highPid }).ToArray();
+            return second && callbackProved ? [.. candidates, new(highPid + 1, DateTime.UtcNow, true)] : candidates;
+        }
+
+        bool ProveCallback(nint proxy, int expected)
+        {
+            Assert.Equal(highPid, expected);
+            // The allocator need not issue a high PID: the native callback still checks the actual RPC caller.
+            callbackProved = DispatchNative.ProveCallbackPid(proxy, foreign ? Environment.ProcessId : fixture.First.Id);
+            return callbackProved;
+        }
+
+        var system = fixture.Operations() with
+        {
+            Launch = Launch, Census = Census, ProxyPid = _ => hint, ProveCallbackPid = ProveCallback,
+            UniquePidHint = _ => throw new InvalidOperationException("A high PID is not a 16-bit hint."),
+        };
         var deadline = new ProbeDeadline(TimeSpan.FromSeconds(4));
         using var input = new StringReader("quit");
-        var result = ProbeDeadline.RunBounded(deadline, () => new ProbeRun(system, fixture.Version, deadline, input, _ => { })
-            .Execute("start-normal"));
+        var result = RunProbe(system, fixture, deadline, input, _ => { }, "start-normal");
 
-        Assert.Equal("quit", result.Status);
+        Assert.Equal(status, result.Status);
+        Assert.Equal(proof, CallbackStateInJson(result));
         Assert.Equal(highPid, result.Target!.Pid);
-        Assert.Equal(ushort.MaxValue, result.IpidPid);
-        Assert.Equal(["factory-entered", $"server-pid={fixture.First.Id} qi=0x80004002", "quit-called"], await fixture.EndFirstAsync());
+        Assert.Equal(hint, result.IpidPid);
+        var expected = new List<string> { "factory-entered" };
+        if (hint == ushort.MaxValue)
+            expected.Add($"server-pid={fixture.First.Id} qi=0x80004002");
+        if (status == "quit")
+            expected.Add("quit-called");
+        Assert.Equal(expected, await fixture.EndFirstAsync());
     }
+
+    private static string? CallbackStateInJson(ProbeReport report) =>
+        JsonSerializer.SerializeToElement(report, new JsonSerializerOptions(JsonSerializerDefaults.Web))
+            .GetProperty("callbackPidProof").GetString();
+
+    [Fact]
+    public async Task AFailedCallbackBeforeQuitReplacesTheEarlierSuccessfulProof()
+    {
+        await using var fixture = new Fixture();
+        const int highPid = ushort.MaxValue + 1;
+        int callbacks = 0;
+        DispatchComSession Open()
+        {
+            fixture.Start(mode: ProbeMode.CallbackMeasurement);
+            // IsReady has its own separately tested proof; keep the observed callback count specific to S3.
+            return DispatchComSession.Open(fixture.Contract,
+                path => ProcessEvidence.Sample(path)! with { Id = 1 }, _ => 1, DispatchNative.ProveCallbackPid);
+        }
+
+        var system = fixture.Operations() with
+        {
+            Activate = Open,
+            Census = () => ProcessLease.Census(fixture.Path).Select(candidate => candidate with { Pid = highPid }).ToArray(),
+            Pin = _ => ProcessLease.Pin(fixture.First.Id, fixture.Path, highPid),
+            ProxyPid = _ => ushort.MaxValue,
+            HasDcomParent = _ => true,
+            ProveCallbackPid = (proxy, _) => DispatchNative.ProveCallbackPid(proxy,
+                ++callbacks == 1 ? fixture.First.Id : Environment.ProcessId),
+        };
+        var deadline = new ProbeDeadline(TimeSpan.FromSeconds(4));
+        using var input = new StringReader("quit");
+        var observed = new List<ProbeReport>();
+        var result = RunProbe(system, fixture, deadline, input, observed.Add, "start");
+
+        Assert.Equal("succeeded", CallbackStateInJson(Assert.Single(observed)));
+        Assert.Equal("quit_refused", result.Status);
+        Assert.Equal("failed", CallbackStateInJson(result));
+        Assert.True(result.DcomParent);
+        Assert.True(result.StartedAfterActivation);
+        Assert.True(result.Ready);
+        string query = $"server-pid={fixture.First.Id} qi=0x80004002";
+        Assert.Equal(["factory-entered", query, $"ready-called={fixture.First.Id}", query], await fixture.EndFirstAsync());
+    }
+
+    // Test the process decision without racing the outer watchdog against the inner observation wait.
+    // The blocked activation test below separately exercises the deadline used by both at runtime.
+    private static ProbeReport RunProbe(ProbeSystem system, Fixture fixture, ProbeDeadline deadline, TextReader input,
+        Action<ProbeReport> progress, string command) => ProbeDeadline.RunBounded(new ProbeDeadline(Watchdog),
+        () => new ProbeRun(system, fixture.Version, deadline, input, progress).Execute(command));
 
     [Fact]
     public async Task ABlockedRealActivationReachesTheDeadlineWithoutAnotherCall()
@@ -132,7 +210,7 @@ public sealed class S3ProbeTests
 
     private static ProbeSystem NoEffects(Candidate[] candidates) => new(() => candidates,
         _ => throw new InvalidOperationException("No target expected."), () => throw new InvalidOperationException("No start expected."),
-        () => throw new InvalidOperationException("No activation expected."), _ => null, _ => false, _ => false, () => null);
+        () => throw new InvalidOperationException("No activation expected."), _ => null, (_, _) => false, _ => false, _ => false, () => null);
 
     private sealed class Fixture : IAsyncDisposable
     {
@@ -164,7 +242,7 @@ public sealed class S3ProbeTests
 
         public ProbeSystem Operations() => new(() => ProcessLease.Census(Path), pid => ProcessLease.Pin(pid, Path),
             () => throw new InvalidOperationException("Configure a fixture launch."),
-            () => DispatchComSession.Open(Contract), DispatchNative.ProxyPid, ProcessLease.UniquePidHint,
+            () => DispatchComSession.Open(Contract), DispatchNative.ProxyPid, DispatchNative.ProveCallbackPid, ProcessLease.UniquePidHint,
             LaunchParent.IsDcomLaunch, () => ProcessEvidence.ReadVersion(Path));
 
         public async Task<string[]> EndFirstAsync()
