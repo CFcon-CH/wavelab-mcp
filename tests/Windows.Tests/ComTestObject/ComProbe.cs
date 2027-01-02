@@ -106,6 +106,7 @@ public sealed class ProbeFactory : IProbeFactory
             ProbeMode.IntegerReady => new IntegerDispatch(),
             ProbeMode.CallbackMeasurement or ProbeMode.CallbackSta or ProbeMode.CallbackMissingPoint or ProbeMode.CallbackSilent
                 or ProbeMode.CallbackUnexpectedSuccess or ProbeMode.CallbackRetryLater or ProbeMode.CallbackRejectedAfterQuery
+                or ProbeMode.CallbackReadyOnSecondCheck
                 => new CallbackDispatch(mode),
             _ => new ProbeDispatch(mode),
         };
@@ -192,6 +193,7 @@ public enum ProbeMode
     CallbackUnexpectedSuccess,
     CallbackRetryLater,
     CallbackRejectedAfterQuery,
+    CallbackReadyOnSecondCheck,
 }
 
 internal sealed class ProbeSession(nint instance, Action<string> report) : IComSession

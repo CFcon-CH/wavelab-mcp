@@ -29,6 +29,7 @@ public interface ICallbackPoint
 public sealed class CallbackDispatch : IProbeDispatch, ICallbackContainer
 {
     private readonly ProbeMode mode;
+    private int readinessChecks;
 
     internal CallbackDispatch(ProbeMode mode) => this.mode = mode;
 
@@ -37,7 +38,7 @@ public sealed class CallbackDispatch : IProbeDispatch, ICallbackContainer
     {
         Console.WriteLine($"ready-called={Environment.ProcessId}");
         Console.Out.Flush();
-        return true;
+        return mode != ProbeMode.CallbackReadyOnSecondCheck || Interlocked.Increment(ref readinessChecks) > 1;
     }
     public int EnumConnectionPoints(out nint points) => CallbackPoint.NotImplemented(out points);
 
