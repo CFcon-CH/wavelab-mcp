@@ -40,28 +40,66 @@ internal sealed class BridgeApp(IBridgeHost host, FolderChoice? folders = null) 
         var icon = AppIcon.ForThisComputer(permitted: false);
         // The setup of the clients is decided for Windows only.
         var clients = OperatingSystem.IsWindows() ? new ClientSetup(ClientPlace.ForThisComputer()) : null;
-        var window = new MainWindow(host, icon, () => desktop.Shutdown(), clients, folders);
-        var tray = new TrayMenu(icon, window.Reopen, () => desktop.Shutdown());
+        var (window, tray) = CreateUi(icon, () => desktop.Shutdown(), clients);
         TrayIcon.SetIcons(this, [tray.Icon]);
         desktop.MainWindow = window;
 
         var timer = new DispatcherTimer { Interval = RefreshPause };
         timer.Tick += OnTick;
-        ShowNow(host.Read());
+        window.Show(WindowContent.From(host.Read(), TimeZoneInfo.Local));
         timer.Start();
 
         async void OnTick(object? sender, EventArgs e)
         {
             timer.Stop();
-            ShowNow(await Task.Run(host.Read));
+            await window.RefreshAsync();
             timer.Start();
         }
+    }
 
-        void ShowNow(BridgeSnapshot snapshot)
+    internal (MainWindow Window, TrayMenu Tray) CreateUi(AppIcon icon, Action shutdown, ClientSetup? clients = null)
+    {
+        bool quitInProgress = false;
+        var window = new MainWindow(host, icon, RequestQuit, clients, folders);
+        var tray = new TrayMenu(icon, window.Reopen, () => RequestQuit(window));
+        window.Rendered += tray.Show;
+        return (window, tray);
+
+        async void RequestQuit(MainWindow owner)
         {
-            var content = WindowContent.From(snapshot, TimeZoneInfo.Local);
-            window.Show(content);
-            tray.Show(content);
+            if (quitInProgress)
+                return;
+            quitInProgress = true;
+            try
+            {
+                var decision = host.RequestQuit(force: false);
+                if (decision == WaveLabQuit.Allowed)
+                {
+                    shutdown();
+                    return;
+                }
+
+                bool wasVisible = owner.IsVisible;
+                var previousState = owner.WindowState;
+                if (!wasVisible || previousState == WindowState.Minimized)
+                    owner.Reopen();
+                var dialog = new QuitDialog(decision == WaveLabQuit.OfferEmergencyExit) { Icon = owner.Icon };
+                var answer = await dialog.ShowDialog<QuitAnswer>(owner);
+                if (answer == QuitAnswer.EmergencyExit && host.RequestQuit(force: true) == WaveLabQuit.Allowed)
+                {
+                    shutdown();
+                    return;
+                }
+
+                if (answer == QuitAnswer.KeepRunning || !wasVisible)
+                    owner.Hide();
+                else
+                    owner.WindowState = previousState;
+            }
+            finally
+            {
+                quitInProgress = false;
+            }
         }
     }
 }

@@ -21,11 +21,68 @@ public sealed class MainWindowTests
         AssertShown(texts,
         [
             "Nicht mit WaveLab verbunden", "Keine", "Version 13", "0.1.0", "127.0.0.1:7730", "Keine Aufträge.",
-            "Kein Produkt von Steinberg.", "Beim Beenden bleibt WaveLab offen.",
+            "Kein Produkt von Steinberg.", "Das Schliessen des Fensters beendet die laufende Bridge nicht.",
         ]);
         Assert.DoesNotContain(AppTexts.Detached, texts);
         Assert.DoesNotContain(AppTexts.LastFailure, texts);
         Assert.DoesNotContain(AppTexts.OpenOrder, texts);
+    });
+
+    [Fact]
+    public Task UnqualifiedBuildDisablesOpeningWaveLab() => HeadlessApp.RunAsync(() =>
+    {
+        var window = Open(FakeBridgeHost.Create());
+        Assert.False(HeadlessApp.ButtonOf(window, "WaveLab öffnen").IsEnabled);
+        Assert.Contains("WaveLab ist in dieser Fassung noch nicht erreichbar.", HeadlessApp.TextsOf(window));
+    });
+
+    [Theory]
+    [InlineData(WaveLabOpening.CanOpen, true, null)]
+    [InlineData(WaveLabOpening.Starting, false, "WaveLab wird geöffnet …")]
+    [InlineData(WaveLabOpening.Connected, false, "WaveLab ist verbunden.")]
+    [InlineData(WaveLabOpening.ConnectedHidden, false, "WaveLab läuft, aber kein Hauptfenster ist sichtbar. Kein weiterer Start möglich.")]
+    [InlineData(WaveLabOpening.Closed, true, "WaveLab ist geschlossen")]
+    [InlineData(WaveLabOpening.RestartRequired, false, "WaveLab beendet – Bridge neu starten")]
+    [InlineData(WaveLabOpening.ReleaseUnconfirmed, false, "Freigabe unbestätigt")]
+    [InlineData(WaveLabOpening.Blocked, false, "WaveLab kann zurzeit nicht geöffnet werden.")]
+    [InlineData(WaveLabOpening.Unknown, false, "WaveLab-Zustand unklar – kein weiterer Start.")]
+    public Task ShowsTheOpeningState(WaveLabOpening opening, bool enabled, string? message) => HeadlessApp.RunAsync(() =>
+    {
+        var window = Open(FakeBridgeHost.Create() with { WaveLabOpening = opening });
+        Assert.Equal(enabled, HeadlessApp.ButtonOf(window, "WaveLab öffnen").IsEnabled);
+        var texts = HeadlessApp.TextsOf(window);
+        Assert.DoesNotContain("WaveLab ist in dieser Fassung noch nicht erreichbar.", texts);
+        if (message is not null)
+            Assert.Contains(message, texts);
+        if (opening == WaveLabOpening.ReleaseUnconfirmed)
+            Assert.Contains("Bitte die Bridge beenden und neu starten.", texts);
+    });
+
+    [Theory]
+    [InlineData(WaveLabOpening.CanOpen, WaveLabOpening.Closed, "WaveLab ist geschlossen", true)]
+    [InlineData(WaveLabOpening.Closed, WaveLabOpening.RestartRequired, "WaveLab beendet – Bridge neu starten", false)]
+    public Task OpeningUsesTheHostOnceAndRefreshesWithoutRetry(WaveLabOpening opening, WaveLabOpening result, string message, bool enabled) => HeadlessApp.RunAsync(async () =>
+    {
+        var pending = new TaskCompletionSource();
+        host.OpenRequest = pending.Task;
+        host.Snapshot = FakeBridgeHost.Create() with { WaveLabOpening = opening };
+        var window = Open(host.Snapshot);
+        var rendered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        HeadlessApp.Click(window, "WaveLab öffnen");
+        window.Show(Content(host.Snapshot)); // A stale poll must not re-enable the button.
+        Assert.False(HeadlessApp.ButtonOf(window, "WaveLab öffnen").IsEnabled);
+        HeadlessApp.Click(window, "WaveLab öffnen");
+        Assert.Equal(1, host.OpenRequests);
+
+        window.Rendered += _ => rendered.TrySetResult();
+        host.Snapshot = host.Snapshot with { WaveLabOpening = result };
+        pending.SetResult();
+        await rendered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        Assert.Contains(message, HeadlessApp.TextsOf(window));
+        Assert.Equal(enabled, HeadlessApp.ButtonOf(window, "WaveLab öffnen").IsEnabled);
+        Assert.Equal(1, host.OpenRequests);
     });
 
     [Fact]

@@ -24,18 +24,22 @@ public sealed class BridgeHost : IBridgeHost
     private readonly SessionRelease release;
     private readonly CancellationTokenSource stop = new();
     private readonly Task<ErrorCode?> serving;
+    private readonly Lock shutdown = new();
+    private readonly bool ownsWaveLabLifetime;
+    private Task? stopping;
 
     public BridgeHost(HostParts parts)
     {
         this.parts = parts;
         var refusal = parts.Ownership.Acquire();
+        ownsWaveLabLifetime = refusal is null && parts.WaveLab is not null;
         journal = new SessionJournal(parts.Ownership, parts.Folders, parts.Platform, parts.Clock, parts.Process);
         var state = journal.FindBlock() == ErrorCode.PredecessorUnresolved ? SessionState.ReconciliationRequired : SessionState.Disconnected;
-        queue = new OrderQueue(journal, parts.Capabilities, parts.Permission, parts.Clock, state, journal.Generation);
+        queue = new OrderQueue(journal, parts.Capabilities, parts.Permission, parts.Clock, state, journal.Generation, parts.WaveLab);
         dispatch = new MessageDispatch(queue, new BridgeDiagnostics(queue, journal, parts.Capabilities, parts.Permits, parts.ReadReadiness),
             new MeasurementService(parts.AudioFiles, parts.Measuring, parts.Clock), parts.Clock);
         release = new SessionRelease(journal, new CompletionCheck(journal, parts.Platform, parts.Activations), parts.Reconciliation);
-        serving = refusal is null ? ServeAsync() : Task.FromResult(refusal);
+        serving = ServeAsync(refusal);
     }
 
     private bool Listening => !serving.IsCompleted;
@@ -43,12 +47,16 @@ public sealed class BridgeHost : IBridgeHost
     public BridgeSnapshot Read()
     {
         // The queue knows whether the open entry of the journal is a running order or an unsettled one.
-        var status = queue.Read();
+        var status = queue.Read(out var opening, out var view);
         return new BridgeSnapshot(parts.Clock.GetUtcNow(), Listening, serving.IsCompletedSuccessfully ? serving.Result : null, status,
             status.Block == BlockScope.Session ? journal.FindBlock() : null, dispatch.Connections, parts.Folders.TargetVersion,
-            BridgeListener.Port, queue.ReadView(), status.State == SessionState.ReconciliationRequired ? journal.ReadOpen() : [],
-            ReadLastFailure(), OffersReading());
+            BridgeListener.Port, view, status.State == SessionState.ReconciliationRequired ? journal.ReadOpen() : [],
+            ReadLastFailure(), OffersReading()) { WaveLabOpening = opening };
     }
+
+    public Task OpenWaveLabAsync() => queue.OpenWaveLabAsync();
+
+    public WaveLabQuit RequestQuit(bool force) => queue.RequestQuit(force);
 
     private LastFailure? ReadLastFailure()
     {
@@ -82,30 +90,47 @@ public sealed class BridgeHost : IBridgeHost
         return new ReadSetup(outcome, surroundings.Finding);
     }
 
-    public async Task StopAsync()
+    public Task StopAsync()
+    {
+        lock (shutdown)
+            return stopping ??= StopCoreAsync();
+    }
+
+    private async Task StopCoreAsync()
     {
         await queue.CloseAsync().ConfigureAwait(false);
-        // After the end there is nothing left to cancel, and a repeated stop finds the source disposed.
+        Task releaseWaveLab = queue.ReleaseWaveLabAsync();
         if (Listening)
             await stop.CancelAsync().ConfigureAwait(false);
         await ((Task)serving).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        await releaseWaveLab.ConfigureAwait(false);
+        if (ownsWaveLabLifetime)
+            ReleaseOwnership();
         stop.Dispose();
+    }
+
+    private void ReleaseOwnership()
+    {
+        journal.Dispose();
+        parts.Ownership.Dispose();
     }
 
     private bool OffersReading() => parts.ReadingUnlocked && parts.OnWindows && journal.FindBlock() == ErrorCode.InstallationUnproven;
 
     /// <summary>Null after a stop. An exception means that the listener has failed.</summary>
-    private async Task<ErrorCode?> ServeAsync()
+    private async Task<ErrorCode?> ServeAsync(ErrorCode? refusal)
     {
         try
         {
-            return await parts.Listen(new LentOwnership(parts.Ownership), dispatch.HandleAsync, dispatch.Reports, parts.Clock, stop.Token)
+            return refusal ?? await parts.Listen(new LentOwnership(parts.Ownership), dispatch.HandleAsync, dispatch.Reports, parts.Clock, stop.Token)
                 .ConfigureAwait(false);
         }
         finally
         {
-            journal.Dispose();
-            parts.Ownership.Dispose();
+            await queue.CloseAsync().ConfigureAwait(false);
+            // A failed listener is not consent to release a live WaveLab reference.
+            if (!ownsWaveLabLifetime)
+                ReleaseOwnership();
         }
     }
 

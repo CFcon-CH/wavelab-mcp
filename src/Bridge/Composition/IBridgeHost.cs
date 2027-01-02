@@ -5,8 +5,14 @@ namespace WaveLab.Mcp.Bridge.Composition;
 /// <summary>What the window may do with the running bridge. No MCP tool leads here.</summary>
 public interface IBridgeHost
 {
-    /// <summary>Never calls the platform. It can wait briefly for a journal write, so not on the UI thread.</summary>
+    /// <summary>Reads retained process evidence, never calls COM. May wait briefly for journal admission.</summary>
     BridgeSnapshot Read();
+
+    /// <summary>Submits an explicit local start through the same queue as connect.</summary>
+    Task OpenWaveLabAsync();
+
+    /// <summary>Checks local quit policy and closes admission atomically if allowed.</summary>
+    WaveLabQuit RequestQuit(bool force);
 
     /// <summary>First the completion check, then the comparison. The order itself is never repeated.</summary>
     Task<BlockCheck> CheckBlockAsync();

@@ -11,7 +11,10 @@ namespace WaveLab.Mcp.Bridge.Composition;
 /// <param name="Open">Unsettled orders. The running order is not one of them.</param>
 public sealed record BridgeSnapshot(DateTimeOffset At, bool Listening, ErrorCode? StartError, SessionStatus Status, ErrorCode? BlockReason,
     int Connections, string TargetVersion, int Port, QueueView Queue, IReadOnlyList<JournalEntry> Open, LastFailure? LastFailure,
-    bool OffersReading);
+    bool OffersReading)
+{
+    public WaveLabOpening WaveLabOpening { get; init; }
+}
 
 /// <summary>The last refused or failed order of a connected client.</summary>
 public sealed record LastFailure(ErrorCode Code, DateTimeOffset At);

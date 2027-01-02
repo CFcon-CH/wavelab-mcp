@@ -9,8 +9,12 @@ internal static class ChildRoles
     private const string Server = "--s3-com-probe-server";
 
     // Use an entry point, not a module initializer: COM invokes the factory on RPC threads.
-    private static int Main(string[] args) => args is [Server, var id, var mode]
-        ? StartServerApartment(Guid.Parse(id), Enum.Parse<ProbeMode>(mode)) : 64;
+    private static int Main(string[] args) => args switch
+    {
+        [Server, var id, var mode] => StartServerApartment(Guid.Parse(id), Enum.Parse<ProbeMode>(mode)),
+        [Server, var id, var mode, "--visible"] => RunServer(Guid.Parse(id), Enum.Parse<ProbeMode>(mode), showWindow: true),
+        _ => 64,
+    };
 
     private static int StartServerApartment(Guid clsid, ProbeMode mode)
     {
@@ -24,10 +28,12 @@ internal static class ChildRoles
         return exitCode;
     }
 
-    public static Process StartServer(Guid clsid, ProbeMode mode, string? appHost = null)
+    public static Process StartServer(Guid clsid, ProbeMode mode, string? appHost = null, bool showWindow = false)
     {
         string dotnet = Path.GetFullPath("../../../dotnet.exe", RuntimeEnvironment.GetRuntimeDirectory());
         string[] role = [Server, clsid.ToString("D"), mode.ToString()];
+        if (showWindow)
+            role = [.. role, "--visible"];
         return Process.Start(new ProcessStartInfo(appHost ?? dotnet, appHost is null ? [typeof(ChildRoles).Assembly.Location, .. role] : role)
         {
             RedirectStandardOutput = true,
@@ -36,7 +42,7 @@ internal static class ChildRoles
         })!;
     }
 
-    private static int RunServer(Guid clsid, ProbeMode mode)
+    private static int RunServer(Guid clsid, ProbeMode mode, bool showWindow = false)
     {
         bool sta = mode == ProbeMode.CallbackSta;
         int init = ComProbe.Initialize(sta ? 2u : 0u);
@@ -45,6 +51,8 @@ internal static class ChildRoles
             return 1;
         try
         {
+            if (showWindow)
+                CreateVisibleWindow();
             int result = ComProbe.Register(clsid, mode, out uint cookie);
             Say(HResult("register", result));
             if (result < 0)
@@ -63,6 +71,19 @@ internal static class ChildRoles
             ComProbe.Uninitialize();
         }
     }
+
+    private static void CreateVisibleWindow()
+    {
+        nint user = NativeLibrary.Load("user32.dll", typeof(ChildRoles).Assembly, DllImportSearchPath.System32);
+        var create = Marshal.GetDelegateForFunctionPointer<CreateWindow>(NativeLibrary.GetExport(user, "CreateWindowExW"));
+        // A top-level STATIC owned by this COM child, not a console window owned by conhost.
+        if (create(0x08000080, "STATIC", "COM process proof fixture", 0x90000000, 0, 0, 32, 32, 0, 0, 0, 0) == 0)
+            throw new InvalidOperationException("Could not create the fixture window.");
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet = CharSet.Unicode)]
+    private delegate nint CreateWindow(uint extendedStyle, string windowClass, string title, uint style,
+        int x, int y, int width, int height, nint parent, nint menu, nint instance, nint parameter);
 
     private static void PumpUntilInputCloses()
     {

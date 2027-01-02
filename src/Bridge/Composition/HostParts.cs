@@ -21,11 +21,12 @@ public sealed record HostParts(IHostPlatform Platform, ISessionOwnership Ownersh
     public Listen Listen { get; init; } = BridgeListener.ServeAsync;
     public ICapabilityRegistry Capabilities { get; init; } = new CapabilityRegistry();
     public IDispatchPermission Permission { get; init; } = new NoPermission();
+    internal WaveLabLifetime? WaveLab { get; init; }
 
     /// <summary>Diagnostic view of the handoff policy, supplied with <see cref="Permission"/>. Null: none permitted.</summary>
     public Func<CapabilityName, bool>? Permits { get; init; }
 
-    /// <summary>Reads the last readiness observation without any platform call. Null: not available.</summary>
+    /// <summary>Reads readiness and retained process evidence without calling COM. Null: not available.</summary>
     public Func<ReadinessFinding?>? ReadReadiness { get; init; }
 
     public IReconciliation Reconciliation { get; init; } = new NoReconciliation();

@@ -16,12 +16,17 @@ internal sealed class OrderDispatch(IJournal journal, IDispatchPermission permis
         return journal.FindBlock() ?? item.Capability.Block ?? permission.Check(order) ?? journal.RecordIntent(intent);
     }
 
-    public async Task<DispatchResult> RunAsync(QueuedOrder item, JournalEntry intent, Action blockAdmission)
+    public async Task<DispatchResult> RunAsync(QueuedOrder item, JournalEntry intent, Action blockAdmission,
+        Func<bool>? mayEnter = null, Func<bool>? mayPublishSuccess = null)
     {
         OrderAnswer answer;
         try
         {
-            answer = await item.Capability.ExecuteAsync(item.Order).ConfigureAwait(false);
+            answer = mayEnter?.Invoke() == false
+                ? new OrderFailed(item.CorrelationId, ErrorCode.NotDispatched)
+                : await item.Capability.ExecuteAsync(item.Order).ConfigureAwait(false);
+            if (answer is OrderCompleted && mayPublishSuccess?.Invoke() == false)
+                answer = new OrderFailed(item.CorrelationId, ErrorCode.OutcomeUnknown);
         }
         catch (Exception)
         {

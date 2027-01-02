@@ -16,6 +16,7 @@ internal sealed class QueuedOrder(OrderRequest request, Order order, ICapability
     public long AcceptedStamp { get; } = acceptedStamp;
     public Guid CorrelationId { get; } = request.CorrelationId;
     public ITimer? Timer { get; set; }
+    public long WaveLabEpoch { get; set; }
     public DetachedOrderView? Outcome { get; set; }
     public Task<OrderAnswer?> Completion => completion.Task;
 
