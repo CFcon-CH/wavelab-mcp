@@ -1,5 +1,6 @@
 using WaveLab.Mcp.Contracts.Errors;
 using WaveLab.Mcp.Contracts.States;
+using WaveLab.Mcp.Session.Ownership;
 using WaveLab.Mcp.Session.Tests.Ownership;
 using WaveLab.Mcp.Session.Tests.Release;
 
@@ -26,6 +27,24 @@ public sealed class HardAbortTests : IAsyncLifetime
         using var child = new ChildProcess([role, temp.Root, temp.Version, step]);
         await child.WaitAsync();
         Assert.True(child.WasKilled, $"The step was not reached: {step}");
+    }
+
+    /// <summary>
+    /// Proves that an unreadable journal blocks and that an incomplete last line is its only damage. Returns the state before
+    /// that line. Only this test cuts it off, the product never does.
+    /// </summary>
+    private static async Task<ErrorCode?> ReadStateBeforeTornLineAsync(SessionFolders folders)
+    {
+        using (var next = new BridgeRun(folders))
+            await next.AssertNothingRunsAsync(ErrorCode.JournalUnreadable);
+
+        byte[] journal = await File.ReadAllBytesAsync(folders.JournalFile);
+        int complete = Array.LastIndexOf(journal, (byte)'\n') + 1;
+        Assert.InRange(complete, 1, journal.Length - 1);
+        await File.WriteAllBytesAsync(folders.JournalFile, journal[..complete]);
+
+        using var before = new BridgeRun(folders);
+        return before.Journal.FindBlock();
     }
 
     [Theory]
@@ -69,8 +88,7 @@ public sealed class HardAbortTests : IAsyncLifetime
     {
         await AbortAsync("order", ChildRoles.TornPrefix + "journal.jsonl");
 
-        using var next = new BridgeRun(temp.Folders);
-        await next.AssertNothingRunsAsync(ErrorCode.JournalUnreadable);
+        Assert.Null(await ReadStateBeforeTornLineAsync(temp.Folders));
     }
 
     [Theory]
@@ -105,9 +123,12 @@ public sealed class HardAbortTests : IAsyncLifetime
         Assert.Equal(ErrorCode.OutcomeUnknown, next.Journal.ReadLast()!.Error);
     }
 
-    /// <summary>Kills between and inside the system calls, where no hook reaches. Old or new state, never a third one.</summary>
+    /// <summary>
+    /// Kills between and inside the system calls, where no hook reaches. Old or new state. The only third one is an appended
+    /// line that was torn: Linux ends a write between two pages when the process is killed.
+    /// </summary>
     [Fact]
-    public async Task AtARandomMomentTheOldOrTheNewStateIsComplete()
+    public async Task AtARandomMomentOnlyTheLastLineCanBeIncomplete()
     {
         for (int round = 0; round < 12; round++)
         {
@@ -117,8 +138,12 @@ public sealed class HardAbortTests : IAsyncLifetime
             await Task.Delay(20 + (round * 7));
             await child.KillAsync();
 
-            using var next = new BridgeRun(folders.Folders);
-            Assert.Contains(next.Journal.FindBlock(), new ErrorCode?[] { null, ErrorCode.PredecessorUnresolved });
+            ErrorCode? block;
+            using (var next = new BridgeRun(folders.Folders))
+                block = next.Journal.FindBlock();
+            if (block == ErrorCode.JournalUnreadable)
+                block = await ReadStateBeforeTornLineAsync(folders.Folders);
+            Assert.Contains(block, new ErrorCode?[] { null, ErrorCode.PredecessorUnresolved });
         }
     }
 }
