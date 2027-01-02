@@ -341,6 +341,39 @@ public sealed class ConnectionToolsTests
         }
     }
 
+    [Fact]
+    public async Task ReadyWithUnreadableProofCanRecoverWithoutAnotherActivation()
+    {
+        using var fixture = new HostFixture();
+        await fixture.SetUpAsync();
+        var platform = new Platform(new(PlatformErrors.Success, true, default));
+        int attempts = 0;
+        var parts = ConnectionTools.Register(fixture.Parts() with { Capabilities = new CapabilityRegistry() },
+            null, platform, () => Interlocked.Increment(ref attempts) == 1 ? null : new Version(13, 0));
+        var host = new BridgeHost(parts);
+        var connection = Guid.NewGuid();
+        fixture.Reports.Began(connection);
+        try
+        {
+            Assert.Equal("connecting", State(await fixture.SendAsync(connection, Request(true))));
+            // Drive the virtual polling timer until the queue settles.
+            await HostFixture.UntilAsync(() =>
+            {
+                fixture.Clock.Advance(TimeSpan.FromMilliseconds(250));
+                return host.Read().Queue.Running is null;
+            });
+            Assert.Equal(SessionState.Ready, host.Read().Status.State);
+            Assert.Equal(1, platform.Activations);
+            Assert.Equal(2, platform.Checks);
+            Assert.Equal(2, attempts);
+        }
+        finally
+        {
+            fixture.Reports.Ended(connection);
+            await host.StopAsync();
+        }
+    }
+
     private static string? State(BridgeMessage message) => Assert.IsType<OrderCompleted>(message).Data.GetProperty("state").GetString();
 
     private static OrderRequest Request(bool allowed) =>
