@@ -14,6 +14,9 @@ namespace WaveLab.Mcp.Windows.Tests.ComTestObject;
 
 public sealed partial class DispatchProcessTests
 {
+    private static readonly string[] CaptureTrace = ["sample", "callback"];
+    private static readonly string[] ConfirmTrace = ["sample", "callback", "sample", "callback"];
+
     [Theory]
     [InlineData(1, PlatformErrors.CallRejected)]
     [InlineData(1, PlatformErrors.RetryLater)]
@@ -70,7 +73,7 @@ public sealed partial class DispatchProcessTests
             Assert.Null(session!.Reached);
             Assert.True(Assert.Single(opened).IsClosed);
             Assert.Equal(0, verifications);
-            Assert.Equal(busyAt == 2 ? new[] { "sample", "callback", "sample", "callback" } : ["sample", "callback"], trace);
+            Assert.Equal(busyAt == 2 ? ConfirmTrace : CaptureTrace, trace);
             clock.AdvancePoll();
             if (persistent)
             {
