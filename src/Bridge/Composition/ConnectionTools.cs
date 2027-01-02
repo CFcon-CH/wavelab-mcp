@@ -139,20 +139,9 @@ public static class ConnectionTools
                 return (null, failure == ErrorCode.AccessDenied ? failure : ErrorCode.OutcomeUnknown);
             if (!activation.Value)
                 return (null, ErrorCode.OutcomeUnknown);
-            while (true)
-            {
-                if (HasAmbiguousProcessCensus())
-                    return (null, ErrorCode.VerificationFailed);
-                if (binding is not null && !lifetime!.MayCheckReady(binding))
-                    return (null, ErrorCode.OutcomeUnknown);
-                deadline.ThrowIfCancellationRequested();
-                PlatformReply ready = await target.CheckReadyAsync().WaitAsync(deadline).ConfigureAwait(false);
-                if (ready.Error is not null)
-                    return (null, ErrorCode.OutcomeUnknown);
-                if (ready.Value)
-                    break;
-                await Task.Delay(ReadyInterval, clock, deadline).ConfigureAwait(false);
-            }
+            deadline.ThrowIfCancellationRequested();
+            if (await WaitForReadyAsync(target, binding, deadline).ConfigureAwait(false) is { } readinessError)
+                return (null, readinessError);
             deadline.ThrowIfCancellationRequested();
             if (HasAmbiguousProcessCensus())
                 return (null, ErrorCode.VerificationFailed);
@@ -164,6 +153,25 @@ public static class ConnectionTools
 
         // The name census detects ambiguity; only the host's proof can identify the COM target.
         private bool HasAmbiguousProcessCensus() => surroundings.Observe().WaveLabCount is not (<= 1);
+
+        private async Task<ErrorCode?> WaitForReadyAsync(IPlatformAccess target, WaveLabBinding? binding, CancellationToken deadline)
+        {
+            while (true)
+            {
+                bool ambiguous = HasAmbiguousProcessCensus();
+                if (ambiguous)
+                    return ErrorCode.VerificationFailed;
+                if (binding is { } current && !lifetime!.MayCheckReady(current))
+                    return ErrorCode.OutcomeUnknown;
+                deadline.ThrowIfCancellationRequested();
+                var reply = await target.CheckReadyAsync().WaitAsync(deadline).ConfigureAwait(false);
+                if (reply.Error is not null)
+                    return ErrorCode.OutcomeUnknown;
+                if (reply.Value)
+                    return null;
+                await Task.Delay(ReadyInterval, clock, deadline).ConfigureAwait(false);
+            }
+        }
 
         private void Publish(SessionState state, Version? version, ErrorCode? error, ErrorCode? refusal = null) =>
             Volatile.Write(ref observation, new Observation(new(state, clock.GetUtcNow(), version) { RefusalReason = refusal }, error));
