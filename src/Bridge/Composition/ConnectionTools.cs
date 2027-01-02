@@ -118,7 +118,7 @@ public static class ConnectionTools
             WaveLabBinding? binding = null;
             if (lifetime is not null)
             {
-                if (lifetime.Create() is not { } opening)
+                if (!lifetime.TryCreate(out var opening))
                     return (null, ErrorCode.NotDispatched);
                 binding = await opening.WaitAsync(deadline).ConfigureAwait(false);
                 deadline.ThrowIfCancellationRequested();

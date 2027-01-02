@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using WaveLab.Mcp.Contracts.Deadlines;
 using WaveLab.Mcp.Contracts.Ports;
 
@@ -40,13 +41,16 @@ internal sealed partial class WaveLabLifetime
         }
     }
 
-    public Task<WaveLabBinding>? Create()
+    public bool TryCreate([NotNullWhen(true)] out Task<WaveLabBinding>? opening)
     {
         lock (Gate)
         {
             // The order queue reserves a single start only after retirement completes.
             if (stopping)
-                return null;
+            {
+                opening = null;
+                return false;
+            }
             // Track even a slow factory so Stop can request release if the host appears after the deadline.
             creation = Task.Run(() =>
             {
@@ -62,7 +66,8 @@ internal sealed partial class WaveLabLifetime
                         creation = null;
                 }
             });
-            return creation;
+            opening = creation;
+            return true;
         }
     }
 
