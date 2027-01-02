@@ -42,6 +42,20 @@ public static class ConnectionTools
         private Observation observation = new(new(SessionState.Disconnected, clock.GetUtcNow(), null), profileBlock);
         private StartProofFinding? startProof;
 
+        // By itself this identifies the stage, not whether the platform call took effect.
+        private sealed class StartProgress
+        {
+            public StartProofFailure? Fallback { get; set; }
+            public long Since { get; set; }
+            public int Attempt { get; set; } = 1;
+
+            public void Observe(PlatformReply reply)
+            {
+                if (reply.Result != PlatformErrors.Success)
+                    Fallback = Fallback! with { HResult = reply.Result };
+            }
+        }
+
         public string Name => "connect";
         public EffectClass Effect => EffectClass.None;
         public ErrorCode? Block => Volatile.Read(ref observation).Error;
@@ -79,11 +93,12 @@ public static class ConnectionTools
                 return RefuseBeforeStart(order, reason);
             Version? version;
             ErrorCode? error;
+            var progress = new StartProgress();
             try
             {
                 using var deadline = new CancellationTokenSource(Limit, clock);
                 long started = clock.GetTimestamp();
-                (version, error) = await ReachAsync(deadline.Token).ConfigureAwait(false);
+                (version, error) = await ReachAsync(progress, deadline.Token).ConfigureAwait(false);
                 if (clock.GetElapsedTime(started) >= Limit)
                     (version, error) = (null, ErrorCode.OutcomeUnknown);
             }
@@ -96,6 +111,8 @@ public static class ConnectionTools
             {
                 if (failure is ErrorCode.NotDispatched or ErrorCode.ProcessListIncomplete or ErrorCode.WaveLabAlreadyRunning)
                     return RefuseBeforeStart(order, failure);
+                if (startProof is null)
+                    RecordFailure(progress.Fallback, progress.Attempt, progress.Since);
                 Publish(SessionState.ReconciliationRequired, null, failure);
                 return new OrderFailed(order.RequestId, failure);
             }
@@ -118,7 +135,7 @@ public static class ConnectionTools
             return new(order.RequestId, reason);
         }
 
-        private async Task<(Version?, ErrorCode?)> ReachAsync(CancellationToken deadline)
+        private async Task<(Version?, ErrorCode?)> ReachAsync(StartProgress progress, CancellationToken deadline)
         {
             WaveLabBinding? binding = null;
             if (lifetime is not null)
@@ -137,13 +154,18 @@ public static class ConnectionTools
                 }
             }
             IPlatformAccess target = (IPlatformAccess?)binding?.Host ?? platform!;
+            progress.Fallback = new(StartProofStep.Activation, StartProofStatus.Unavailable);
+            progress.Since = clock.GetTimestamp();
             PlatformReply activation = await target.ActivateAsync().WaitAsync(deadline).ConfigureAwait(false);
+            progress.Observe(activation);
             if (activation.Error is { } failure)
                 return (null, failure == ErrorCode.AccessDenied ? failure : ErrorCode.OutcomeUnknown);
             if (!activation.Value)
                 return (null, ErrorCode.OutcomeUnknown);
+            progress.Fallback = new(StartProofStep.Readiness, StartProofStatus.Unavailable);
+            progress.Since = clock.GetTimestamp();
             deadline.ThrowIfCancellationRequested();
-            return await WaitForProofAsync(target, binding, clock.GetTimestamp(), deadline).ConfigureAwait(false);
+            return await WaitForProofAsync(target, binding, progress, deadline).ConfigureAwait(false);
         }
 
         // The name census detects ambiguity; only the host's proof can identify the COM target.
@@ -156,16 +178,16 @@ public static class ConnectionTools
             return scan.WaveLabCount > 1 || scan.ForeignVersion ? new(StartProofStep.Census, StartProofStatus.Conflict) : null;
         }
 
-        private async Task<(Version?, ErrorCode?)> WaitForProofAsync(IPlatformAccess target, WaveLabBinding? binding, long activated,
+        private async Task<(Version?, ErrorCode?)> WaitForProofAsync(IPlatformAccess target, WaveLabBinding? binding, StartProgress progress,
             CancellationToken deadline)
         {
             int attempt = 0;
             while (true)
             {
-                attempt++;
+                progress.Attempt = ++attempt;
                 if (CheckCensus(deadline) is { } censusFailure)
                 {
-                    if (RecordFailure(censusFailure, attempt, activated) is { } censusError)
+                    if (RecordFailure(censusFailure, attempt, progress.Since) is { } censusError)
                         return (null, censusError);
                     await Task.Delay(ReadyInterval, clock, deadline).ConfigureAwait(false);
                     continue;
@@ -174,10 +196,11 @@ public static class ConnectionTools
                     return (null, ErrorCode.OutcomeUnknown);
                 deadline.ThrowIfCancellationRequested();
                 var reply = await target.CheckReadyAsync().WaitAsync(deadline).ConfigureAwait(false);
+                progress.Observe(reply);
                 deadline.ThrowIfCancellationRequested();
                 var failure = binding is null ? readProofFailure?.Invoke() : binding.ReadProofFailure();
                 if (reply.Error is not null)
-                    return (null, RecordFailure(failure, attempt, activated) ?? ErrorCode.OutcomeUnknown);
+                    return (null, RecordFailure(failure, attempt, progress.Since) ?? ErrorCode.OutcomeUnknown);
                 if (reply.Value && failure is not { Status: not StartProofStatus.Unavailable })
                 {
                     failure = CheckCensus(deadline) ?? failure;
@@ -189,7 +212,7 @@ public static class ConnectionTools
                         failure = result.Failure;
                     }
                 }
-                if (RecordFailure(failure, attempt, activated) is { } terminal)
+                if (RecordFailure(failure, attempt, progress.Since) is { } terminal)
                     return (null, terminal);
                 await Task.Delay(ReadyInterval, clock, deadline).ConfigureAwait(false);
             }
