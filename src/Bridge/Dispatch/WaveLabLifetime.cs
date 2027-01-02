@@ -125,8 +125,8 @@ internal sealed partial class WaveLabLifetime
 
     public WaveLabProcessState Refresh()
     {
-        // Without a proof only the process lists can show the end, and never while the start is still running.
-        if (!starting && binding is { HasProof: false, ActivationCommitted: true, Exited: false } unproven && absence!.Look())
+        // Without a proof only the process lists can show the end, and never while the start or its activation is still running.
+        if (!starting && binding is { HasProof: false, ActivationReturned: true, Exited: false } unproven && absence!.Look())
             unproven.MarkExited();
         var state = binding?.Read() ?? WaveLabProcessState.Unknown;
         observedProcess = state;

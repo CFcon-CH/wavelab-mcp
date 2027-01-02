@@ -109,6 +109,7 @@ internal sealed class LifetimeHost(bool pauseActivation = false, bool pauseTermi
     public int Verifies => Volatile.Read(ref verifies);
     public int Disposals => Volatile.Read(ref disposals);
     public Version Version { get; init; } = new(13, 0);
+    public PlatformReply ActivationReply { get; init; } = Success;
     public Action? BeforeActivationReturn { get; set; }
     public Func<VerifiedWaveLab?>? ReadProof { get; set; }
     public Func<PlatformReply>? ReadReady { get; init; }
@@ -118,7 +119,7 @@ internal sealed class LifetimeHost(bool pauseActivation = false, bool pauseTermi
     {
         Interlocked.Increment(ref activations);
         Entered.TrySetResult();
-        var reply = pauseActivation ? await activation.Task : Success;
+        var reply = pauseActivation ? await activation.Task : ActivationReply;
         BeforeActivationReturn?.Invoke();
         return reply;
     }

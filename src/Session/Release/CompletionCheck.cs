@@ -32,12 +32,12 @@ public sealed class CompletionCheck(SessionJournal journal, IHostPlatform platfo
     {
         // First the bridge: as long as it runs, it could start WaveLab after the lists.
         if (!platform.ProvesProcessAbsent(bridge.Id))
-            return ReleaseOutcome.BridgeNotEnded;
+            return ReleaseOutcome.BridgeEndNotProven;
         if (await countWaveLab() is not { } running)
             return ReleaseOutcome.ProcessesUnreadable;
         if (running != 0)
             return ReleaseOutcome.WaveLabRunning;
-        return waveLabs.All(waveLab => platform.ProvesProcessAbsent(waveLab.Id)) ? null : ReleaseOutcome.ProcessNumberInUse;
+        return waveLabs.All(waveLab => platform.ProvesProcessAbsent(waveLab.Id)) ? null : ReleaseOutcome.WaveLabEndNotProven;
     }
 
     /// <summary>Needs exactly one recorded WaveLab process and the end of all activations.</summary>

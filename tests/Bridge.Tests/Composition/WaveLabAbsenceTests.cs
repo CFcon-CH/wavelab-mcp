@@ -1,5 +1,8 @@
 using WaveLab.Mcp.Bridge.Composition;
+using WaveLab.Mcp.Bridge.Dispatch;
+using WaveLab.Mcp.Contracts.Deadlines;
 using WaveLab.Mcp.Contracts.Errors;
+using WaveLab.Mcp.Contracts.Ports;
 using WaveLab.Mcp.Contracts.States;
 using WaveLab.Mcp.TestDoubles.Fakes;
 
@@ -67,6 +70,59 @@ public sealed class WaveLabAbsenceTests
         Assert.Equal(WaveLabOpening.RestartRequired, test.Bridge.Read().WaveLabOpening);
     }
 
+    /// <summary>The deadline ends the order, not the call. WaveLab can still appear until the call itself has returned.</summary>
+    [Fact]
+    public async Task EmptyListsDoNotCountWhileTheActivationOutlivesItsDeadline()
+    {
+        var instance = new LifetimeHost(pauseActivation: true);
+        await using var test = await LifetimeFixture.StartAsync([instance], readProcesses: processes.Read);
+        Task open = test.Bridge.OpenWaveLabAsync();
+        await instance.Entered.Task.WaitAsync(HostFixture.Limit);
+        test.Host.Clock.Advance(DeadlineTable.Get(DeadlineKind.TotalStart).Limit);
+        await open.WaitAsync(HostFixture.Limit);
+        for (int i = 0; i < 3; i++)
+        {
+            Assert.Equal(WaveLabOpening.Unknown, test.Bridge.Read().WaveLabOpening);
+            Assert.Equal(WaveLabQuit.OfferEmergencyExit, test.Bridge.RequestQuit(false));
+            test.Host.Clock.Advance(WaveLabAbsence.Gap);
+        }
+        Assert.Equal(0, instance.Disposals);
+
+        instance.ReleaseActivation();
+        await HostFixture.UntilAsync(() =>
+        {
+            test.Host.Clock.Advance(WaveLabAbsence.Gap);
+            return test.Bridge.Read().WaveLabOpening == WaveLabOpening.RestartRequired;
+        });
+        Assert.Equal(WaveLabQuit.Allowed, test.Bridge.RequestQuit(false));
+    }
+
+    /// <summary>A host that stops waiting for its call answers with the default evidence, a returned call names its stage.</summary>
+    [Theory]
+    [InlineData(CallStage.Invocation, WaveLabOpening.Unknown, WaveLabQuit.OfferEmergencyExit)]
+    [InlineData(CallStage.Activation, WaveLabOpening.RestartRequired, WaveLabQuit.Allowed)]
+    public async Task AfterAnErrorTheListsCountOnlyIfTheActivationReturned(CallStage stage, WaveLabOpening opening, WaveLabQuit quit)
+    {
+        var instance = new LifetimeHost
+        {
+            ActivationReply = new(unchecked((int)0x80004005), false, default(PlatformCallEvidence) with { Stage = stage }),
+        };
+        await using var test = await LifetimeFixture.StartAsync([instance], readProcesses: processes.Read);
+        await test.Bridge.OpenWaveLabAsync();
+        Assert.Equal(WaveLabOpening.Unknown, test.Bridge.Read().WaveLabOpening);
+        test.Host.Clock.Advance(WaveLabAbsence.Gap);
+        Assert.Equal(opening, test.Bridge.Read().WaveLabOpening);
+        Assert.Equal(quit, test.Bridge.RequestQuit(false));
+    }
+
+    [Fact]
+    public void TheBindingPassesOrdersOnToItsHost()
+    {
+        var binding = new WaveLabBinding(new LifetimeHost(), () => null, () => null);
+        var order = new Order(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 1, "connect", EffectClass.None, default);
+        Assert.Throws<NotSupportedException>(() => { _ = binding.Host.ExecuteAsync(order); });
+    }
+
     [Fact]
     public async Task TheSnapshotCarriesThePublishedFinding()
     {
@@ -103,8 +159,8 @@ public sealed class WaveLabAbsenceTests
     }
 
     [Theory]
-    [InlineData(4710, BlockCheck.BridgeNotEnded)]
-    [InlineData(4712, BlockCheck.ProcessNumberInUse)]
+    [InlineData(4710, BlockCheck.BridgeEndNotProven)]
+    [InlineData(4712, BlockCheck.WaveLabEndNotProven)]
     public async Task ANumberInUseIsNoEnd(int number, BlockCheck expected)
     {
         using var fixture = await LeaveOpenOrderAsync();

@@ -65,7 +65,7 @@ public sealed class NoEffectReleaseTests : IAsyncLifetime
         LeaveFailedStart(processes: 0);
         using var bridge = new BridgeRun(temp.Folders);
 
-        Assert.Equal(ReleaseOutcome.BridgeNotEnded, await bridge.Release.ProveExecutionEndedAsync());
+        Assert.Equal(ReleaseOutcome.BridgeEndNotProven, await bridge.Release.ProveExecutionEndedAsync());
         Assert.Equal(0, bridge.Counts);
         await bridge.AssertNothingRunsAsync(ErrorCode.PredecessorUnresolved);
     }
@@ -79,7 +79,7 @@ public sealed class NoEffectReleaseTests : IAsyncLifetime
         LeaveFailedStart(processes);
         using var bridge = processes == 1 ? Restart() : Restart(7);
 
-        Assert.Equal(ReleaseOutcome.ProcessNumberInUse, await bridge.Release.ProveExecutionEndedAsync());
+        Assert.Equal(ReleaseOutcome.WaveLabEndNotProven, await bridge.Release.ProveExecutionEndedAsync());
         await bridge.AssertNothingRunsAsync(ErrorCode.PredecessorUnresolved);
     }
 

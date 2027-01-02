@@ -154,9 +154,9 @@ public sealed class BridgeHost : IBridgeHost
     private static BlockCheck DescribeObstacle(ReleaseOutcome ended) => ended switch
     {
         ReleaseOutcome.NotProven => BlockCheck.EndNotProven,
-        ReleaseOutcome.BridgeNotEnded => BlockCheck.BridgeNotEnded,
+        ReleaseOutcome.BridgeEndNotProven => BlockCheck.BridgeEndNotProven,
         ReleaseOutcome.WaveLabRunning => BlockCheck.WaveLabRunning,
-        ReleaseOutcome.ProcessNumberInUse => BlockCheck.ProcessNumberInUse,
+        ReleaseOutcome.WaveLabEndNotProven => BlockCheck.WaveLabEndNotProven,
         ReleaseOutcome.ProcessesUnreadable => BlockCheck.ProcessesUnreadable,
         _ => BlockCheck.NotPossible,
     };
