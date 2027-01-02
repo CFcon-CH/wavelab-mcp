@@ -6,8 +6,8 @@ using WaveLab.Mcp.Contracts.Ports;
 namespace WaveLab.Mcp.Bridge.Diagnostics;
 
 /// <summary>
-/// Answers both diagnostic requests from what the bridge already knows. It has no access to the platform, uses no queue
-/// and reads no order data.
+/// Answers both diagnostic requests without submitting orders or calling COM. The status source also checks retained
+/// process evidence before reporting readiness.
 /// </summary>
 /// <param name="permits">
 /// Capabilities whose orders the permission check at handoff lets pass. Null: none. The slice that brings a permission sets both.

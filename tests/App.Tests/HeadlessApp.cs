@@ -19,6 +19,12 @@ internal static class HeadlessApp
 
     public static Task RunAsync(Action test) => Session.Value.Dispatch(test, CancellationToken.None);
 
+    public static Task RunAsync(Func<Task> test) => Session.Value.Dispatch<int>(async () =>
+    {
+        await test();
+        return 0;
+    }, CancellationToken.None);
+
     public static Button ButtonOf(Window window, string text) =>
         window.GetLogicalDescendants().OfType<Button>().Single(button => Equals(button.Content, text));
 

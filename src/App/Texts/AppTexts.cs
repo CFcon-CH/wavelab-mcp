@@ -10,7 +10,14 @@ internal static class AppTexts
     public const string AppName = "WaveLab MCP Bridge";
     public const string Quit = "Bridge beenden";
     public const string OpenWindow = "Fenster öffnen";
-    public const string QuitHint = "Beim Beenden bleibt WaveLab offen.";
+    public const string QuitHint = "Das Schliessen des Fensters beendet die laufende Bridge nicht.";
+    public const string QuitExplanation = "WaveLab ist über die Bridge geöffnet. Damit es sich nicht schliesst, läuft die Bridge im Hintergrund weiter. " +
+        "Schliesse zuerst WaveLab, wenn du die Bridge beenden willst.";
+    public const string QuitWarning = "Wenn du die Bridge trotzdem beendest, kann sich WaveLab schliessen.";
+    public const string KeepRunning = "Im Hintergrund weiterlaufen";
+    public const string Back = "Zurück";
+    public const string EmergencyExit = "Trotzdem beenden";
+    public const string OpenWaveLab = "WaveLab öffnen";
     public const string NoSteinbergProduct = "Kein Produkt von Steinberg.";
     public const string CheckBlock = "Sperre prüfen";
     public const string SetUpReading = "Lesen einrichten";

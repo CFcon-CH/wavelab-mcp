@@ -7,45 +7,68 @@ namespace WaveLab.Mcp.Windows.ComHost;
 internal sealed record ProcessStamp(int Id, DateTime Started, string Path);
 
 [SupportedOSPlatform("windows")]
-internal sealed class ProcessEvidence(string expectedPath, Func<string, ProcessStamp?> sample, Func<nint, int?> proxyPid)
+internal sealed class ProcessEvidence(string expectedPath, Func<string, ProcessStamp?> sample, Func<nint, int?> proxyPid,
+    int directPidLimit = ushort.MaxValue)
 {
-    public ProcessStamp? Capture(nint proxy, Func<nint, int, bool> proveCallback)
+    public WindowsWaveLabProcess? Capture(nint proxy, Func<nint, int, bool> proveCallback)
     {
+        WindowsWaveLabProcess? held = null;
         try
         {
-            var process = sample(expectedPath);
-            if (process is null || process.Id <= 0)
+            var stamp = SampleExpected();
+            if (stamp is null)
                 return null;
-            if (!string.Equals(process.Path, expectedPath, StringComparison.OrdinalIgnoreCase))
+
+            // Pin before the first COM proof. Reopening by the proven PID afterwards cannot identify the same object.
+            held = new(ProcessNative.OpenForObservation(stamp.Id), stamp.Id);
+            if (!held.Matches(stamp) || !ProvePeer(proxy, stamp.Id, proveCallback))
                 return null;
-            int? pid = proxyPid(proxy);
-            if (process.Id <= ushort.MaxValue)
-                return pid == process.Id ? process : null;
-            return pid == ushort.MaxValue && proveCallback(proxy, process.Id) ? process : null;
+
+            var proven = held;
+            held = null;
+            return proven;
         }
         catch (Exception)
         {
             // Failure to obtain evidence is not a failure of activation or invocation.
             return null;
         }
+        finally
+        {
+            held?.Dispose();
+        }
     }
 
-    public ProcessImage? Confirm(nint proxy, ProcessStamp? before, Func<nint, int, bool> proveCallback)
+    public ProcessImage? Confirm(nint proxy, WindowsWaveLabProcess before, Func<nint, int, bool> proveCallback)
     {
-        if (before is null)
-            return null;
-        var after = Capture(proxy, proveCallback);
-        if (after is null || after.Id != before.Id || after.Started != before.Started)
-            return null;
         try
         {
-            return ReadVersion(after.Path) is { } version ? new(after.Path, version) : null;
+            var after = SampleExpected();
+            if (after is null || !before.Matches(after) || !ProvePeer(proxy, after.Id, proveCallback))
+                return null;
+            if (ReadVersion(after.Path) is not { } version || !before.IsRunning)
+                return null;
+            return new(after.Path, version) { Process = before };
         }
         catch (Exception)
         {
-            // Version lookup is also evidence collection, never a COM call failure.
+            // Confirmation is evidence collection, never a COM call failure.
             return null;
         }
+    }
+
+    private ProcessStamp? SampleExpected()
+    {
+        var stamp = sample(expectedPath);
+        return stamp is { Id: > 0 } && string.Equals(stamp.Path, expectedPath, StringComparison.OrdinalIgnoreCase) ? stamp : null;
+    }
+
+    private bool ProvePeer(nint proxy, int processId, Func<nint, int, bool> proveCallback)
+    {
+        int? hint = proxyPid(proxy);
+        if (processId <= directPidLimit)
+            return hint == processId;
+        return hint == ushort.MaxValue && proveCallback(proxy, processId);
     }
 
     internal static ProcessStamp? Sample(string expectedPath)
