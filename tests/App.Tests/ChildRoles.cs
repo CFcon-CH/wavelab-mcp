@@ -47,7 +47,8 @@ internal static class ChildRoles
         [
             () => Report("start"),
             () => Console.WriteLine($"measuring {window.GetLogicalDescendants().OfType<FolderSection>().Count()}"),
-            () => Console.WriteLine($"reading {HeadlessApp.ButtonOf(window, AppTexts.SetUpReading).IsVisible}"),
+            () => Console.WriteLine($"reading {window.GetLogicalDescendants().OfType<Button>().Count(
+                button => Equals(button.Content, AppTexts.SetUpReading) && button.IsVisible)}"),
             window.Close,
             () => Report("closed"),
             () => TrayActions.Click(tray, AppTexts.OpenWindow),

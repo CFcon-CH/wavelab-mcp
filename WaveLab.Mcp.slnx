@@ -13,6 +13,7 @@
   <Project Path="tests/Carrier.Tests/Carrier.Tests.csproj" />
   <Project Path="tests/Contracts.Tests/Contracts.Tests.csproj" />
   <Project Path="tests/Gate.Tests/Gate.Tests.csproj" />
+  <Project Path="tests/S3Probe/S3Probe.csproj" />
   <Project Path="tests/Session.Tests/Session.Tests.csproj" />
   <Project Path="tests/TestDoubles/TestDoubles.csproj" />
   <Project Path="tests/Transport.Tests/Transport.Tests.csproj" />

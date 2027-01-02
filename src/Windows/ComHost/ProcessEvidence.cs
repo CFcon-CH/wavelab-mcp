@@ -121,7 +121,7 @@ internal sealed class ProcessEvidence(string expectedPath, Func<string, ProcessS
                 return null;
 
             var candidate = candidates[0];
-            return new(candidate.Id, candidate.StartTime.ToUniversalTime(), candidate.Modules[0].FileName);
+            return new(candidate.Id, candidate.StartTime.ToUniversalTime(), candidate.MainModule!.FileName);
         }
         finally
         {

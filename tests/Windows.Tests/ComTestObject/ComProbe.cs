@@ -7,6 +7,11 @@ namespace WaveLab.Mcp.Windows.Tests.ComTestObject;
 
 internal static class ComProbe
 {
+    private static readonly TaskCompletionSource GatedActivation = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    internal static void WaitForGate() => GatedActivation.Task.Wait(TimeSpan.FromSeconds(15));
+    internal static void OpenGate() => GatedActivation.TrySetResult();
+
     public const string DispatchId = "00020400-0000-0000-C000-000000000046";
     public const string FactoryId = "00000001-0000-0000-C000-000000000046";
     private const uint LocalServer = 4;
@@ -97,6 +102,11 @@ public sealed class ProbeFactory : IProbeFactory
         Console.Out.Flush();
         if (mode == ProbeMode.Blocked)
             Thread.Sleep(Timeout.Infinite); // Only the disposable test process may be ended.
+        if (mode == ProbeMode.Gated)
+        {
+            ComProbe.WaitForGate();
+            return ProbeSession.Unclassified;
+        }
         if (mode == ProbeMode.Denied)
             return PlatformErrors.AccessDenied;
         if (mode == ProbeMode.Unknown)
@@ -139,6 +149,9 @@ public interface IProbeDispatch
     [DispId(2)]
     [return: MarshalAs(UnmanagedType.VariantBool)]
     bool IsReady();
+
+    [DispId(3)]
+    void Quit();
 }
 
 [ComVisible(true)]
@@ -147,6 +160,7 @@ public interface IProbeDispatch
 public sealed class ProbeDispatch : IProbeDispatch
 {
     private readonly ProbeMode mode;
+    private int readinessCalls;
 
     internal ProbeDispatch(ProbeMode mode) => this.mode = mode;
 
@@ -162,7 +176,13 @@ public sealed class ProbeDispatch : IProbeDispatch
         Console.Out.Flush();
         if (mode == ProbeMode.InvokeDenied)
             throw new COMException("Disposable fixture denied the invocation.", PlatformErrors.AccessDenied);
-        return mode != ProbeMode.NotReady;
+        return mode != ProbeMode.NotReady && (mode != ProbeMode.DelayedReady || Interlocked.Increment(ref readinessCalls) > 1);
+    }
+
+    public void Quit()
+    {
+        Console.WriteLine("quit-called");
+        Console.Out.Flush();
     }
 }
 
@@ -189,8 +209,10 @@ public enum ProbeMode
     Unknown,
     Blocked,
     NotReady,
+    DelayedReady,
     IntegerReady,
     InvokeDenied,
+    Gated,
     CallbackMeasurement,
     CallbackSta,
     CallbackMissingPoint,

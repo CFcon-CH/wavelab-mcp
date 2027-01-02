@@ -40,6 +40,13 @@ public sealed class CallbackDispatch : IProbeDispatch, ICallbackContainer
         Console.Out.Flush();
         return mode != ProbeMode.CallbackReadyOnSecondCheck || Interlocked.Increment(ref readinessChecks) > 1;
     }
+
+    public void Quit()
+    {
+        Console.WriteLine("quit-called");
+        Console.Out.Flush();
+    }
+
     public int EnumConnectionPoints(out nint points) => CallbackPoint.NotImplemented(out points);
 
     public int FindConnectionPoint(in Guid iid, out nint point)

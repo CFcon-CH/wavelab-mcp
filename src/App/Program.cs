@@ -6,6 +6,8 @@ using WaveLab.Mcp.App.Clients;
 using WaveLab.Mcp.App.Loudness;
 using WaveLab.Mcp.Bridge.Composition;
 using WaveLab.Mcp.Contracts.BuildInfo;
+using WaveLab.Mcp.Contracts.Messages;
+using WaveLab.Mcp.Contracts.Ports;
 using WaveLab.Mcp.Windows.LoudnessAccess;
 using WaveLab.Mcp.Windows.Profile;
 
@@ -29,7 +31,8 @@ internal static class Program
         if (OperatingSystem.IsWindows())
         {
             folders = new FolderChoice(FolderChoice.FileForThisUser, LoudnessFileAccess.Choose);
-            parts = ForWindows(parts, folders);
+            var connection = WaveLabConnection.ForThisComputer(parts.Clock);
+            parts = ForWindows(parts, folders, connection.Profile, connection.Factory);
         }
         return Run(new BridgeHost(parts), AppBuilderDesktopExtensions.UsePlatformDetect, args, folders);
     }
@@ -39,19 +42,18 @@ internal static class Program
     /// unnoticed. This was decided for Windows only. The permission alone reaches nothing, see <see cref="WithConnection"/>.
     /// </summary>
     [SupportedOSPlatform("windows")]
-    internal static HostParts ForWindows(HostParts parts, FolderChoice folders) =>
-        WithConnection(WithMeasuring(parts, folders)) with { ReadingUnlocked = true };
+    internal static HostParts ForWindows(HostParts parts, FolderChoice folders, ConnectionProfile profile,
+        Func<(IWaveLabHost Host, Func<VerifiedWaveLab?> Verify, Func<StartProofFailure?> ReadFailure)>? factory) =>
+        WithConnection(WithMeasuring(parts, folders), profile, factory) with { ReadingUnlocked = true };
 
     /// <summary>File access and switch follow the same choice.</summary>
     [SupportedOSPlatform("windows")]
     internal static HostParts WithMeasuring(HostParts parts, FolderChoice folders) =>
         parts with { AudioFiles = new LoudnessFileAccess(folders), Measuring = folders };
 
-    internal static HostParts WithConnection(HostParts parts)
-    {
-        var profile = ConnectionProfile.Unqualified;
-        return ConnectionTools.RegisterLifecycle(parts, profile.Block, factory: null);
-    }
+    internal static HostParts WithConnection(HostParts parts, ConnectionProfile profile,
+        Func<(IWaveLabHost Host, Func<VerifiedWaveLab?> Verify, Func<StartProofFailure?> ReadFailure)>? factory) =>
+        ConnectionTools.RegisterLifecycle(parts, profile.Block, factory);
 
     /// <summary>The bridge runs exactly as long as the user interface, whatever ends it.</summary>
     /// <param name="folders">Null: this computer cannot measure, and the window does not mention it.</param>

@@ -37,6 +37,9 @@ internal sealed class DispatchComSession : IComSession
         evidence.ProvePeer(reference, process.Id, proveCallback);
 
 
+    // The standalone S3 test tool invokes its test-only command on this exact STA reference.
+    internal nint Proxy => proxy;
+
     public static DispatchComSession Open(RegisteredContract contract) =>
         Open(contract, ProcessEvidence.Sample, DispatchNative.ProxyPid, DispatchNative.CheckCallbackPid);
 

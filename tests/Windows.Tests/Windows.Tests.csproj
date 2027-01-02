@@ -7,6 +7,8 @@
     <UseAppHost>true</UseAppHost>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Exercise the exact tool logic in the native COM fixture, without adding a runtime project reference. -->
+    <Compile Include="../S3Probe/ClassProbe.cs;../S3Probe/LaunchParent.cs;../S3Probe/NativeQuit.cs;../S3Probe/ProbeDeadline.cs;../S3Probe/ProbeRun.cs;../S3Probe/ProcessLease.cs" LinkBase="S3Probe" />
     <ProjectReference Include="../../src/Adapter/Adapter.csproj" />
     <ProjectReference Include="../../src/Bridge/Bridge.csproj" />
     <ProjectReference Include="../../src/Windows/Windows.csproj" />

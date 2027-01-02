@@ -15,7 +15,7 @@ using WaveLab.Mcp.Windows.Tests.ComHost;
 
 namespace WaveLab.Mcp.Windows.Tests.ComTestObject;
 
-public sealed class ConnectionTests
+public sealed partial class ConnectionTests
 {
     private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan StartLimit = DeadlineTable.Get(DeadlineKind.TotalStart).Limit;

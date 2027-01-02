@@ -79,6 +79,8 @@ internal static class ChildRoles
                 PumpUntilInputCloses();
             else
                 Console.In.ReadLine();
+            if (mode == ProbeMode.Gated)
+                ComProbe.OpenGate();
             return ComProbe.Revoke(cookie) < 0 ? 1 : 0;
         }
         finally

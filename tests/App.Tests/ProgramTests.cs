@@ -7,6 +7,7 @@ using WaveLab.Mcp.Contracts.BuildInfo;
 using WaveLab.Mcp.Contracts.Messages;
 using WaveLab.Mcp.Contracts.Ports;
 using WaveLab.Mcp.Contracts.States;
+using WaveLab.Mcp.Windows.Profile;
 using Xunit.Abstractions;
 using ErrorCode = WaveLab.Mcp.Contracts.Errors.ErrorCode;
 
@@ -20,7 +21,8 @@ public sealed class ProgramTests(ITestOutputHelper report)
     [Fact]
     public void ProductConnectionCompositionRegistersAnUnqualifiedBindingWithoutUnlockingReading()
     {
-        var parts = Program.WithConnection(new HostParts(null!, null!, null!, new ProcessIdentity(1, DateTimeOffset.UnixEpoch)));
+        var parts = Program.WithConnection(new HostParts(null!, null!, null!, new ProcessIdentity(1, DateTimeOffset.UnixEpoch)),
+            ConnectionProfile.Unqualified, null);
         Assert.False(parts.ReadingUnlocked);
         ReadingPermissionTests.AssertOutOfReach(parts);
         Assert.False(parts.Permits!(CapabilityName.Connect));
@@ -34,7 +36,7 @@ public sealed class ProgramTests(ITestOutputHelper report)
     public async Task ClosingHidesTheWindowAndOnlyQuitEndsTheProgramAndTheBridge()
     {
         string[] observed = await RunAsync(ChildRoles.Headless, () => Task.CompletedTask);
-        Assert.Equal(["start visible", "measuring 0", "reading False", .. Steps, "ended 1"], observed);
+        Assert.Equal(["start visible", "measuring 0", "reading 0", .. Steps, "ended 1"], observed);
     }
 
     /// <summary>Program, bridge, port, proof of identity and adapter are the real ones. Nothing is set up on the runner.</summary>
@@ -48,8 +50,8 @@ public sealed class ProgramTests(ITestOutputHelper report)
         }
         string[] observed = await RunAsync(ChildRoles.Real, AskThroughTheAdapterAsync);
         // Offered only, nobody clicks it here.
-        string[] offers = OperatingSystem.IsWindows() ? ["measuring 1", "reading True"] : ["measuring 0", "reading False"];
-        Assert.Equal(["start visible", .. offers, .. Steps, "ended 0"], observed);
+        string[] options = OperatingSystem.IsWindows() ? ["measuring 1", "reading 1"] : ["measuring 0", "reading 0"];
+        Assert.Equal(["start visible", .. options, .. Steps, "ended 0"], observed);
     }
 
     private async Task AskThroughTheAdapterAsync()

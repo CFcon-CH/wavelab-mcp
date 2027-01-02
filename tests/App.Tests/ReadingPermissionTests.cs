@@ -9,6 +9,7 @@ using WaveLab.Mcp.Contracts.States;
 using WaveLab.Mcp.Session.Ownership;
 using WaveLab.Mcp.Session.Setup;
 using WaveLab.Mcp.Transport.Listener;
+using WaveLab.Mcp.Windows.Profile;
 
 namespace WaveLab.Mcp.App.Tests;
 
@@ -92,7 +93,8 @@ public sealed class ReadingPermissionTests : IDisposable, IReadConfirmation
             Listen = ListenAsync,
             ReadProcesses = () => new Dictionary<int, string> { [Environment.ProcessId] = "test" },
         };
-        return Program.ForWindows(parts, new FolderChoice(Path.Combine(root, "folder.txt"), _ => (null, null)));
+        return Program.ForWindows(parts, new FolderChoice(Path.Combine(root, "folder.txt"), _ => (null, null)),
+            ConnectionProfile.Unqualified, null);
     }
 
     private string[] ReadFiles() => [.. Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal)
