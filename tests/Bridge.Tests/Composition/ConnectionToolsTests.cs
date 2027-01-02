@@ -232,18 +232,25 @@ public sealed class ConnectionToolsTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task NoReadinessOrAReadyReplyAtTheDeadlineCannotCloseTheIntent(bool lateReady)
+    public async Task NoReadinessOrAProofAtTheDeadlineCannotCloseTheIntent(bool lateProof)
     {
         using var fixture = new HostFixture();
         await fixture.SetUpAsync();
+        int proofChecks = 0;
         var platform = new Platform(new(PlatformErrors.Success, true, default), () =>
         {
-            if (lateReady)
+            if (!lateProof)
                 fixture.Clock.Advance(DeadlineTable.Get(DeadlineKind.TotalStart).Limit);
-            return new PlatformReply(PlatformErrors.Success, lateReady, default);
+            return new PlatformReply(PlatformErrors.Success, lateProof, default);
         });
+        Version Verify()
+        {
+            proofChecks++;
+            fixture.Clock.Advance(DeadlineTable.Get(DeadlineKind.TotalStart).Limit);
+            return new Version(1, 2);
+        }
         var parts = ConnectionTools.Register(fixture.Parts() with { Capabilities = new CapabilityRegistry() }, null,
-            platform, () => new Version(1, 2));
+            platform, Verify);
         var host = new BridgeHost(parts);
         var connection = Guid.NewGuid();
         fixture.Reports.Began(connection);
@@ -254,6 +261,7 @@ public sealed class ConnectionToolsTests
             await HostFixture.UntilAsync(() => host.Read() is { Status.State: SessionState.ReconciliationRequired, Queue.Running: null });
             Assert.Equal(ErrorCode.OutcomeUnknown, Assert.Single(host.Read().Open).Error);
             Assert.Equal(1, platform.Checks);
+            Assert.Equal(lateProof ? 1 : 0, proofChecks);
             Assert.Null(parts.ReadReadiness!()!.WaveLabVersion);
         }
         finally

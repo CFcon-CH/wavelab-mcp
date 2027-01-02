@@ -12,6 +12,7 @@ public sealed class StaComHostTests
 {
     private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan RetentionObservation = TimeSpan.FromMilliseconds(250);
 
     [Fact]
     public async Task OpensCallsAndReleasesOnOneDedicatedSta()
@@ -134,9 +135,11 @@ public sealed class StaComHostTests
         finally
         {
             release.Set();
-            await host.Completion.WaitAsync(Watchdog);
         }
 
+        await AssertRetainedAsync(host, session);
+        host.Dispose();
+        await host.Completion.WaitAsync(Watchdog);
         Assert.False((await host.CheckReadyAsync().WaitAsync(Watchdog)).Value);
         Assert.Equal(0, session.CallThread);
         Assert.NotEqual(0, session.ReleaseThread);
@@ -167,6 +170,7 @@ public sealed class StaComHostTests
         }, clock, Limit);
 
         Assert.Equal(ErrorCode.OutcomeUnknown, (await host.ActivateAsync().WaitAsync(Watchdog)).Error);
+        host.Dispose();
         await host.Completion.WaitAsync(Watchdog);
         Assert.Equal(0, opens);
     }
@@ -183,6 +187,8 @@ public sealed class StaComHostTests
         }, clock, Limit);
 
         Assert.Equal(ErrorCode.OutcomeUnknown, (await host.ActivateAsync().WaitAsync(Watchdog)).Error);
+        await AssertRetainedAsync(host, session);
+        host.Dispose();
         await host.Completion.WaitAsync(Watchdog);
         Assert.NotEqual(0, session.ReleaseThread);
         Assert.False((await host.CheckReadyAsync().WaitAsync(Watchdog)).Value);
@@ -193,7 +199,80 @@ public sealed class StaComHostTests
     {
         using var host = new StaComHost(() => throw new InvalidOperationException("Fixture failure"), new ManualTimeProvider(), Limit);
         Assert.Equal(ErrorCode.OutcomeUnknown, (await host.ActivateAsync().WaitAsync(Watchdog)).Error);
+        host.Dispose();
         await host.Completion.WaitAsync(Watchdog);
+    }
+
+    [Fact]
+    public async Task PermanentReadinessFailureRejectsFurtherCallsButOnlyDisposeReleases()
+    {
+        var session = new Session(() => throw new COMException("Fixture failure", PlatformErrors.ServerFault));
+        using var host = new StaComHost(() => session, new ManualTimeProvider(), Limit);
+        Assert.True((await host.ActivateAsync().WaitAsync(Watchdog)).Value);
+        var failure = await host.CheckReadyAsync().WaitAsync(Watchdog);
+        Assert.Equal(PlatformErrors.ServerFault, failure.Result);
+        Assert.Equal(ErrorCode.OutcomeUnknown, failure.Error);
+        Assert.NotEqual(failure.Result, (await host.CheckReadyAsync().WaitAsync(Watchdog)).Result);
+        await AssertRetainedAsync(host, session);
+        host.Dispose();
+        host.Dispose();
+        await host.Completion.WaitAsync(Watchdog);
+        Assert.Equal(session.CallThread, session.ReleaseThread);
+        Assert.Equal(1, session.Releases);
+    }
+
+    [Fact]
+    public async Task LateReadinessCannotPublishAndIsRetainedUntilDispose()
+    {
+        var clock = new ManualTimeProvider();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        var session = new Session(() =>
+        {
+            entered.SetResult();
+            Assert.True(release.Wait(Watchdog));
+        });
+        using var host = new StaComHost(() => session, clock, Limit);
+        Assert.True((await host.ActivateAsync().WaitAsync(Watchdog)).Value);
+        var pending = host.CheckReadyAsync();
+        try
+        {
+            await entered.Task.WaitAsync(Watchdog);
+            clock.Advance(Limit);
+            Assert.Equal(ErrorCode.OutcomeUnknown, (await pending.WaitAsync(Watchdog)).Error);
+            Assert.False(host.Completion.IsCompleted);
+        }
+        finally
+        {
+            release.Set();
+        }
+        await AssertRetainedAsync(host, session);
+        Assert.False((await host.CheckReadyAsync().WaitAsync(Watchdog)).Value);
+        host.Dispose();
+        await host.Completion.WaitAsync(Watchdog);
+        Assert.False((await pending).Value);
+        Assert.Equal(session.CallThread, session.ReleaseThread);
+        Assert.Equal(1, session.Releases);
+    }
+
+    private static async Task AssertRetainedAsync(StaComHost host, Session session)
+    {
+        var observation = Task.Delay(RetentionObservation);
+        Assert.Same(observation, await Task.WhenAny(host.Completion, observation));
+        Assert.Equal(0, session.Releases);
+    }
+
+    [Fact]
+    public async Task MessageLoopQuitDoesNotOwnTheSession()
+    {
+        var session = new Session(() => QueueNative.PostQuit(0));
+        using var host = new StaComHost(() => session, new ManualTimeProvider(), Limit);
+        Assert.True((await host.ActivateAsync().WaitAsync(Watchdog)).Value);
+        Assert.True((await host.CheckReadyAsync().WaitAsync(Watchdog)).Value);
+        await AssertRetainedAsync(host, session);
+        host.Dispose();
+        await host.Completion.WaitAsync(Watchdog);
+        Assert.Equal(1, session.Releases);
     }
 
     [Fact]
@@ -266,6 +345,8 @@ public sealed class StaComHostTests
     {
         public int CallThread { get; private set; }
         public int ReleaseThread { get; private set; }
+        private int releases;
+        public int Releases => Volatile.Read(ref releases);
 
         public bool CheckReady()
         {
@@ -274,6 +355,10 @@ public sealed class StaComHostTests
             return true;
         }
 
-        public void Dispose() => ReleaseThread = Environment.CurrentManagedThreadId;
+        public void Dispose()
+        {
+            ReleaseThread = Environment.CurrentManagedThreadId;
+            Interlocked.Increment(ref releases);
+        }
     }
 }

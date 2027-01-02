@@ -28,6 +28,7 @@ public sealed class ActivationProbeTests(ITestOutputHelper output)
             output.WriteLine(evidence);
             Assert.True(unchecked((uint)disconnected.Result) is 0x80010108 or 0x80010007 or 0x80010012 or 0x800706ba or 0x800706be or 0x800706bf, evidence);
             Assert.Equal(ErrorCode.OutcomeUnknown, disconnected.Error);
+            host.Dispose();
             await host.Completion.WaitAsync(Watchdog);
         });
 
@@ -42,8 +43,7 @@ public sealed class ActivationProbeTests(ITestOutputHelper output)
             Assert.Equal("factory-entered", await ReadAsync(server));
             Assert.Equal(hr, result.Result);
             Assert.Equal(expected, result.Error);
-            ErrorCode refused = expected == ErrorCode.OutcomeUnknown ? ErrorCode.OutcomeUnknown : ErrorCode.NotDispatched;
-            Assert.Equal(refused, (await host.ActivateAsync().WaitAsync(Watchdog)).Error);
+            Assert.False((await host.ActivateAsync().WaitAsync(Watchdog)).Value);
             host.Dispose();
             await host.Completion.WaitAsync(Watchdog);
         });
@@ -70,6 +70,7 @@ public sealed class ActivationProbeTests(ITestOutputHelper output)
             Assert.Equal(1, Volatile.Read(ref attempts));
 
             await EndAsync(server);
+            host.Dispose();
             await host.Completion.WaitAsync(Watchdog);
             Assert.False((await host.CheckReadyAsync().WaitAsync(Watchdog)).Value);
             Assert.Equal(1, attempts);

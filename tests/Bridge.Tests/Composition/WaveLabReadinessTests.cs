@@ -1,0 +1,99 @@
+using WaveLab.Mcp.Bridge.Composition;
+using WaveLab.Mcp.Contracts.Deadlines;
+using WaveLab.Mcp.Contracts.Errors;
+using WaveLab.Mcp.Contracts.Ports;
+using WaveLab.Mcp.Contracts.States;
+using WaveLab.Mcp.TestDoubles.Fakes;
+
+namespace WaveLab.Mcp.Bridge.Tests.Composition;
+
+public sealed class WaveLabReadinessTests
+{
+    [Theory]
+    [InlineData("ready", 2)]
+    [InlineData("error", 2)]
+    [InlineData("second_process", 1)]
+    [InlineData("deadline", 1)]
+    [InlineData("stop", 1)]
+    public async Task ANotReadyReplyOnlyRetriesWhileTheSameStartIsStillAdmitted(string next, int expectedChecks)
+    {
+        var clock = new PollClock();
+        var totalStart = DeadlineTable.Get(DeadlineKind.TotalStart).Limit;
+        int checks = 0;
+        bool secondProcess = false;
+        var instance = new LifetimeHost
+        {
+            ReadReady = () =>
+            {
+                if (Interlocked.Increment(ref checks) == 1)
+                {
+                    if (next == "deadline")
+                        clock.Advance(totalStart - TimeSpan.FromMilliseconds(100));
+                    return new(PlatformErrors.Success, false, default);
+                }
+                return new(next == "error" ? PlatformErrors.AccessDenied : PlatformErrors.Success, next == "ready", default);
+            },
+        };
+        await using var test = await LifetimeFixture.StartAsync([instance], clock: clock, readProcesses: () =>
+        {
+            var processes = new Dictionary<int, string> { [Environment.ProcessId] = SurroundingsCheck.BridgeProcess };
+            if (instance.Activations != 0)
+                processes[Environment.ProcessId + 1] = "WaveLab13";
+            if (Volatile.Read(ref secondProcess))
+                processes[Environment.ProcessId + 2] = "WaveLab12";
+            return processes;
+        });
+        Task open = test.Bridge.OpenWaveLabAsync();
+        // Including open in the race makes the old single-check behavior fail immediately.
+        Assert.Same(clock.PollScheduled.Task, await Task.WhenAny(clock.PollScheduled.Task, open).WaitAsync(HostFixture.Limit));
+        Assert.Equal(WaveLabOpening.Starting, test.Bridge.Read().WaveLabOpening);
+        Assert.Equal(1, Volatile.Read(ref checks));
+        Assert.Equal(0, instance.Verifies);
+        Assert.Equal(WaveLabQuit.KeepRunning, test.Bridge.RequestQuit(false));
+        Assert.Equal(WaveLabQuit.KeepRunning, test.Bridge.RequestQuit(true));
+        Assert.Equal(0, instance.Disposals);
+
+        if (next == "stop")
+            await test.Bridge.StopAsync().WaitAsync(HostFixture.Limit);
+        if (next == "second_process")
+            Volatile.Write(ref secondProcess, true);
+        clock.Advance(TimeSpan.FromMilliseconds(next == "deadline" ? 100 : 250));
+        await open.WaitAsync(HostFixture.Limit);
+        Assert.Equal(1, test.Factories);
+        Assert.Equal(1, instance.Activations);
+        Assert.Equal(expectedChecks, Volatile.Read(ref checks));
+        Assert.Equal(next == "ready" ? 1 : 0, instance.Verifies);
+        if (next == "stop")
+            Assert.Equal(1, instance.Disposals);
+        else if (next == "ready")
+            Assert.Equal(WaveLabOpening.Connected, test.Bridge.Read().WaveLabOpening);
+        else
+        {
+            Assert.Equal(SessionState.ReconciliationRequired, test.Bridge.Read().Status.State);
+            Assert.Equal(ErrorCode.OutcomeUnknown, Assert.Single(test.Bridge.Read().Open).Error);
+            Assert.Equal(WaveLabOpening.Unknown, test.Bridge.Read().WaveLabOpening);
+            Assert.Equal(WaveLabQuit.OfferEmergencyExit, test.Bridge.RequestQuit(false));
+            Assert.Equal(0, instance.Disposals);
+            await test.Bridge.OpenWaveLabAsync().WaitAsync(HostFixture.Limit);
+            Assert.Equal(1, test.Factories);
+            Assert.Equal(1, instance.Activations);
+        }
+    }
+
+    private sealed class PollClock : TimeProvider
+    {
+        private readonly ManualClock clock = new();
+        public TaskCompletionSource PollScheduled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public override long TimestampFrequency => clock.TimestampFrequency;
+        public override DateTimeOffset GetUtcNow() => clock.GetUtcNow();
+        public override long GetTimestamp() => clock.GetTimestamp();
+        public void Advance(TimeSpan duration) => clock.Advance(duration);
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = clock.CreateTimer(callback, state, dueTime, period);
+            if (dueTime == TimeSpan.FromMilliseconds(250))
+                PollScheduled.TrySetResult();
+            return timer;
+        }
+    }
+}
