@@ -44,6 +44,21 @@ internal sealed class LifetimeFixture : IAsyncDisposable
         return test;
     }
 
+    private (IWaveLabHost Host, Func<VerifiedWaveLab?> Verify) CreateHost()
+    {
+        int index = Interlocked.Increment(ref factories) - 1;
+        beforeCreate?.Invoke();
+        var host = instances[index];
+        return (host, host.Verify);
+    }
+
+    public Task<BridgeMessage> SendAsync(BridgeMessage message) => fixture.SendAsync(Connection, message);
+
+    public static OrderRequest Connect(bool allow = true) =>
+        new(Guid.NewGuid(), Guid.NewGuid(), "connect", JsonSerializer.SerializeToElement(new { allow_start = allow }));
+
+    public static string? State(BridgeMessage message) => Assert.IsType<OrderCompleted>(message).Data.GetProperty("state").GetString();
+
     /// <summary>Ends the bridge and starts the next one as its own process on the same files.</summary>
     public async Task RestartAsync(Func<IReadOnlyDictionary<int, string>> readProcesses)
     {
@@ -60,21 +75,6 @@ internal sealed class LifetimeFixture : IAsyncDisposable
         Bridge = new BridgeHost(ConnectionTools.RegisterLifecycle(parts, null, CreateHost));
         fixture.Reports.Began(Connection);
     }
-
-    private (IWaveLabHost Host, Func<VerifiedWaveLab?> Verify) CreateHost()
-    {
-        int index = Interlocked.Increment(ref factories) - 1;
-        beforeCreate?.Invoke();
-        var host = instances[index];
-        return (host, host.Verify);
-    }
-
-    public Task<BridgeMessage> SendAsync(BridgeMessage message) => fixture.SendAsync(Connection, message);
-
-    public static OrderRequest Connect(bool allow = true) =>
-        new(Guid.NewGuid(), Guid.NewGuid(), "connect", JsonSerializer.SerializeToElement(new { allow_start = allow }));
-
-    public static string? State(BridgeMessage message) => Assert.IsType<OrderCompleted>(message).Data.GetProperty("state").GetString();
 
     public async ValueTask DisposeAsync()
     {

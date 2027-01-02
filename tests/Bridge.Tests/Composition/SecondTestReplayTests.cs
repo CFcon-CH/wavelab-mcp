@@ -11,7 +11,7 @@ public sealed class SecondTestReplayTests
     public async Task AFailedStartIsReleasedAfterWaveLabAndTheBridgeHaveEnded()
     {
         var processes = new ProcessList();
-        var failed = new LifetimeHost { ReadProof = () => null, BeforeActivationReturn = () => processes.Show("WaveLab13") };
+        var failed = new LifetimeHost { BeforeActivationReturn = processes.ShowConflict };
         await using var test = await LifetimeFixture.StartAsync([failed, new()], readProcesses: processes.Read);
         test.Host.ProcessesAbsent = true;
         test.Host.UsedNumbers.Add(4711);
@@ -71,6 +71,9 @@ internal sealed class ProcessList
         shown.Add(Environment.ProcessId, SurroundingsCheck.BridgeProcess);
         Volatile.Write(ref processes, shown);
     }
+
+    /// <summary>Two versions at once end a start with verification_failed, without a proof and without waiting.</summary>
+    public void ShowConflict() => Show("WaveLab13", "WaveLab12");
 
     public void Fail() => Volatile.Write(ref processes, null);
 

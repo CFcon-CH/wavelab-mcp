@@ -49,7 +49,7 @@ public sealed class WaveLabAbsenceTests
     [Fact]
     public async Task EmptyListsDuringTheStartDoNotCount()
     {
-        var instance = new LifetimeHost(pauseActivation: true) { ReadProof = () => null };
+        var instance = new LifetimeHost(pauseActivation: true) { BeforeActivationReturn = processes.ShowConflict };
         await using var test = await LifetimeFixture.StartAsync([instance], readProcesses: processes.Read);
         Task open = test.Bridge.OpenWaveLabAsync();
         await instance.Entered.Task.WaitAsync(HostFixture.Limit);
@@ -61,6 +61,7 @@ public sealed class WaveLabAbsenceTests
         }
         instance.ReleaseActivation();
         await open.WaitAsync(HostFixture.Limit);
+        processes.Show();
         Assert.Equal(WaveLabOpening.Unknown, test.Bridge.Read().WaveLabOpening);
         test.Host.Clock.Advance(WaveLabAbsence.Gap);
         Assert.Equal(WaveLabOpening.RestartRequired, test.Bridge.Read().WaveLabOpening);
@@ -144,7 +145,7 @@ public sealed class WaveLabAbsenceTests
 
     private async Task<LifetimeFixture> FailStartAsync()
     {
-        var instance = new LifetimeHost { ReadProof = () => null, BeforeActivationReturn = () => processes.Show("WaveLab13") };
+        var instance = new LifetimeHost { BeforeActivationReturn = processes.ShowConflict };
         var test = await LifetimeFixture.StartAsync([instance], readProcesses: processes.Read);
         await test.Bridge.OpenWaveLabAsync();
         return test;
