@@ -11,6 +11,133 @@ namespace WaveLab.Mcp.Bridge.Tests.Composition;
 public sealed class ConnectionToolsTests
 {
     [Theory]
+    [InlineData("running", "wave_lab_already_running")]
+    [InlineData("both", "wave_lab_already_running")]
+    [InlineData("partial", "process_list_incomplete")]
+    [InlineData("unreadable", "process_list_incomplete")]
+    public async Task UnsafeStartIsRefusedWithoutBlockingTheNextAttempt(string surroundings, string reason)
+    {
+        using var fixture = new HostFixture();
+        await fixture.SetUpAsync();
+        var platform = new Platform(new(PlatformErrors.Success, true, default));
+        var processes = Processes();
+        if (surroundings is "running" or "both")
+            processes[OtherPid] = "wavelab13";
+        if (surroundings == "both")
+            processes[OtherPid + 1] = SurroundingsCheck.BridgeProcess;
+        if (surroundings == "partial")
+            processes.Remove(Environment.ProcessId);
+        bool retry = false;
+        var host = StartWith(fixture, platform, () =>
+        {
+            if (!retry)
+            {
+                fixture.Clock.Advance(DeadlineTable.Get(DeadlineKind.TotalStart).Limit);
+                if (surroundings == "unreadable")
+                    throw new InvalidOperationException("Synthetic census failure");
+            }
+            return processes;
+        });
+        var connection = Guid.NewGuid();
+        fixture.Reports.Began(connection);
+        try
+        {
+            if (surroundings != "unreadable")
+                Assert.Equal(ErrorCode.StartForbidden, HostFixture.CodeOf(await fixture.SendAsync(connection, Request(false))));
+            Assert.Equal("connecting", State(await fixture.SendAsync(connection, Request(true))));
+            await HostFixture.UntilAsync(() => host.Read().Queue.Running is null);
+            Assert.Equal(0, platform.Activations);
+            var snapshot = host.Read();
+            Assert.Equal(SessionState.Disconnected, snapshot.Status.State);
+            Assert.Equal(BlockScope.None, snapshot.Status.Block);
+            Assert.Empty(snapshot.Open);
+            Assert.Equal(reason, ErrorCatalog.Get(Assert.IsType<LastFailure>(snapshot.LastFailure).Code).WireName);
+            var report = Assert.IsType<DiagnosticsReport>(await fixture.SendAsync(connection, new DiagnosticsRequest(Guid.NewGuid())));
+            Assert.Null(report.SessionBlock);
+            Assert.Null(Assert.Single(report.Capabilities, item => item.Name == CapabilityName.Connect).Block);
+            Assert.Equal(reason, ReadWire(report).GetProperty("refusal_reason").GetString());
+
+            fixture.Clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.Equal(ErrorCode.StartForbidden, HostFixture.CodeOf(await fixture.SendAsync(connection, Request(false))));
+            Assert.Equal(ErrorCode.StartForbidden, host.Read().LastFailure?.Code);
+
+            retry = true;
+            processes = Processes();
+            processes[OtherPid] = SurroundingsCheck.BridgeProcess;
+            Assert.Equal("connecting", State(await fixture.SendAsync(connection, Request(true))));
+            await HostFixture.UntilAsync(() => host.Read().Status.State == SessionState.Ready);
+            var ready = Assert.IsType<DiagnosticsReport>(await fixture.SendAsync(connection, new DiagnosticsRequest(Guid.NewGuid())));
+            Assert.False(ReadWire(ready).TryGetProperty("refusal_reason", out _));
+            Assert.Equal(1, platform.Activations);
+        }
+        finally
+        {
+            fixture.Reports.Ended(connection);
+            await host.StopAsync();
+        }
+    }
+
+    [Theory]
+    [InlineData("already_two", 0)]
+    [InlineData("second_during_readiness", 1)]
+    [InlineData("incomplete_after_activation", 0)]
+    public async Task AmbiguousCensusAfterActivationLeavesTheSessionBlocked(string scenario, int checks)
+    {
+        using var fixture = new HostFixture();
+        await fixture.SetUpAsync();
+        var platform = new Platform(new(PlatformErrors.Success, true, default));
+        var host = StartWith(fixture, platform, () =>
+        {
+            var processes = Processes();
+            if (platform.Activations > 0)
+            {
+                if (scenario == "incomplete_after_activation")
+                    return new Dictionary<int, string>();
+                processes[OtherPid] = "WaveLab13";
+                if (scenario == "already_two" || platform.Checks > 0)
+                    processes[OtherPid + 1] = "WaveLab12";
+            }
+            return processes;
+        });
+        var connection = Guid.NewGuid();
+        fixture.Reports.Began(connection);
+        try
+        {
+            Assert.Equal("connecting", State(await fixture.SendAsync(connection, Request(true))));
+            await HostFixture.UntilAsync(() => host.Read().Queue.Running is null);
+            Assert.Equal(SessionState.ReconciliationRequired, host.Read().Status.State);
+            Assert.Equal(BlockScope.Session, host.Read().Status.Block);
+            Assert.Equal(ErrorCode.OutcomeUnknown, Assert.Single(host.Read().Open).Error);
+            Assert.Equal(ErrorCode.PredecessorUnresolved, HostFixture.CodeOf(await fixture.SendAsync(connection, Request(true))));
+            Assert.Equal(1, platform.Activations);
+            Assert.Equal(checks, platform.Checks);
+            var report = Assert.IsType<DiagnosticsReport>(await fixture.SendAsync(connection, new DiagnosticsRequest(Guid.NewGuid())));
+            var blocked = Assert.Single(report.Capabilities, item => item.Name == CapabilityName.Connect);
+            Assert.Equal(ErrorCode.VerificationFailed, Assert.IsType<BlockFinding>(blocked.Block).Reason);
+        }
+        finally
+        {
+            fixture.Reports.Ended(connection);
+            await host.StopAsync();
+        }
+    }
+
+    private static JsonElement ReadWire(DiagnosticsReport report)
+    {
+        Assert.True(BridgeMessageCodec.TryEncode(report, out var payload));
+        using var json = JsonDocument.Parse(payload);
+        return json.RootElement.GetProperty("readiness").Clone();
+    }
+
+    private static int OtherPid => Environment.ProcessId + 1;
+
+    private static Dictionary<int, string> Processes() => new() { [Environment.ProcessId] = SurroundingsCheck.BridgeProcess };
+
+    private static BridgeHost StartWith(HostFixture fixture, Platform platform, Func<IReadOnlyDictionary<int, string>> readProcesses) =>
+        new(ConnectionTools.Register(fixture.Parts() with { Capabilities = new CapabilityRegistry(), ReadProcesses = readProcesses },
+            null, platform, () => new Version(1, 2)));
+
+    [Theory]
     [InlineData("connect", "[]", ErrorCode.InvalidArguments)]
     [InlineData("connect", "{\"other\":true}", ErrorCode.InvalidArguments)]
     [InlineData("connect", "{\"allow_start\":\"true\"}", ErrorCode.InvalidArguments)]
@@ -33,9 +160,15 @@ public sealed class ConnectionToolsTests
         using var fixture = new HostFixture();
         await fixture.SetUpAsync();
         var platform = new Platform(new(PlatformErrors.Success, true, default));
-        var parts = ConnectionTools.Register(fixture.Parts() with { Capabilities = new CapabilityRegistry() }, null,
-            platform, () => new Version(1, 2));
-        var host = new BridgeHost(parts);
+        int scans = 0;
+        var host = StartWith(fixture, platform, () =>
+        {
+            scans++;
+            var processes = Processes();
+            if (platform.Activations != 0)
+                processes[OtherPid] = "WaveLab13";
+            return processes;
+        });
         var connection = Guid.NewGuid();
         fixture.Reports.Began(connection);
         try
@@ -45,10 +178,12 @@ public sealed class ConnectionToolsTests
             Assert.Equal(0, platform.Activations);
             Assert.Equal("connecting", State(await fixture.SendAsync(connection, Request(true))));
             await HostFixture.UntilAsync(() => host.Read().Status.State == SessionState.Ready);
+            int readyScans = scans;
             Assert.Equal(ErrorCode.StartForbidden, HostFixture.CodeOf(await fixture.SendAsync(connection, Request(false))));
             Assert.Equal("ready", State(await fixture.SendAsync(connection, Request(true))));
             Assert.Equal(1, platform.Activations);
             Assert.Equal(1, platform.Checks);
+            Assert.Equal(readyScans, scans);
         }
         finally
         {

@@ -40,4 +40,6 @@ public enum ErrorCode
     FileInvalid,
     MeasurementBusy,
     MeasurementTimeout,
+    WaveLabAlreadyRunning,
+    ProcessListIncomplete,
 }

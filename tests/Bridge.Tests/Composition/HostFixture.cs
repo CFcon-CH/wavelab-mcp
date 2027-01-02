@@ -54,6 +54,7 @@ internal sealed class HostFixture : IHostPlatform, IDispatchPermission, IActivat
             Permission = this,
             Reconciliation = Reconciliation,
             Activations = this,
+            ReadProcesses = () => new Dictionary<int, string> { [Environment.ProcessId] = SurroundingsCheck.BridgeProcess },
         };
     }
 

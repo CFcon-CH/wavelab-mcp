@@ -2,7 +2,7 @@ namespace WaveLab.Mcp.Contracts.Messages;
 
 public static class BridgeProtocol
 {
-    public const int Version = 1;
+    public const int Version = 2;
 
     /// <summary>
     /// UTF-8 bytes of one message in either direction, without the length prefix, inclusive. Start value: the carrier

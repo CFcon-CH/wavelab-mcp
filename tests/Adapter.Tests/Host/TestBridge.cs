@@ -155,7 +155,7 @@ internal sealed class TestBridge : LocalIdentityChannel, IAsyncDisposable
         await tls.ReadExactlyAsync(new byte[TicketStore.TicketBytes], stop.Token);
         await tls.WriteAsync(new byte[] { 1 }, stop.Token);
         await TransportFrame.ReadAsync(tls, stop.Token);
-        string reply = peer == Peer.WrongVersion ? """{"type":"hello","protocol_version":2}""" : "invalid";
+        string reply = peer == Peer.WrongVersion ? """{"type":"hello","protocol_version":1}""" : "invalid";
         await TransportFrame.WriteAsync(tls, Encoding.UTF8.GetBytes(reply), stop.Token);
         await tls.ReadExactlyAsync(new byte[1], stop.Token);
     }

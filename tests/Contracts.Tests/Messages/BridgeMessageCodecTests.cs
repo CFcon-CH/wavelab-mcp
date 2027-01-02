@@ -11,7 +11,7 @@ namespace WaveLab.Mcp.Contracts.Tests.Messages;
 public sealed class BridgeMessageCodecTests
 {
     private const string Id = "55555555-5555-5555-5555-555555555555";
-    private const string CompletedHead = "{\"type\":\"order_completed\",\"protocol_version\":1,\"correlation_id\":\"" + Id + "\",\"data\":\"";
+    private const string CompletedHead = "{\"type\":\"order_completed\",\"protocol_version\":2,\"correlation_id\":\"" + Id + "\",\"data\":\"";
     private const string Data = """{"name":"Grüße \ud83c\udfb5 | \u0001 \"","list":[1,null]}""";
     private static readonly Guid Correlation = Guid.Parse(Id);
 
@@ -59,7 +59,7 @@ public sealed class BridgeMessageCodecTests
     [InlineData("null")]
     public void DiagnosticsRoundTripTheReadinessObservation(string version)
     {
-        var payload = "{\"type\":\"diagnostics_report\",\"protocol_version\":1,\"correlation_id\":\"" + Id +
+        var payload = "{\"type\":\"diagnostics_report\",\"protocol_version\":2,\"correlation_id\":\"" + Id +
             "\",\"session_block\":null,\"capabilities\":[],\"readiness\":{\"state\":\"ready\",\"observed_at\":\"2026-12-31T12:00:00+00:00\",\"wave_lab_version\":" + version + "}}";
 
         var report = Assert.IsType<DiagnosticsReport>(BridgeMessageCodec.Decode(Encoding.UTF8.GetBytes(payload)).Message);
@@ -69,9 +69,9 @@ public sealed class BridgeMessageCodecTests
     }
 
     [Fact]
-    public void DiagnosticsWithoutAnObservationKeepTheOldWireFormat()
+    public void DiagnosticsWithoutAnObservationOmitReadiness()
     {
-        var payload = "{\"type\":\"diagnostics_report\",\"protocol_version\":1,\"correlation_id\":\"" + Id +
+        var payload = "{\"type\":\"diagnostics_report\",\"protocol_version\":2,\"correlation_id\":\"" + Id +
             "\",\"session_block\":null,\"capabilities\":[]}";
 
         var report = Assert.IsType<DiagnosticsReport>(BridgeMessageCodec.Decode(Encoding.UTF8.GetBytes(payload)).Message);
@@ -92,7 +92,7 @@ public sealed class BridgeMessageCodecTests
     [InlineData("null", "[null]")]
     [InlineData("null", "null")]
     public void DiagnosticsCarryNothingOutsideTheFixedLists(string sessionBlock, string capabilities) =>
-        AssertRefused(DecodeFailure.Invalid, Encoding.UTF8.GetBytes("{\"type\":\"diagnostics_report\",\"protocol_version\":1,\"correlation_id\":\"" +
+        AssertRefused(DecodeFailure.Invalid, Encoding.UTF8.GetBytes("{\"type\":\"diagnostics_report\",\"protocol_version\":2,\"correlation_id\":\"" +
             Id + "\",\"session_block\":" + sessionBlock + ",\"capabilities\":" + capabilities + "}"));
 
     [Fact]
@@ -115,7 +115,7 @@ public sealed class BridgeMessageCodecTests
         JsonElement root = JsonElement.Parse(Encode(new OrderFailed(Correlation, ErrorCode.QueueFull)));
 
         Assert.Equal("order_failed", root.GetProperty("type").GetString());
-        Assert.Equal(1, root.GetProperty("protocol_version").GetInt32());
+        Assert.Equal(2, root.GetProperty("protocol_version").GetInt32());
         Assert.All(ErrorCatalog.All, entry => Assert.Equal(entry.WireName,
             JsonElement.Parse(Encode(new Refused(entry.Code))).GetProperty("code").GetString()));
     }
@@ -145,7 +145,8 @@ public sealed class BridgeMessageCodecTests
     }
 
     [Theory]
-    [InlineData("""{"type":"from_the_future","protocol_version":2,"anything":true}""")]
+    [InlineData("""{"type":"from_the_future","protocol_version":3,"anything":true}""")]
+    [InlineData("""{"type":"hello","protocol_version":1}""")]
     [InlineData("""{"protocol_version":0}""")]
     public void AnotherVersionIsRecognisedBeforeTheContent(string json) =>
         AssertRefused(DecodeFailure.VersionMismatch, Encoding.UTF8.GetBytes(json));
@@ -156,21 +157,21 @@ public sealed class BridgeMessageCodecTests
     [InlineData("[]")]
     [InlineData("{}")]
     [InlineData("""{"type":"hello"}""")]
-    [InlineData("""{"type":"hello","protocol_version":"1"}""")]
-    [InlineData("""{"protocol_version":1}""")]
-    [InlineData("""{"type":"run_script","protocol_version":1}""")]
-    [InlineData("""{"type":"hello","protocol_version":1,"extra":1}""")]
-    [InlineData("""{"type":"hello","protocol_version":1,"protocol_version":1}""")]
-    [InlineData("""{"type":"hello","protocol_version":1} {}""")]
-    [InlineData("""{"type":"hello","protocol_version":1""")]
-    [InlineData("""{"type":"refused","protocol_version":1}""")]
-    [InlineData("""{"type":"refused","protocol_version":1,"code":"no_such_code"}""")]
-    [InlineData("""{"type":"refused","protocol_version":1,"code":"queue_full, conflict"}""")]
-    [InlineData("""{"type":"refused","protocol_version":1,"code":"QueueFull"}""")]
-    [InlineData("""{"type":"refused","protocol_version":1,"code":" queue_full"}""")]
-    [InlineData("""{"type":"refused","protocol_version":1,"code":3}""")]
-    [InlineData("""{"type":"refused","protocol_version":1,"code":null}""")]
-    [InlineData("""{"type":"status_request","protocol_version":1,"correlation_id":"no-guid"}""")]
+    [InlineData("""{"type":"hello","protocol_version":"2"}""")]
+    [InlineData("""{"protocol_version":2}""")]
+    [InlineData("""{"type":"run_script","protocol_version":2}""")]
+    [InlineData("""{"type":"hello","protocol_version":2,"extra":1}""")]
+    [InlineData("""{"type":"hello","protocol_version":2,"protocol_version":2}""")]
+    [InlineData("""{"type":"hello","protocol_version":2} {}""")]
+    [InlineData("""{"type":"hello","protocol_version":2""")]
+    [InlineData("""{"type":"refused","protocol_version":2}""")]
+    [InlineData("""{"type":"refused","protocol_version":2,"code":"no_such_code"}""")]
+    [InlineData("""{"type":"refused","protocol_version":2,"code":"queue_full, conflict"}""")]
+    [InlineData("""{"type":"refused","protocol_version":2,"code":"QueueFull"}""")]
+    [InlineData("""{"type":"refused","protocol_version":2,"code":" queue_full"}""")]
+    [InlineData("""{"type":"refused","protocol_version":2,"code":3}""")]
+    [InlineData("""{"type":"refused","protocol_version":2,"code":null}""")]
+    [InlineData("""{"type":"status_request","protocol_version":2,"correlation_id":"no-guid"}""")]
     public void AnythingNotExactlySpecifiedIsInvalid(string json) =>
         AssertRefused(DecodeFailure.Invalid, Encoding.UTF8.GetBytes(json));
 

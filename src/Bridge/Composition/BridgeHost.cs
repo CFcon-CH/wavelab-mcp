@@ -47,7 +47,17 @@ public sealed class BridgeHost : IBridgeHost
         return new BridgeSnapshot(parts.Clock.GetUtcNow(), Listening, serving.IsCompletedSuccessfully ? serving.Result : null, status,
             status.Block == BlockScope.Session ? journal.FindBlock() : null, dispatch.Connections, parts.Folders.TargetVersion,
             BridgeListener.Port, queue.ReadView(), status.State == SessionState.ReconciliationRequired ? journal.ReadOpen() : [],
-            dispatch.LastFailure, OffersReading());
+            ReadLastFailure(), OffersReading());
+    }
+
+    private LastFailure? ReadLastFailure()
+    {
+        var direct = dispatch.LastFailure;
+        if (parts.ReadReadiness?.Invoke() is not { RefusalReason: { } reason } finding)
+            return direct;
+        if (direct is not null && direct.At > finding.ObservedAt)
+            return direct;
+        return new LastFailure(reason, finding.ObservedAt);
     }
 
     public async Task<BlockCheck> CheckBlockAsync()

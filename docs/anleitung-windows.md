@@ -72,7 +72,7 @@ Mit der Lesefreigabe darf die Bridge in diesem Windows-Konto verbinden und lesen
 
 Bridge und Adapter kommen zusammen mit dem Paket; danach den Client neu starten.
 
-Einträge bei den Clients, Journal, Einrichtungsnachweis, Lesefreigabe und eine bestehende Sperre bleiben erhalten. Die Rückkehr zu einer älteren Fassung geht gleich. Kann sie das Journal nicht lesen, bleibt die Steuerung gesperrt.
+Einträge bei den Clients, Journal, Einrichtungsnachweis, Lesefreigabe und eine bestehende Sperre bleiben erhalten. Die Rückkehr zu einer älteren Fassung geht gleich. Eine ältere Bridge kennt die neuen Ablehnungscodes des Startschutzes im Journal nicht. Kann sie das Journal deshalb nicht lesen, bleibt die Steuerung gesperrt. In diesem Fall wieder die neuere Fassung mit ihrem passenden Adapter verwenden; das Journal weder löschen noch bearbeiten.
 
 ## Entfernen
 

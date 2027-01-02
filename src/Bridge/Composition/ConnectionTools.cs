@@ -15,12 +15,13 @@ public static class ConnectionTools
     /// <param name="verifyProcess">Checks cached evidence of the instance reached by that binding, never the registered version alone.</param>
     public static HostParts Register(HostParts parts, ErrorCode? profileBlock, IPlatformAccess? platform, Func<Version?> verifyProcess)
     {
-        var connect = new Connect(parts.Clock, profileBlock, platform, verifyProcess);
+        var connect = new Connect(parts.Clock, profileBlock, platform, verifyProcess, new SurroundingsCheck(parts.ReadProcesses));
         parts.Capabilities.Register(connect);
         return parts with { Permission = connect, Permits = connect.Permits, ReadReadiness = connect.Read };
     }
 
-    private sealed class Connect(TimeProvider clock, ErrorCode? profileBlock, IPlatformAccess? platform, Func<Version?> verifyProcess)
+    private sealed class Connect(TimeProvider clock, ErrorCode? profileBlock, IPlatformAccess? platform, Func<Version?> verifyProcess,
+        SurroundingsCheck surroundings)
         : ICapability, IDispatchPermission
     {
         private static readonly TimeSpan Limit = DeadlineTable.Get(DeadlineKind.TotalStart).Limit;
@@ -55,6 +56,18 @@ public static class ConnectionTools
         public async Task<OrderAnswer> ExecuteAsync(Order order)
         {
             Publish(SessionState.Connecting, null, null);
+            // The queue has handed off the order. No lock and no possible activation yet.
+            ErrorCode? refusal = surroundings.Observe().WaveLabCount switch
+            {
+                null => ErrorCode.ProcessListIncomplete,
+                > 0 => ErrorCode.WaveLabAlreadyRunning,
+                _ => null,
+            };
+            if (refusal is { } reason)
+            {
+                Publish(SessionState.Disconnected, null, null, reason);
+                return new OrderFailed(order.RequestId, reason);
+            }
             Version? version;
             ErrorCode? error;
             try
@@ -89,14 +102,21 @@ public static class ConnectionTools
                 return (null, ErrorCode.OutcomeUnknown);
 
             deadline.ThrowIfCancellationRequested();
+            if (HasAmbiguousProcessCensus())
+                return (null, ErrorCode.VerificationFailed);
             PlatformReply ready = await platform.CheckReadyAsync().WaitAsync(deadline).ConfigureAwait(false);
             if (ready.Error is not null || !ready.Value)
                 return (null, ErrorCode.OutcomeUnknown);
+            if (HasAmbiguousProcessCensus())
+                return (null, ErrorCode.VerificationFailed);
             return verifyProcess() is { } version ? (version, null) : (null, ErrorCode.VerificationFailed);
         }
 
-        private void Publish(SessionState state, Version? version, ErrorCode? error) =>
-            Volatile.Write(ref observation, new Observation(new(state, clock.GetUtcNow(), version), error));
+        // The name census detects ambiguity; only verifyProcess can prove the COM target.
+        private bool HasAmbiguousProcessCensus() => surroundings.Observe().WaveLabCount is not (<= 1);
+
+        private void Publish(SessionState state, Version? version, ErrorCode? error, ErrorCode? refusal = null) =>
+            Volatile.Write(ref observation, new Observation(new(state, clock.GetUtcNow(), version) { RefusalReason = refusal }, error));
 
         private sealed record Observation(ReadinessFinding Finding, ErrorCode? Error);
     }
