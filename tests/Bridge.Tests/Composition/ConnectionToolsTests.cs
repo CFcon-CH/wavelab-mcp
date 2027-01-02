@@ -155,6 +155,38 @@ public sealed class ConnectionToolsTests
     }
 
     [Fact]
+    public async Task StartupHelperDoesNotPreventReadinessAfterActivation()
+    {
+        using var fixture = new HostFixture();
+        await fixture.SetUpAsync();
+        var platform = new Platform(new(PlatformErrors.Success, true, default));
+        var host = StartWith(fixture, platform, () =>
+        {
+            var processes = Processes();
+            if (platform.Activations != 0)
+            {
+                processes[OtherPid] = "WaveLab13";
+                processes[OtherPid + 1] = "WaveLab Startup";
+            }
+            return processes;
+        });
+        var connection = Guid.NewGuid();
+        fixture.Reports.Began(connection);
+        try
+        {
+            Assert.Equal("connecting", State(await fixture.SendAsync(connection, Request(true))));
+            await HostFixture.UntilAsync(() => host.Read().Queue.Running is null);
+            Assert.Equal(SessionState.Ready, host.Read().Status.State);
+            Assert.Equal(1, platform.Checks);
+        }
+        finally
+        {
+            fixture.Reports.Ended(connection);
+            await host.StopAsync();
+        }
+    }
+
+    [Fact]
     public async Task StartPermissionAlsoAppliesToTheCachedReadyAnswer()
     {
         using var fixture = new HostFixture();
