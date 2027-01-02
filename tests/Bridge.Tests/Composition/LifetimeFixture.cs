@@ -22,7 +22,8 @@ internal sealed class LifetimeFixture : IAsyncDisposable
 
     public static async Task<LifetimeFixture> StartAsync(LifetimeHost[] hosts, ErrorCode? profileBlock = null,
         bool openOrder = false, Func<IReadOnlyDictionary<int, string>>? readProcesses = null,
-        Func<HostParts, HostParts>? configure = null, Func<Task<ErrorCode?>>? listener = null, Action? beforeCreate = null)
+        Func<HostParts, HostParts>? configure = null, Func<Task<ErrorCode?>>? listener = null, Action? beforeCreate = null,
+        TimeProvider? clock = null)
     {
         var test = new LifetimeFixture(hosts);
         test.beforeCreate = beforeCreate;
@@ -33,6 +34,7 @@ internal sealed class LifetimeFixture : IAsyncDisposable
             await test.fixture.SetUpAsync();
         var parts = test.fixture.Parts() with
         {
+            Clock = clock ?? test.fixture.Clock,
             Capabilities = new CapabilityRegistry(),
             ReadProcesses = readProcesses ?? test.fixture.Parts().ReadProcesses,
         };
@@ -92,6 +94,7 @@ internal sealed class LifetimeHost(bool pauseActivation = false, bool pauseTermi
     public Version Version { get; init; } = new(13, 0);
     public Action? BeforeActivationReturn { get; set; }
     public Func<VerifiedWaveLab?>? ReadProof { get; set; }
+    public Func<PlatformReply>? ReadReady { get; init; }
 
     public async Task<PlatformReply> ActivateAsync()
     {
@@ -102,7 +105,7 @@ internal sealed class LifetimeHost(bool pauseActivation = false, bool pauseTermi
         return reply;
     }
 
-    public Task<PlatformReply> CheckReadyAsync() => Task.FromResult(Success);
+    public Task<PlatformReply> CheckReadyAsync() => Task.FromResult(ReadReady?.Invoke() ?? Success);
     public Task<PlatformReply> ExecuteAsync(Order order) => throw new NotSupportedException();
     public VerifiedWaveLab? Verify()
     {

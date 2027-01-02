@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Runtime.Versioning;
+using WaveLab.Mcp.Contracts.Errors;
 
 namespace WaveLab.Mcp.Windows.ComHost;
 
@@ -37,7 +38,11 @@ internal static class DispatchNative
         var invoke = Marshal.GetDelegateForFunctionPointer<Invoke>(Marshal.ReadIntPtr(Marshal.ReadIntPtr(proxy), InvokeSlot * IntPtr.Size));
         try
         {
-            RequireSuccess(invoke(proxy, IsReadyMember, Guid.Empty, 0, DispatchMethod, ref args, ref result, 0, 0));
+            int hr = invoke(proxy, IsReadyMember, Guid.Empty, 0, DispatchMethod, ref args, ref result, 0, 0);
+            // COM rejection of this synchronous read means readiness is still unobserved.
+            if (hr is PlatformErrors.CallRejected or PlatformErrors.RetryLater)
+                return false;
+            RequireSuccess(hr);
             return DecodeBoolean(result.Type, result.Boolean);
         }
         finally

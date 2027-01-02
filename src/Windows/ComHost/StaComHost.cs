@@ -24,6 +24,7 @@ public sealed class StaComHost : IWaveLabHost
     private bool attempted;
     private bool opened;
     private bool stopping;
+    private bool disposeRequested;
 
     // Only the owning STA reads or writes this reference.
     private IComSession? session;
@@ -52,8 +53,12 @@ public sealed class StaComHost : IWaveLabHost
     {
         lock (sync)
         {
-            if (!stopping)
-                Stop();
+            if (disposeRequested)
+                return;
+            disposeRequested = true;
+            CloseAdmission();
+            Monitor.PulseAll(sync);
+            wake.Set();
         }
     }
 
@@ -88,17 +93,18 @@ public sealed class StaComHost : IWaveLabHost
     {
         lock (sync)
         {
-            if (ReferenceEquals(active, state))
-                Stop();
+            if (!ReferenceEquals(active, state))
+                return;
+            CloseAdmission();
+            wake.Set();
         }
     }
 
-    private void Stop()
+    private void CloseAdmission()
     {
         stopping = true;
         if (active is { } work)
             Finish(work, Unknown);
-        wake.Set();
     }
 
     private void Finish(Work work, PlatformReply reply)
@@ -119,7 +125,7 @@ public sealed class StaComHost : IWaveLabHost
             }
             finally
             {
-                Dispose();
+                WaitForDisposal();
                 try
                 {
                     session?.Dispose();
@@ -145,18 +151,31 @@ public sealed class StaComHost : IWaveLabHost
         });
     }
 
+    private void WaitForDisposal()
+    {
+        lock (sync)
+        {
+            // An unexpected end of the message pump must not release the session either.
+            CloseAdmission();
+            while (!disposeRequested)
+                Monitor.Wait(sync);
+        }
+    }
+
     private bool RunOne()
     {
         Work work;
         lock (sync)
         {
-            if (stopping)
+            if (disposeRequested)
                 return false;
+            if (stopping)
+                return true; // Keep pumping the STA while its owner retains the session.
             work = active!;
             if (Expired(work))
             {
-                Stop();
-                return false;
+                CloseAdmission();
+                return true;
             }
             // Dispatch is committed here, but never hold this lock across COM.
         }
@@ -165,16 +184,16 @@ public sealed class StaComHost : IWaveLabHost
         lock (sync)
         {
             if (stopping)
-                return false;
+                return true; // Expiry or disposal already completed the caller's reply.
             if (Expired(work))
             {
-                Stop();
-                return false;
+                CloseAdmission();
+                return true;
             }
             opened = session is not null;
-            stopping = reply.Error == ErrorCode.OutcomeUnknown;
+            stopping = reply.Error is not null;
             Finish(work, reply);
-            return !stopping;
+            return true;
         }
     }
 
