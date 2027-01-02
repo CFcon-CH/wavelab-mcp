@@ -19,17 +19,21 @@ public sealed class StaComHostTests
     {
         var session = new Session();
         int opener = 0;
+        int activations = 0;
         int caller = Environment.CurrentManagedThreadId;
         using var host = new StaComHost(() =>
         {
             Assert.Equal(ApartmentState.STA, Thread.CurrentThread.GetApartmentState());
             opener = Environment.CurrentManagedThreadId;
+            activations++;
             return session;
         }, new ManualTimeProvider(), Limit);
         Assert.False((await host.CheckReadyAsync().WaitAsync(Watchdog)).Value);
         var order = new Order(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 1, "fixture", EffectClass.None, default);
         Assert.Equal(ErrorCode.NotDispatched, (await host.ExecuteAsync(order).WaitAsync(Watchdog)).Error);
         Assert.Null((await host.ActivateAsync().WaitAsync(Watchdog)).Error);
+        Assert.Equal(ErrorCode.NotDispatched, (await host.ActivateAsync().WaitAsync(Watchdog)).Error);
+        Assert.Equal(1, activations);
         Assert.True((await host.CheckReadyAsync().WaitAsync(Watchdog)).Value);
         host.Dispose();
         await host.Completion.WaitAsync(Watchdog);
