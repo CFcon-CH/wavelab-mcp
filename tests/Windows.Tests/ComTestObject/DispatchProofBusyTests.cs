@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using Microsoft.Win32.SafeHandles;
 using WaveLab.Mcp.Bridge.Composition;
 using WaveLab.Mcp.Contracts.Errors;
 using WaveLab.Mcp.Contracts.Messages;
@@ -29,6 +30,7 @@ public sealed partial class DispatchProcessTests
         Guid clsid = Guid.NewGuid();
         using var child = ChildRoles.StartServer(clsid, persistent ? ProbeMode.CallbackRetryLater : ProbeMode.CallbackMeasurement);
         var clock = new ReadinessResultTests.PollingClock();
+        var opened = new List<SafeProcessHandle>();
         StaComHost? host = null;
         try
         {
@@ -49,7 +51,12 @@ public sealed partial class DispatchProcessTests
             {
                 trace.Add("sample");
                 return stamp;
-            }, _ => ushort.MaxValue, Probe, directPidLimit: 0), TimeProvider.System, Watchdog);
+            }, _ => ushort.MaxValue, Probe, directPidLimit: 0, openProcess: pid =>
+            {
+                var handle = ProcessNative.OpenForObservation(pid);
+                opened.Add(handle);
+                return handle;
+            }), TimeProvider.System, Watchdog);
             int verifications = 0;
             var parts = ProofParts(clock);
             using var ownership = parts.Ownership;
@@ -61,6 +68,7 @@ public sealed partial class DispatchProcessTests
 
             await ExpectProofPollAsync(clock, start);
             Assert.Null(session!.Reached);
+            Assert.True(Assert.Single(opened).IsClosed);
             Assert.Equal(0, verifications);
             Assert.Equal(busyAt == 2 ? new[] { "sample", "callback", "sample", "callback" } : ["sample", "callback"], trace);
             clock.AdvancePoll();
@@ -68,6 +76,7 @@ public sealed partial class DispatchProcessTests
             {
                 await ExpectProofPollAsync(clock, start);
                 Assert.Null(session.Reached);
+                Assert.Collection(opened, first => Assert.True(first.IsClosed), second => Assert.True(second.IsClosed));
                 clock.ExpireStart();
                 Assert.Equal(ErrorCode.OutcomeUnknown, Assert.IsType<OrderFailed>(await start.WaitAsync(Watchdog)).Code);
                 Assert.Equal(0, verifications);
@@ -82,6 +91,7 @@ public sealed partial class DispatchProcessTests
             Assert.Equal(1, verifications);
             Assert.Equal(busyAt + 2, probes);
             Assert.Equal(contract.FileVersion, session.Reached?.FileVersion);
+            Assert.Collection(opened, first => Assert.True(first.IsClosed), second => Assert.False(second.IsClosed));
             Assert.Equal("factory-entered", await ReadAsync(child));
             string query = $"server-pid={child.Id} qi=0x80004002";
             if (busyAt == 2)
@@ -100,13 +110,15 @@ public sealed partial class DispatchProcessTests
             if (host is not null)
                 await host.Completion.WaitAsync(Watchdog);
         }
+        Assert.All(opened, handle => Assert.True(handle.IsClosed));
     }
 
     [Theory]
     [InlineData(ProbeMode.CallbackMeasurement, false)] // Wrong RPC caller PID.
     [InlineData(ProbeMode.CallbackRejectedAfterQuery, false)] // Rejected callback still counts as observed.
     [InlineData(ProbeMode.CallbackRejectedAfterQuery, true)]
-    public async Task DefinitiveCallbackFailureDoesNotPoll(ProbeMode mode, bool matchingCaller)
+    [InlineData(ProbeMode.NotReady, false)] // A wrong PID must not poll even if IsReady is false.
+    public async Task DefinitiveProcessProofFailureDoesNotPoll(ProbeMode mode, bool matchingCaller)
     {
         Guid clsid = Guid.NewGuid();
         using var child = ChildRoles.StartServer(clsid, mode);
@@ -117,7 +129,8 @@ public sealed partial class DispatchProcessTests
             var (contract, stamp) = ReadProofFixture(clsid, child);
             int probes = 0;
             DispatchComSession? session = null;
-            host = new StaComHost(() => session = DispatchComSession.Open(contract, _ => stamp, _ => ushort.MaxValue, (proxy, pid) =>
+            bool wrongHint = mode == ProbeMode.NotReady;
+            host = new StaComHost(() => session = DispatchComSession.Open(contract, _ => stamp, _ => wrongHint ? 0 : ushort.MaxValue, (proxy, pid) =>
             {
                 probes++;
                 return DispatchNative.ProveCallbackPid(proxy, matchingCaller ? pid : Environment.ProcessId);
@@ -129,10 +142,10 @@ public sealed partial class DispatchProcessTests
             var poll = clock.NextPollAsync();
             Assert.Same(start, await Task.WhenAny(start, poll).WaitAsync(Watchdog));
             Assert.Equal(ErrorCode.VerificationFailed, Assert.IsType<OrderFailed>(await start).Code);
-            Assert.Equal(1, probes);
+            Assert.Equal(wrongHint ? 0 : 1, probes);
             Assert.Null(session!.Reached);
             Assert.Equal("factory-entered", await ReadAsync(child));
-            Assert.Equal($"server-pid={child.Id} qi=0x80004002", await ReadAsync(child));
+            Assert.Equal(wrongHint ? $"ready-called={child.Id}" : $"server-pid={child.Id} qi=0x80004002", await ReadAsync(child));
         }
         finally
         {

@@ -47,7 +47,8 @@ public sealed partial class DispatchProcessTests
         {
             Assert.Equal(CallbackPidSink.NoInterface, Marshal.QueryInterface(retained, CallbackPidSink.PropertySinkId, out nint unexpected));
             Assert.Equal(0, unexpected);
-            Assert.False(sink.End());
+            Assert.False(sink.End(out bool observed));
+            Assert.False(observed);
         }
         finally { Marshal.Release(retained); }
     }

@@ -43,11 +43,12 @@ internal sealed class CallbackPidSink : IDisposable
             active = true;
     }
 
-    internal bool End()
+    internal bool End(out bool callbackObserved)
     {
         lock (gate)
         {
             active = false;
+            callbackObserved = observed;
             return observed && !rejected;
         }
     }

@@ -1,5 +1,8 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using Microsoft.Win32.SafeHandles;
+using WaveLab.Mcp.Contracts.Errors;
 using WaveLab.Mcp.Windows.Profile;
 
 namespace WaveLab.Mcp.Windows.ComHost;
@@ -8,7 +11,7 @@ internal sealed record ProcessStamp(int Id, DateTime Started, string Path);
 
 [SupportedOSPlatform("windows")]
 internal sealed class ProcessEvidence(string expectedPath, Func<string, ProcessStamp?> sample, Func<nint, int?> proxyPid,
-    int directPidLimit = ushort.MaxValue, Func<string, Version?>? readVersion = null)
+    int directPidLimit = ushort.MaxValue, Func<string, Version?>? readVersion = null, Func<int, SafeProcessHandle>? openProcess = null)
 {
     public WindowsWaveLabProcess? Capture(nint proxy, Func<nint, int, bool> proveCallback)
     {
@@ -20,7 +23,7 @@ internal sealed class ProcessEvidence(string expectedPath, Func<string, ProcessS
                 return null;
 
             // Pin before the first COM proof. Reopening by the proven PID afterwards cannot identify the same object.
-            held = new(ProcessNative.OpenForObservation(stamp.Id), stamp.Id);
+            held = new((openProcess ?? ProcessNative.OpenForObservation)(stamp.Id), stamp.Id);
             if (!held.Matches(stamp) || !ProvePeer(proxy, stamp.Id, proveCallback))
                 return null;
 
@@ -28,9 +31,9 @@ internal sealed class ProcessEvidence(string expectedPath, Func<string, ProcessS
             held = null;
             return proven;
         }
-        catch (Exception)
+        catch (Exception failure) when (!IsBusy(failure))
         {
-            // Failure to obtain evidence is not a failure of activation or invocation.
+            // Other proof failures cannot be retried as COM busy.
             return null;
         }
         finally
@@ -50,12 +53,16 @@ internal sealed class ProcessEvidence(string expectedPath, Func<string, ProcessS
                 return null;
             return new(after.Path, version) { Process = before };
         }
-        catch (Exception)
+        catch (Exception failure) when (!IsBusy(failure))
         {
-            // Confirmation is evidence collection, never a COM call failure.
+            // No evidence can be transferred to the session on failure.
             return null;
         }
     }
+
+    internal static bool IsBusy(Exception failure) => failure is COMException com && IsBusy(com.HResult);
+
+    internal static bool IsBusy(int hr) => hr is PlatformErrors.CallRejected or PlatformErrors.RetryLater;
 
     private ProcessStamp? SampleExpected()
     {
