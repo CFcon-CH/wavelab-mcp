@@ -48,7 +48,7 @@ internal sealed class CallbackPidSink : IDisposable
         lock (gate)
         {
             active = false;
-            return observed & !rejected;
+            return observed && !rejected;
         }
     }
 
@@ -66,7 +66,7 @@ internal sealed class CallbackPidSink : IDisposable
     }
 
     internal static bool Matches(nuint expected, int status, uint protocol, nuint actual) =>
-        (status == 0) & (protocol == 3) & (actual == expected); // ncalrpc
+        status == 0 && protocol == 3 && actual == expected; // ncalrpc
 
     private static nint CreateVtable()
     {

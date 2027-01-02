@@ -176,7 +176,7 @@ internal static class DispatchNative
         finally { observed = sink.End(); }
         if (result >= 0)
             _ = Method<CookieCall>(point, 6)(point, cookie);
-        return (result == CannotConnect) & observed;
+        return result == CannotConnect && observed;
     }
 
     private static nint OpenGit()
