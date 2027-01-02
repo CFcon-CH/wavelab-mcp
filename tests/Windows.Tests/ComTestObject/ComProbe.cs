@@ -94,7 +94,12 @@ public sealed class ProbeFactory : IProbeFactory
             return PlatformErrors.AccessDenied;
         if (mode == ProbeMode.Unknown)
             return ProbeSession.Unclassified;
-        object dispatch = mode == ProbeMode.IntegerReady ? new IntegerDispatch() : new ProbeDispatch(mode);
+        object dispatch = mode switch
+        {
+            ProbeMode.IntegerReady => new IntegerDispatch(),
+            ProbeMode.CallbackMeasurement => new CallbackDispatch(),
+            _ => new ProbeDispatch(mode),
+        };
         nint unknown = Marshal.GetIUnknownForObject(dispatch);
         try
         {
@@ -171,6 +176,7 @@ public enum ProbeMode
     NotReady,
     IntegerReady,
     InvokeDenied,
+    CallbackMeasurement,
 }
 
 internal sealed class ProbeSession(nint instance, Action<string> report) : IComSession
