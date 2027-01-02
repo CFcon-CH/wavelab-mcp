@@ -9,6 +9,7 @@ namespace WaveLab.Mcp.Windows.Tests.ComTestObject;
 public sealed class S3ProbeTests
 {
     private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(20);
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     [Fact]
     public void MissingProcessLeavesDcomParentUnknown()
@@ -144,8 +145,7 @@ public sealed class S3ProbeTests
     }
 
     private static string? CallbackStateInJson(ProbeReport report) =>
-        JsonSerializer.SerializeToElement(report, new JsonSerializerOptions(JsonSerializerDefaults.Web))
-            .GetProperty("callbackPidProof").GetString();
+        JsonSerializer.SerializeToElement(report, Json).GetProperty("callbackPidProof").GetString();
 
     [Fact]
     public async Task AFailedCallbackBeforeQuitReplacesTheEarlierSuccessfulProof()
