@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Text.Json.Serialization;
 using WaveLab.Mcp.Contracts.Messages;
 using WaveLab.Mcp.Windows.ComHost;
 using WaveLab.Mcp.Windows.Profile;
@@ -14,7 +15,11 @@ internal sealed record Candidate(int Pid, DateTime? StartedUtc, bool? PathMatche
 internal sealed record ProbeReport(string Status, Candidate[]? Candidates = null, Candidate? Target = null,
     int? IpidPid = null, string? Version = null, bool? DcomParent = null, bool? Ready = null,
     bool? ProcessEnded = null, int? HResult = null, bool? StartedAfterActivation = null,
-    string CallbackPidProof = "not_required")
+    string CallbackPidProof = "not_required",
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ClassMeasurement[]? Classes = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? WaveLabStartupCount = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? WaveLabCount = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? IgnoredProcessName = null)
 {
     public int? MatchingCount => Candidates?.Count(candidate => candidate.PathMatches == true);
 }

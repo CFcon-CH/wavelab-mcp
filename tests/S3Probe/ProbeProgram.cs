@@ -13,7 +13,7 @@ internal static class ProbeProgram
     {
         if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess)
             return WriteFinal(new("unsupported_platform"));
-        if (args is not [var command, var seconds] || command is not ("look" or "start" or "start-normal")
+        if (args is not [var command, var seconds] || command is not ("look" or "start" or "start-normal" or "classes")
             || !int.TryParse(seconds, NumberStyles.None, CultureInfo.InvariantCulture, out int limit)
             || limit is < 1 or > 1800)
             return WriteFinal(new("invalid_arguments"));
@@ -49,6 +49,8 @@ internal static class ProbeProgram
         var contract = WaveLabConnection.ReadRegistration();
         if (contract is null || command != "look" && VersionProfile.CheckRegistration(contract, WaveLabConnection.Approved).Status != ProfileStatus.Match)
             return new("profile_mismatch");
+        if (command == "classes")
+            return ClassProbe.ForWindows(contract.ExecutablePath, deadline, progress).Run();
         return ProbeRun.ForWindows(contract, deadline, Console.In, progress).Execute(command);
     }
 
@@ -57,7 +59,7 @@ internal static class ProbeProgram
         Write("result", report);
         return report.Status switch
         {
-            "look" or "quit" or "released" => 0,
+            "look" or "quit" or "released" or "classes_observed" => 0,
             "invalid_arguments" or "unsupported_platform" => 2,
             "deadline_outcome_unknown" => 4,
             _ => 3,

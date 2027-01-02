@@ -54,6 +54,35 @@ internal sealed class ProcessLease : IDisposable
         }
     }
 
+    public static ClassCensus CensusClasses(string path)
+    {
+        var processes = Process.GetProcesses();
+        try
+        {
+            var targets = new List<Candidate>();
+            int waveLab = 0, startup = 0;
+            foreach (var process in processes)
+            {
+                string name = process.ProcessName;
+                if (name.Equals(ClassProbe.StartupProcessName, StringComparison.OrdinalIgnoreCase))
+                    startup++;
+                else if (name.StartsWith("WaveLab", StringComparison.OrdinalIgnoreCase)
+                    && !name.Equals("WaveLabMcpBridge", StringComparison.OrdinalIgnoreCase))
+                {
+                    waveLab++;
+                    if (name.Equals("WaveLab13", StringComparison.OrdinalIgnoreCase))
+                        targets.Add(Describe(process, path));
+                }
+            }
+            return new([.. targets], waveLab, startup);
+        }
+        finally
+        {
+            foreach (var process in processes)
+                process.Dispose();
+        }
+    }
+
     public static bool UniquePidHint(int pid)
     {
         // A different executable can still share the 16-bit hint; check all process numbers.

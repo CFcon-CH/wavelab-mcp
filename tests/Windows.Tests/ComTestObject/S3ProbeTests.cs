@@ -6,7 +6,7 @@ using WaveLab.Mcp.Windows.Profile;
 
 namespace WaveLab.Mcp.Windows.Tests.ComTestObject;
 
-public sealed class S3ProbeTests
+public sealed partial class S3ProbeTests
 {
     private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(20);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
