@@ -96,6 +96,25 @@ public sealed class S3ProbeTests
     }
 
     [Fact]
+    public async Task AHighPidWithACorroboratingCallbackAdmitsQuit()
+    {
+        await using var fixture = new Fixture();
+        const int highPid = ushort.MaxValue + 1;
+        ProcessLease Launch() => ProcessLease.Pin(fixture.Start(mode: ProbeMode.CallbackMeasurement).Id, fixture.Path, highPid);
+        Candidate[] Census() => ProcessLease.Census(fixture.Path).Select(candidate => candidate with { Pid = highPid }).ToArray();
+        var system = fixture.Operations() with { Launch = Launch, Census = Census, ProxyPid = _ => ushort.MaxValue };
+        var deadline = new ProbeDeadline(TimeSpan.FromSeconds(4));
+        using var input = new StringReader("quit");
+        var result = ProbeDeadline.RunBounded(deadline, () => new ProbeRun(system, fixture.Version, deadline, input, _ => { })
+            .Execute("start-normal"));
+
+        Assert.Equal("quit", result.Status);
+        Assert.Equal(highPid, result.Target!.Pid);
+        Assert.Equal(ushort.MaxValue, result.IpidPid);
+        Assert.Equal(["factory-entered", $"server-pid={fixture.First.Id} qi=0x80004002", "quit-called"], await fixture.EndFirstAsync());
+    }
+
+    [Fact]
     public async Task ABlockedRealActivationReachesTheDeadlineWithoutAnotherCall()
     {
         await using var fixture = new Fixture();
