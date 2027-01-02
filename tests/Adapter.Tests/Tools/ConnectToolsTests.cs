@@ -103,6 +103,33 @@ public sealed class ConnectToolsTests
     }
 
     [Theory]
+    [InlineData("wave_lab_already_running", "WaveLab läuft bereits. Es wurde kein zweites gestartet. Bitte speichere deine Arbeit, schliesse WaveLab und verbinde dich dann erneut.")]
+    [InlineData("process_list_incomplete", "Die Prozessliste konnte nicht vollständig gelesen werden. WaveLab wurde nicht gestartet. Bitte prüfe, ob WaveLab geschlossen ist, und verbinde dich dann erneut.")]
+    public async Task ReadinessShowsTheStartRefusalWithoutABlock(string reason, string message)
+    {
+        await using var bridge = new TestBridge();
+        bridge.Answer = request =>
+        {
+            var report = new DiagnosticsReport(((DiagnosticsRequest)request).CorrelationId, null,
+                [new(CapabilityName.CheckReady, null, true), new(CapabilityName.Connect, null, true)])
+            {
+                Readiness = new ReadinessFinding(SessionState.Disconnected, DateTimeOffset.UtcNow, null),
+            };
+            var wire = JsonNode.Parse(TestBridge.Encode(report))!;
+            wire["readiness"]!["refusal_reason"] = reason;
+            return JsonSerializer.SerializeToUtf8Bytes(wire);
+        };
+        await using var client = TestClient.Start(bridge.CreateClient().ConnectOnceAsync, ToolList.Product);
+        await client.NegotiateAsync("2025-11-25");
+        var result = (await client.CallAsync("check_ready")).GetProperty("result");
+        var finding = result.GetProperty("structuredContent");
+        Assert.Equal("disconnected", finding.GetProperty("state").GetString());
+        Assert.Equal(JsonValueKind.Null, finding.GetProperty("block").ValueKind);
+        Assert.Equal(reason, finding.GetProperty("refusal_reason").GetString());
+        Assert.Equal(message, finding.GetProperty("refusal_message").GetString());
+    }
+
+    [Theory]
     [InlineData(false, true)]
     [InlineData(true, false)]
     public async Task NoReadinessAnswerWithoutBothAnObservationAndARelease(bool hasObservation, bool released)

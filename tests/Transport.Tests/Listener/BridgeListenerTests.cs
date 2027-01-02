@@ -450,7 +450,7 @@ public sealed class BridgeListenerTests
             }
             else
             {
-                await TransportFrame.WriteAsync(admitted, "{\"type\":\"unknown\",\"protocol_version\":1}"u8.ToArray(), budget.Token);
+                await TransportFrame.WriteAsync(admitted, "{\"type\":\"unknown\",\"protocol_version\":2}"u8.ToArray(), budget.Token);
             }
             Assert.Equal(0, await admitted.ReadAsync(new byte[1], budget.Token));
             Assert.Equal(0, platform.Calls);

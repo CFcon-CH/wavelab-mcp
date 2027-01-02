@@ -104,7 +104,7 @@ public sealed class MeasurementTests
     /// <param name="content">A JSON object. The envelope is put in front of its first property, because the type has to come first.</param>
     private static void AssertDecoded(bool valid, string type, string content)
     {
-        string json = "{\"type\":\"" + type + "\",\"protocol_version\":1,\"correlation_id\":\"" + Id + "\"," + content[1..];
+        string json = "{\"type\":\"" + type + "\",\"protocol_version\":2,\"correlation_id\":\"" + Id + "\"," + content[1..];
 
         DecodeResult result = BridgeMessageCodec.Decode(Encoding.UTF8.GetBytes(json));
 

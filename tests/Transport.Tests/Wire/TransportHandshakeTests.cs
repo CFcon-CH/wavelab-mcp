@@ -57,7 +57,8 @@ public sealed class TransportHandshakeTests
 
     [Theory]
     [InlineData("{\"type\":\"hello\",\"protocol_version\":0}", ErrorCode.ProtocolMismatch)]
-    [InlineData("{\"type\":\"unknown\",\"protocol_version\":1}", ErrorCode.Disconnected)]
+    [InlineData("{\"type\":\"hello\",\"protocol_version\":1}", ErrorCode.ProtocolMismatch)]
+    [InlineData("{\"type\":\"unknown\",\"protocol_version\":2}", ErrorCode.Disconnected)]
     public async Task BadVersionOrUnknownMessageNeverProducesAConnection(string input, ErrorCode code)
     {
         using var tickets = new TicketStore(new ManualClock());

@@ -86,7 +86,8 @@ internal static class ConnectTools
         var answer = new ReadyAnswer(finding.State, Math.Max(0, (long)(DateTimeOffset.UtcNow - finding.ObservedAt).TotalMilliseconds),
             finding.WaveLabVersion?.ToString(), finding.WaveLabVersion is not null,
             [.. report.Capabilities.Where(item => item.Released).Select(item => item.Name)],
-            report.Capabilities.FirstOrDefault(item => item.Name == CapabilityName.Connect).Block?.Reason ?? report.SessionBlock?.Reason);
+            report.Capabilities.FirstOrDefault(item => item.Name == CapabilityName.Connect).Block?.Reason ?? report.SessionBlock?.Reason,
+            finding.RefusalReason, finding.RefusalReason is { } reason ? ErrorCatalog.Get(reason).Answer : null);
         return Show(DiagnosticToolsJson.ToElement(answer));
     }
 
@@ -107,5 +108,5 @@ internal static class ConnectTools
 
     private sealed record ReadyAnswer(SessionState State, long AgeMs,
         [property: JsonPropertyName("wavelab_version")] string? WaveLabVersion, bool VersionVerified,
-        IReadOnlyList<CapabilityName> Capabilities, ErrorCode? Block);
+        IReadOnlyList<CapabilityName> Capabilities, ErrorCode? Block, ErrorCode? RefusalReason, string? RefusalMessage);
 }

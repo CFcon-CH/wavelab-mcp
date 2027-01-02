@@ -39,7 +39,7 @@ public sealed record HostParts(IHostPlatform Platform, ISessionOwnership Ownersh
     /// <summary>Null: the end of an unclear order cannot be proven.</summary>
     public IActivationEvidence? Activations { get; init; }
 
-    /// <summary>Process numbers and names for the check before and after the confirmation.</summary>
+    /// <summary>Process numbers and names for setup confirmation and for checking WaveLab activation.</summary>
     public Func<IReadOnlyDictionary<int, string>> ReadProcesses { get; init; } = SurroundingsCheck.ReadProcesses;
 
     /// <summary>Off by default. The program turns it on for Windows only.</summary>

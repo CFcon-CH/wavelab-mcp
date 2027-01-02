@@ -11,8 +11,8 @@ namespace WaveLab.Mcp.Transport.Tests.Listener;
 public sealed class BridgeConnectionTests
 {
     [Theory]
-    [InlineData("{\"type\":\"unknown\",\"protocol_version\":1}")]
-    [InlineData("{\"type\":\"hello\",\"protocol_version\":1}")]
+    [InlineData("{\"type\":\"unknown\",\"protocol_version\":2}")]
+    [InlineData("{\"type\":\"hello\",\"protocol_version\":2}")]
     public async Task BadApplicationMessageNeverReachesTheDispatcher(string json)
     {
         using var encoded = new MemoryStream();
