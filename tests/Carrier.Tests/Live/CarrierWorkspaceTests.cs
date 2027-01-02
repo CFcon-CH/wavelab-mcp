@@ -47,19 +47,27 @@ public sealed class CarrierWorkspaceTests : IDisposable
     }
 
     [Fact]
-    public void RefusesAFolderThatSomebodyElseFilledOrRedirectedMeanwhile()
+    public void RefusesAnEmptyFolderThatSomebodyElseCreatedMeanwhile()
     {
         Assert.Equal(ErrorCode.Conflict, folders.TryCreate(out var workspace, path =>
         {
             Directory.CreateDirectory(path);
-            File.WriteAllBytes(Path.Combine(path, "foreign"), Content);
+            return null; // The system says that the name is taken.
         }));
         Assert.Null(workspace);
-        Assert.Equal(Content, File.ReadAllBytes(Path.Combine(folders.Target, "foreign")));
+        Assert.Empty(Directory.GetFileSystemEntries(folders.Target));
+    }
 
-        Directory.Delete(folders.Target, recursive: true);
+    [Fact]
+    public void RefusesAPathThatWasRedirectedMeanwhile()
+    {
         string elsewhere = Directory.CreateDirectory(Path.Combine(folders.Base, "elsewhere")).FullName;
-        Assert.Equal(ErrorCode.Conflict, folders.TryCreate(out workspace, path => Directory.CreateSymbolicLink(path, elsewhere)));
+        Directory.CreateDirectory(folders.Root);
+        Assert.Equal(ErrorCode.Conflict, folders.TryCreate(out var workspace, path =>
+        {
+            Directory.CreateSymbolicLink(path, elsewhere);
+            return folders.Identity;
+        }));
         Assert.Null(workspace);
     }
 
@@ -148,6 +156,24 @@ public sealed class CarrierWorkspaceTests : IDisposable
         Assert.Equal(Content, File.ReadAllBytes(Path.Combine(moved, "carrier.wav")));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NeverCleansUpAnotherFolderAtTheSamePath(bool isEmpty)
+    {
+        var workspace = folders.Create();
+        Assert.Null(workspace.WriteCarrier(Content));
+        Directory.Move(workspace.Folder, Path.Combine(folders.Base, "moved"));
+        Directory.CreateDirectory(workspace.Folder);
+        folders.Identity = "second";
+        string[] kept = isEmpty ? [] : [workspace.CarrierFile];
+        foreach (string path in kept)
+            File.WriteAllBytes(path, Content);
+        Assert.False(workspace.CleanUp());
+        Assert.Equal(kept, Directory.GetFileSystemEntries(workspace.Folder));
+        Assert.All(kept, path => Assert.Equal(Content, File.ReadAllBytes(path)));
+    }
+
     [Fact]
     public void AFileInUseStaysButDoesNotKeepTheOthers()
     {
@@ -197,7 +223,11 @@ public sealed class CarrierWorkspaceTests : IDisposable
     private void RefusesWithoutCreating(ErrorCode expected)
     {
         bool called = false;
-        Assert.Equal(expected, folders.TryCreate(out var workspace, _ => called = true));
+        Assert.Equal(expected, folders.TryCreate(out var workspace, _ =>
+        {
+            called = true;
+            return folders.Identity;
+        }));
         Assert.Null(workspace);
         Assert.False(called);
     }

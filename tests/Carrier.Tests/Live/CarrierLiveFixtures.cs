@@ -16,8 +16,11 @@ internal sealed class LiveFolders : IDisposable
 
     public string Target => Path.Combine(Root, RequestId.ToString("N"));
 
-    public ErrorCode? TryCreate(out CarrierWorkspace? workspace, Action<string>? create = null) =>
-        CarrierWorkspace.Create(Root, RequestId, create ?? (path => Directory.CreateDirectory(path)), out workspace);
+    /// <summary>What the stand-in for the system reports about the folder at the target. A test changes it with the folder.</summary>
+    public string Identity { get; set; } = "first";
+
+    public ErrorCode? TryCreate(out CarrierWorkspace? workspace, Func<string, string?>? create = null) =>
+        CarrierWorkspace.Create(Root, RequestId, new FolderCalls(create ?? CreateFolder, RemoveFolder), out workspace);
 
     public CarrierWorkspace Create()
     {
@@ -26,6 +29,21 @@ internal sealed class LiveFolders : IDisposable
     }
 
     public void Dispose() => Directory.Delete(Base, recursive: true);
+
+    private string CreateFolder(string path)
+    {
+        Directory.CreateDirectory(path);
+        return Identity;
+    }
+
+    private bool RemoveFolder(string path, string identity, Action removeContent)
+    {
+        if (identity != Identity)
+            return false;
+        removeContent();
+        Directory.Delete(path);
+        return true;
+    }
 }
 
 /// <summary>Time passes only while somebody waits. After each wait the test can change something.</summary>

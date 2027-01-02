@@ -2,6 +2,17 @@ using WaveLab.Mcp.Contracts.Errors;
 
 namespace WaveLab.Mcp.Carrier.Live;
 
+/// <summary>The two steps that need the system: only it can create a folder exclusively and tell it from a later one.</summary>
+/// <param name="Create">
+/// Creates the folder with access for the current user only and returns its identity. Null if the name is taken, even by an empty
+/// folder. Missing parents are created as well.
+/// </param>
+/// <param name="Remove">
+/// Runs the action and deletes the folder, if the path still leads to the folder with this identity. Nobody can replace it
+/// meanwhile. False if another folder is there, then the action does not run, or if something is left.
+/// </param>
+public sealed record FolderCalls(Func<string, string?> Create, Func<string, string, Action, bool> Remove);
+
 /// <summary>
 /// The private folder of one order, below a root that only the bridge uses. All names come from the bridge. Every folder that is
 /// still there when the next order starts is a leftover, so a crash needs no list of its own. Unknown content is never deleted.
@@ -18,8 +29,15 @@ public sealed class CarrierWorkspace
     private const string ViewFileName = CarrierName + ".vs";
     private const string TemporaryEnding = ".$$$";
     private readonly HashSet<string> recorded = new(StringComparer.Ordinal);
+    private readonly FolderCalls calls;
+    private readonly string identity;
 
-    private CarrierWorkspace(string folder) => Folder = folder;
+    private CarrierWorkspace(string folder, FolderCalls calls, string identity)
+    {
+        Folder = folder;
+        this.calls = calls;
+        this.identity = identity;
+    }
 
     public string Folder { get; }
 
@@ -33,12 +51,12 @@ public sealed class CarrierWorkspace
     /// Conflict: the target exists, or a part of the path leads elsewhere. NotDispatched: too many leftovers (see
     /// <see cref="IsBlocked"/>), or the system refused. No existing entry is changed in either case.
     /// </summary>
-    /// <param name="createPrivate">Creates the folder and missing parents with access for the current user only.</param>
-    public static ErrorCode? Create(string root, Guid requestId, Action<string> createPrivate, out CarrierWorkspace? workspace)
+    public static ErrorCode? Create(string root, Guid requestId, FolderCalls calls, out CarrierWorkspace? workspace)
     {
         string folder = Path.Combine(Path.GetFullPath(root), requestId.ToString("N"));
-        ErrorCode? failure = Attempt(() => Prepare(folder, createPrivate));
-        workspace = failure is null ? new CarrierWorkspace(folder) : null;
+        CarrierWorkspace? created = null;
+        ErrorCode? failure = Attempt(() => Prepare(folder, calls, out created));
+        workspace = created;
         return failure;
     }
 
@@ -76,15 +94,18 @@ public sealed class CarrierWorkspace
     internal static bool IsPlainFile(string path) =>
         ReadAttributes(path) is { } found && (found & (FileAttributes.ReparsePoint | FileAttributes.Directory)) == 0;
 
-    private static ErrorCode? Prepare(string folder, Action<string> createPrivate)
+    private static ErrorCode? Prepare(string folder, FolderCalls calls, out CarrierWorkspace? workspace)
     {
+        workspace = null;
         if (ReadAttributes(folder) is not null || IsRedirected(folder))
             return ErrorCode.Conflict;
         if (IsBlocked(Path.GetDirectoryName(folder)!))
             return ErrorCode.NotDispatched;
-        createPrivate(folder);
-        // Creating a folder also succeeds if somebody else was faster.
-        return IsRedirected(folder) || Directory.EnumerateFileSystemEntries(folder).Any() ? ErrorCode.Conflict : null;
+        // The name or a parent can have changed since the checks above.
+        if (calls.Create(folder) is not { } identity || IsRedirected(folder))
+            return ErrorCode.Conflict;
+        workspace = new CarrierWorkspace(folder, calls, identity);
+        return null;
     }
 
     private static ErrorCode? Measure(DirectoryInfo root)
@@ -124,12 +145,15 @@ public sealed class CarrierWorkspace
             return null;
         if (IsRedirected(Folder))
             return ErrorCode.Conflict;
+        // Fails as long as anything is left.
+        return calls.Remove(Folder, identity, DeleteOwnFiles) ? null : ErrorCode.Conflict;
+    }
+
+    private void DeleteOwnFiles()
+    {
         // A file that is still in use must not keep the others.
         foreach (string path in Directory.GetFiles(Folder).Where(IsOwn))
             Attempt(() => Delete(path));
-        // Fails as long as anything is left.
-        Directory.Delete(Folder);
-        return null;
     }
 
     private static ErrorCode? Delete(string path)
